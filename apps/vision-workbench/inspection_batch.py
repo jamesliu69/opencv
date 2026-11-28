@@ -24,13 +24,15 @@ class BatchResult:
 
 
 def inspect_folder(folder, recipe: InspectionRecipe, reference_path=None):
-    """依檔名處理目前層 PNG/JPEG，單檔讀取或檢測失敗仍保留 Error 列。"""
+    """依檔名處理待測 PNG/JPEG。排除基準圖，並為單檔失敗保留 Error 列。"""
     if recipe.mode == "difference" and reference_path is None:
         raise ValueError("差異配方需要選擇基準圖。")
-    reference = read_image(reference_path) if recipe.mode == "difference" else None
+    reference_source = Path(reference_path).resolve() if recipe.mode == "difference" else None
+    reference = read_image(reference_source) if reference_source is not None else None
     paths = sorted(
         (path for path in Path(folder).iterdir()
-         if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS),
+         if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS
+         and (reference_source is None or path.resolve() != reference_source)),
         key=lambda path: (path.name.casefold(), path.name),
     )
     results = []

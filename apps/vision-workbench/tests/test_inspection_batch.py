@@ -146,6 +146,20 @@ class InspectionBatchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             batch.preview_result(results[0], self.recipe)
 
+    def test_difference_excludes_baseline_from_candidate_folder(self):
+        """基準與待測圖同目錄時，基準不增加 OK 或影響統計。"""
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            baseline = np.zeros((48, 48, 3), dtype=np.uint8)
+            changed = baseline.copy()
+            changed[10:23, 10:23] = 255
+            reference = folder / "基準.png"
+            write_image(reference, baseline)
+            write_image(folder / "待測.png", changed)
+            recipe = InspectionRecipe(alignment="none")
+            result, = batch.inspect_folder(folder, recipe, reference)
+            self.assertEqual((result.path.name, result.status), ("待測.png", "NG"))
+
     def test_empty_invalid_folders_and_actual_chart_pixels(self):
         """空批次可繪圖，無效目錄回報錯誤，兩種圖表皆有實際繪製資料。"""
         folder = self.directory / "空"
