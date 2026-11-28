@@ -35,6 +35,8 @@ internal sealed class AnnotationPane : UserControl, IWorkbenchActivity
     private readonly Button _clear;
     /// <summary>已有檔案或空白文件時允許另存 PNG。</summary>
     private readonly Button _save;
+    /// <summary>有可量測的標註時將原圖和圖形送至幾何分頁。</summary>
+    private readonly Button _sendGeometry;
     /// <summary>至少有三個已點選頂點才允許提交多邊形。</summary>
     private readonly Button _finishPolygon;
     /// <summary>拖曳路徑與多邊形頂點在提交前不寫進文件。</summary>
@@ -59,6 +61,8 @@ internal sealed class AnnotationPane : UserControl, IWorkbenchActivity
     internal bool IsBusy { get; private set; }
     /// <summary>讓主視窗在讀取或儲存期間延後關閉。</summary>
     bool IWorkbenchActivity.IsBusy => IsBusy;
+    /// <summary>用目前文件的快照觸發跨分頁轉入。</summary>
+    internal event Action<ImageAnnotationDocument, GeoShape[], int>? GeometryRequested;
 
     /// <summary>建立原生 WinForms 工具列與原圖座標的即時草稿互動。</summary>
     internal AnnotationPane()
@@ -87,13 +91,33 @@ internal sealed class AnnotationPane : UserControl, IWorkbenchActivity
         _undo = AddButton(history, "復原", (_, _) => { ResetDraft(); _document?.Undo(); RefreshDocument(); });
         _redo = AddButton(history, "重做", (_, _) => { ResetDraft(); _document?.Redo(); RefreshDocument(); });
         _clear = AddButton(history, "清除", (_, _) => { ResetDraft(); _document?.Clear(); RefreshDocument(); });
-        _save = AddButton(AddRow(), "另存標註 PNG", async (_, _) => await SavePngAsync());
+        var outputs = AddRow();
+        _save = AddButton(outputs, "另存標註 PNG", async (_, _) => await SavePngAsync());
+        _sendGeometry = AddButton(outputs, "送至幾何運算", (_, _) => SendGeometry());
         _form.Controls.Add(new Label { Text = "拖曳繪製；多邊形逐點按下，按右鍵或「完成多邊形」結束。\n文字可輸入繁體中文及換行；字級為線寬 × 8 px。", AutoSize = true, MaximumSize = new Size(290, 0), Margin = new Padding(3, 8, 3, 12) });
         _form.Controls.Add(_status);
         _tool.SelectedIndexChanged += (_, _) => { ResetDraft(); UpdateButtons(); };
         _preview.MouseDown += StartDrawing; _preview.MouseMove += MoveDrawing; _preview.MouseUp += FinishDrawing;
         _preview.Paint += PaintDraft;
         UpdateButtons();
+    }
+
+    /// <summary>轉換目前可量測的標註並交由主視窗切換分頁。</summary>
+    private void SendGeometry()
+    {
+        if (_document is not ImageAnnotationDocument document || GeometryRequested is null)
+        {
+            return;
+        }
+
+        var (shapes, skipped) = GeometryAnnotations.Convert(document.Annotations);
+        if (shapes.Length == 0)
+        {
+            _status.Text = "目前沒有可量測的有效圖形。";
+            return;
+        }
+
+        GeometryRequested.Invoke(document, shapes, skipped);
     }
 
     /// <summary>建立左側可換行的工具列。</summary>
@@ -308,6 +332,7 @@ internal sealed class AnnotationPane : UserControl, IWorkbenchActivity
         _form.Enabled = !IsBusy; _preview.Enabled = !IsBusy;
         _undo.Enabled = _document?.CanUndo == true; _redo.Enabled = _document?.CanRedo == true;
         _clear.Enabled = _document?.Annotations.Count > 0; _save.Enabled = _document is not null;
+        _sendGeometry.Enabled = _document?.Annotations.Any(item => GeometryAnnotations.Kind(item.Tool).HasValue) == true;
         _finishPolygon.Enabled = _polygonPoints.Count >= 3;
     }
 

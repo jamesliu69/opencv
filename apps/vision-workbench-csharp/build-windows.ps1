@@ -82,6 +82,7 @@ $notices = @{
 foreach ($notice in $notices.GetEnumerator()) {
     Copy-Item -LiteralPath (Join-Path $repo $notice.Value) -Destination (Join-Path $licenses $notice.Key)
 }
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'licenses\NetTopologySuite.md') -Destination $licenses
 
 $report = Join-Path $stage 'verification.txt'
 $runtime = Join-Path $publish 'OpenCV-Vision-Workbench-CSharp.exe'

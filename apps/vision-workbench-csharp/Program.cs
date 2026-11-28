@@ -19,10 +19,10 @@ internal static class Program
 
 internal sealed class MainForm : Form
 {
-    /// <summary>集中保存七個工作分頁的控制項。</summary>
+    /// <summary>集中保存八個工作分頁的控制項。</summary>
     internal TabControl Workspaces { get; } = new() { Dock = DockStyle.Fill, Padding = new Point(13, 7), Name = "Workspaces" };
 
-    /// <summary>將七個可獨立操作的工具接入主視窗。</summary>
+    /// <summary>接入八個工具，並將現有標註的原圖座標傳給幾何分頁。</summary>
     internal MainForm()
     {
         Text = "OpenCV 影像工作台（C#）";
@@ -35,19 +35,47 @@ internal sealed class MainForm : Form
         AddWorkspace("AOI 影像差異", new AoiDifferencePane());
         AddWorkspace("單相機校正", new CalibrationPane());
         AddWorkspace("影像處理", new ProcessingPane());
-        AddWorkspace("影像標註", new AnnotationPane());
+        var annotations = new AnnotationPane();
+        AddWorkspace("影像標註", annotations);
         AddWorkspace("AOI 檢測量測", new AoiInspectionPane());
         AddWorkspace("AOI 批次報表", new AoiBatchPane());
+        var geometry = new GeometryPane();
+        var geometryPage = AddWorkspace("幾何圖形運算", geometry);
+        annotations.GeometryRequested += (document, shapes, skipped) =>
+        {
+            if (geometry.IsBusy)
+            {
+                MessageBox.Show(this, "幾何分頁正在處理檔案，請在完成後再轉入圖形。", "幾何圖形運算");
+                return;
+            }
+            if (geometry.HasShapes && MessageBox.Show(this, "以這批標註取代幾何分頁目前的圖形？",
+                "轉入幾何圖形", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            {
+                return;
+            }
+
+            try
+            {
+                geometry.ImportAnnotations(document.Original, document.SourcePath, shapes, skipped);
+                Workspaces.SelectedTab = geometryPage;
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(this, exception.Message, "轉入幾何圖形失敗", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        };
         Controls.Add(Workspaces);
     }
 
-    /// <summary>讓每個工具填滿分頁並使用分頁標題作為導覽名稱。</summary>
-    private void AddWorkspace(string title, UserControl pane)
+    /// <summary>讓工具填滿分頁，回傳可由其他工具定位的分頁。</summary>
+    private TabPage AddWorkspace(string title, UserControl pane)
     {
         var page = new TabPage(title) { Padding = new Padding(8), UseVisualStyleBackColor = true };
         pane.Dock = DockStyle.Fill;
         page.Controls.Add(pane);
         Workspaces.TabPages.Add(page);
+        return page;
     }
 
     /// <summary>背景作業途中保留主視窗，並切到可查看進度的分頁。</summary>
