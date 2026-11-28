@@ -1,0 +1,299 @@
+using System.Drawing.Imaging;
+using System.Text;
+
+namespace VisionWorkbench;
+
+internal static class WorkbenchVerification
+{
+    /// <summary>重用 Python 版測試的兩個固定 QR 圖樣，避免與待驗解碼器共用編碼器。</summary>
+    private const string QrA = """
+        111111100010101111111
+        100000100000101000001
+        101110101010001011101
+        101110100000101011101
+        101110100101101011101
+        100000100111001000001
+        111111101010101111111
+        000000001010000000000
+        111011111010111000100
+        011110011111011111100
+        111110100001001011111
+        001010011111110100110
+        101110111111001001000
+        000000001000001110100
+        111111101000100101110
+        100000101000001101000
+        101110101010101101111
+        101110100011010011010
+        101110101101011111001
+        100000101001110110111
+        111111101011011001001
+        """;
+
+    /// <summary>用在多碼圖及部分解碼驗收的第二個固定 QR 圖樣。</summary>
+    private const string QrB = """
+        111111101100101111111
+        100000100100101000001
+        101110101010101011101
+        101110101001001011101
+        101110101110001011101
+        100000100000001000001
+        111111101010101111111
+        000000000110000000000
+        111100101010010011101
+        110100000010111110010
+        011110100010101000011
+        111001000010110011110
+        101001111101000111001
+        000000001010010010111
+        111111100010011101001
+        100000100001111100110
+        101110100011001110011
+        101110101000010100010
+        101110101011010001000
+        100000101001101010100
+        111111101001100001110
+        """;
+
+    /// <summary>從實際 exe 呼叫七個分頁的核心功能並記錄可重跑的結果。</summary>
+    internal static int Run(string report, string? samples)
+    {
+        var results = new List<string>();
+        var fixtures = Directory.CreateTempSubdirectory("影像工作台驗收-").FullName;
+        Check(results, "Windows x64 與影像橋接", VerifyInterop);
+        Check(results, "WinForms 七個分頁及影像座標", () => results.Add(VerifyTabs()));
+        Check(results, "Unicode 輸入、CSV 與輸出保護", () => VerifyFiles(fixtures));
+        Check(results, "QR 多碼、未解碼、壞檔與疊圖", () => VerifyQr(fixtures));
+        Check(results, "AOI 配方、檢測、批次與報表", AoiSelfCheck.Run);
+        Check(results, "影像處理與標註", ImageToolsSelfTest.Run);
+        if (samples is not null)
+        {
+            Check(results, "棋盤校正、JSON 往返與去畸變", () => results.Add(CalibrationSelfCheck.Run(samples)));
+        }
+
+        File.WriteAllLines(report, results, new UTF8Encoding(true));
+        return results.Any(line => line.StartsWith("FAIL", StringComparison.Ordinal)) ? 1 : 0;
+    }
+
+    /// <summary>逐項執行驗收，失敗時保留完整例外供排查。</summary>
+    private static void Check(List<string> results, string name, Action verify)
+    {
+        try
+        {
+            verify();
+            results.Add($"PASS {name}");
+        }
+        catch (Exception exception)
+        {
+            results.Add($"FAIL {name} {exception}");
+        }
+    }
+
+    /// <summary>驗證原生橋接可往返像素並執行實際 OpenCV 影像變換。</summary>
+    private static void VerifyInterop()
+    {
+        Require(Environment.Is64BitProcess, "預期 Windows x64 處理序。");
+        using var bitmap = new Bitmap(17, 11, PixelFormat.Format24bppRgb);
+        bitmap.SetPixel(2, 4, Color.FromArgb(16, 50, 128));
+        using var handle = NativeImage.FromBitmap(bitmap);
+        using var restored = handle.ToBitmap();
+        Require(restored.GetPixel(2, 4).ToArgb() == bitmap.GetPixel(2, 4).ToArgb(), "原生影像往返應保留原像素。");
+        using var inverted = NativeVision.Process(bitmap, 8);
+        Require(inverted.GetPixel(2, 4).ToArgb() == Color.FromArgb(239, 205, 127).ToArgb(), "反相像素不符。");
+        using var rotated = NativeVision.Process(bitmap, 2);
+        Require(rotated.Size == new Size(11, 17), "旋轉後寬高應互換。");
+        using var area = NativeVision.Process(bitmap, 0, 2, 4, 6, 5);
+        Require(area.Size == new Size(6, 5) && area.GetPixel(0, 0).ToArgb() == restored.GetPixel(2, 4).ToArgb(),
+            "裁切應使用來源像素座標。");
+        Require(bitmap.GetPixel(2, 4).ToArgb() == restored.GetPixel(2, 4).ToArgb(), "處理不應改寫原圖。");
+    }
+
+    /// <summary>用實際 WinForms 視窗逐一切換分頁並驗證拖曳座標映射。</summary>
+    private static string VerifyTabs()
+    {
+        using var form = new MainForm();
+        form.Size = form.MinimumSize;
+        form.Show();
+        Application.DoEvents();
+        string[] expected = ["QR 批次解碼", "AOI 影像差異", "單相機校正", "影像處理", "影像標註", "AOI 檢測量測", "AOI 批次報表"];
+        Require(form.Workspaces.TabPages.Cast<TabPage>().Select(page => page.Text).SequenceEqual(expected),
+            "分頁名稱或順序與 Python 版不符。");
+        var clickPoints = Enumerable.Range(0, expected.Length).Select(index =>
+        {
+            Rectangle header = form.Workspaces.GetTabRect(index);
+            var center = new Point(header.Left + header.Width / 2, header.Top + header.Height / 2);
+            Point client = form.PointToClient(form.Workspaces.PointToScreen(center));
+            return $"{client.X},{client.Y}";
+        }).ToArray();
+        for (int index = 0; index < expected.Length; index++)
+        {
+            form.Workspaces.SelectedIndex = index;
+            Application.DoEvents();
+            var pane = form.Workspaces.TabPages[index].Controls[0];
+            Require(pane.Visible && pane.Width > 0 && pane.Height > 0, $"分頁 {expected[index]} 尚未顯示。");
+        }
+
+        using var bitmap = new Bitmap(200, 100);
+        using var imageView = new ImageView { Size = new Size(400, 400) };
+        imageView.SetImage(bitmap);
+        Require(imageView.ImagePoint(new Point(200, 200)) == new Point(100, 50), "畫面中央應映射至原圖中央。");
+        Require(imageView.ImagePoint(new Point(200, 50)) is null, "留白範圍不得當成檢區起點。");
+        Require(imageView.ImageBoundaryPoint(new Point(450, 350), clamp: true) == new Point(200, 100),
+            "裁切矩形應能包含最後一列及最後一欄。");
+        Require(imageView.ImageRectangle(new Rectangle(10, 20, 30, 40)) == new Rectangle(20, 140, 60, 80),
+            "疊圖位置換算不符。");
+
+        var busyPage = new TabPage();
+        using var busyPane = new BusyTestPane();
+        busyPage.Controls.Add(busyPane);
+        form.Workspaces.TabPages.Add(busyPage);
+        form.Close();
+        Require(form.Visible && form.Workspaces.SelectedTab == busyPage, "背景作業進行中應留在主視窗。");
+        busyPane.Finish();
+        form.Close();
+        Require(form.IsDisposed, "背景作業完成後應可正常關閉。");
+        return "TAB-POINTS " + string.Join(' ', clickPoints);
+    }
+
+    /// <summary>驗證中文路徑、公式逸出及輸出到輸入同一路徑時會拒絕。</summary>
+    private static void VerifyFiles(string fixtures)
+    {
+        string source = Path.Combine(fixtures, "原圖.png");
+        using var bitmap = new Bitmap(4, 3);
+        bitmap.SetPixel(2, 1, Color.Green);
+        ImageFiles.Save(bitmap, source);
+        using var reopened = ImageFiles.Open(source);
+        Require(reopened.GetPixel(2, 1).ToArgb() == Color.Green.ToArgb(), "PNG 應保留像素。");
+        string alpha = Path.Combine(fixtures, "半透明.png");
+        using var transparent = new Bitmap(4, 3, PixelFormat.Format32bppArgb);
+        transparent.SetPixel(2, 1, Color.FromArgb(80, 24, 96, 120));
+        ImageFiles.Save(transparent, alpha);
+        using var opaque = ImageFiles.Open(alpha);
+        Require(opaque.GetPixel(2, 1).ToArgb() == Color.FromArgb(24, 96, 120).ToArgb(),
+            "PNG 解碼應沿用 OpenCV 的 RGB，忽略透明度。");
+        string rotated = Path.Combine(fixtures, "EXIF 方向.jpg");
+        using var jpeg = new MemoryStream();
+        bitmap.Save(jpeg, ImageFormat.Jpeg);
+        byte[] encoded = jpeg.ToArray();
+        byte[] orientation =
+        [
+            0xFF, 0xE1, 0x00, 0x22, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x49, 0x49, 0x2A, 0, 8, 0, 0, 0,
+            1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0
+        ];
+        File.WriteAllBytes(rotated, [.. encoded.AsSpan(0, 2), .. orientation, .. encoded.AsSpan(2)]);
+        using var oriented = ImageFiles.Open(rotated);
+        Require(oriented.Size == new Size(3, 4), "JPEG 解碼應套用 EXIF 方向。");
+        byte[] original = File.ReadAllBytes(source);
+        bool rejected = false;
+        try
+        {
+            ImageFiles.Save(bitmap, source, source);
+        }
+        catch (IOException)
+        {
+            rejected = true;
+        }
+
+        Require(rejected && original.SequenceEqual(File.ReadAllBytes(source)), "覆寫輸入檔時應保護來源。");
+        string report = Path.Combine(fixtures, "CSV 公式.csv");
+        Csv.Write(report, [["欄位", "數值"], ["=2+2", -5], ["甲,乙", 17], ["＝2+2", 5]]);
+        Require(File.ReadAllBytes(report).AsSpan().StartsWith(new byte[] { 0xEF, 0xBB, 0xBF }),
+            "CSV 應有 UTF-8 BOM。");
+        Require(File.ReadAllLines(report).SequenceEqual(new[] { "欄位,數值", "'=2+2,-5", "\"甲,乙\",17", "'＝2+2,5" }),
+            "CSV 應轉義可能執行的公式並保留負數。");
+        using (var locked = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Require(OutputFile.SamePath(source, @"\\?\" + source),
+                "Windows 路徑別名應識別成同一個受保護影像。");
+            Csv.Write(report, [["鎖定的來源檔案依然能保留在報表"]], source);
+        }
+
+        Require(File.ReadAllText(report).Contains("鎖定的來源檔案", StringComparison.Ordinal),
+            "來源遭其他程序鎖定時，既有批次報表仍應可更新。");
+    }
+
+    /// <summary>用同一組固定圖檢查標準 QR 解碼、錯誤和批次輸出。</summary>
+    private static void VerifyQr(string fixtures)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(fixtures, "QR 影像")).FullName;
+        using var single = new Bitmap(232, 232, PixelFormat.Format24bppRgb);
+        using (var drawing = Graphics.FromImage(single))
+        {
+            drawing.Clear(Color.White);
+            DrawQr(drawing, QrA, 0, 0);
+        }
+
+        using var multiple = new Bitmap(584, 312, PixelFormat.Format24bppRgb);
+        using (var drawing = Graphics.FromImage(multiple))
+        {
+            drawing.Clear(Color.White);
+            DrawQr(drawing, QrA, 40, 40);
+            DrawQr(drawing, QrB, 312, 40);
+        }
+
+        using var blank = new Bitmap(240, 240, PixelFormat.Format24bppRgb);
+        using (var drawing = Graphics.FromImage(blank))
+        {
+            drawing.Clear(Color.White);
+        }
+
+        File.WriteAllText(Path.Combine(folder, "0_壞檔.png"), "Not a PNG.");
+        ImageFiles.Save(single, Path.Combine(folder, "1_單碼.png"));
+        ImageFiles.Save(multiple, Path.Combine(folder, "2_多碼.JPG"));
+        ImageFiles.Save(blank, Path.Combine(folder, "3_空白.jpeg"));
+
+        var results = QrScanner.ScanFolder(folder).ToArray();
+        Require(results.Length == 4, "QR 批次應留下包含錯誤的逐檔結果。");
+        Require(results[0].Status == "read_error", $"損壞影像應回報 read_error，實際 {results[0].Status}。");
+        Require(results[1].Hits.Single().Text == "VISION-QR-A", "單碼內容不符。");
+        Require(results[2].Hits.Select(hit => hit.Text).Order().SequenceEqual(new[] { "VISION-QR-A", "VISION-QR-B" }),
+            "多碼圖應解出兩個固定內容。");
+        Require(results[2].Hits.All(hit => hit.Corners.Length == 4) && results[3].Hits.Count == 0,
+            "多碼須保留四角，空白圖須維持無碼。");
+        using var overlay = QrScanner.Annotate(multiple, results[2]);
+        Require(overlay.Size == multiple.Size, "定位標記圖應與來源同尺寸。");
+        string report = Path.Combine(fixtures, "QR 報表.csv");
+        QrScanner.Export(report, results);
+        Require(File.ReadAllText(report).Contains("VISION-QR-B", StringComparison.Ordinal), "報表應包含解碼內容。");
+    }
+
+    /// <summary>將固定的黑白模組放大，每個模組保持整數像素。</summary>
+    private static void DrawQr(Graphics graphics, string modules, int left, int top)
+    {
+        string[] rows = modules.Split('\n', StringSplitOptions.TrimEntries);
+        const int scale = 8;
+        const int quiet = 4;
+        for (int y = 0; y < rows.Length; y++)
+        {
+            for (int x = 0; x < rows[y].Length; x++)
+            {
+                if (rows[y][x] == '1')
+                {
+                    graphics.FillRectangle(Brushes.Black, left + (x + quiet) * scale, top + (y + quiet) * scale, scale, scale);
+                }
+            }
+        }
+    }
+
+    /// <summary>在觀察結果不符時回報具體的驗收條件。</summary>
+    private static void Require(bool result, string message)
+    {
+        if (!result)
+        {
+            throw new InvalidOperationException(message);
+        }
+    }
+
+    /// <summary>在關閉測試中模擬背景作業尚未完成的分頁。</summary>
+    private sealed class BusyTestPane : UserControl, IWorkbenchActivity
+    {
+        /// <summary>保留測試分頁的背景工作狀態。</summary>
+        private bool busy = true;
+
+        /// <summary>讓主視窗依測試設定決定是否攔下關閉。</summary>
+        bool IWorkbenchActivity.IsBusy => busy;
+
+        /// <summary>將測試分頁切換為背景工作已完成。</summary>
+        internal void Finish() => busy = false;
+    }
+}

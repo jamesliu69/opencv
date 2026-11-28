@@ -2,6 +2,8 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+
 namespace VisionWorkbench;
 
 /// <summary>固定對應 Python 影像處理選單的原生操作編號。</summary>
@@ -113,6 +115,14 @@ internal static class NativeVision
         return output.ToBitmap();
     }
 
+    /// <summary>從檔案位元組以 OpenCV 解碼，沿用 Python 版的 BGR 色彩和方向規則。</summary>
+    internal static Bitmap Decode(byte[] bytes)
+    {
+        Check(DecodeImage(bytes, bytes.Length, out var pointer));
+        using var image = NativeImage.Adopt(pointer);
+        return image.ToBitmap();
+    }
+
     /// <summary>讀取同一執行緒最近一次失敗的 UTF-8 訊息，指標由 DLL 持有。</summary>
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_last_error")]
     private static extern IntPtr LastError();
@@ -138,4 +148,8 @@ internal static class NativeVision
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_process")]
     private static extern int ProcessImage(NativeImage image, int operation,
         double a, double b, double c, double d, out IntPtr output);
+
+    /// <summary>將受控制的檔案位元組傳給 OpenCV 圖檔解碼器。</summary>
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_image_decode")]
+    private static extern int DecodeImage([In] byte[] bytes, int length, out IntPtr output);
 }

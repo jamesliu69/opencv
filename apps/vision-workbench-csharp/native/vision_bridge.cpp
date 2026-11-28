@@ -1,4 +1,5 @@
 #include "bridge_support.h"
+#include <opencv2/imgcodecs.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -23,9 +24,8 @@ namespace
     {
         const auto row_bytes = static_cast<std::int64_t>(width) * 3;
         if (!pointer || width <= 0 || height <= 0 || row_bytes > std::numeric_limits<int>::max()
-            || std::abs(static_cast<std::int64_t>(stride)) < row_bytes
-            || static_cast<std::int64_t>(width) * height > 40000000)
-            throw std::invalid_argument("BGR 像素、尺寸或列距不正確，且影像不可超過 4,000 萬像素。");
+            || std::abs(static_cast<std::int64_t>(stride)) < row_bytes)
+            throw std::invalid_argument("BGR 像素、尺寸或列距不正確。");
     }
 
     /// 依固定編號執行單一處理；所有路徑均回傳獨立的像素儲存空間。
@@ -127,6 +127,25 @@ namespace
         }
         return result;
     }
+}
+
+/// 對檔案位元組執行 OpenCV 彩色解碼，回傳橋接 DLL 擁有的新影像。
+VW_API int vw_image_decode(unsigned char* bytes, int length, void** output) noexcept
+{
+    return vw::guard([&]
+    {
+        if (!output)
+            throw std::invalid_argument("解碼輸出指標不可為空。");
+        *output = nullptr;
+        if (!bytes || length <= 0)
+            throw std::invalid_argument("請使用含有有效像素的 PNG 或 JPEG。");
+
+        const cv::Mat buffer(1, length, CV_8U, bytes);
+        auto decoded = cv::imdecode(buffer, cv::IMREAD_COLOR);
+        if (decoded.empty())
+            throw std::invalid_argument("無法解碼影像。");
+        *output = new cv::Mat(std::move(decoded));
+    });
 }
 
 /// 傳回目前呼叫執行緒的 UTF-8 錯誤；此查詢不清除訊息。
