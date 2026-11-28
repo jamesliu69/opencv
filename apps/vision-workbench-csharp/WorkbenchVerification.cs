@@ -66,6 +66,7 @@ internal static class WorkbenchVerification
         Check(results, "QR 多碼、未解碼、壞檔與疊圖", () => VerifyQr(fixtures));
         Check(results, "AOI 配方、檢測、批次與報表", AoiSelfCheck.Run);
         Check(results, "影像處理與標註", ImageToolsSelfTest.Run);
+        Check(results, "影像門檻及形態學的模式、像素與無效輸入", ImageToolsSelfTest.RunThresholdAndMorphology);
         Check(results, "點線與封閉幾何、交點、布林運算及標註轉入", GeoVerification.Run);
         if (samples is not null)
         {

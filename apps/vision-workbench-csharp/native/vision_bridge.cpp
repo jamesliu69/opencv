@@ -97,29 +97,42 @@ namespace
             cv::Canny(vw::gray(source), result, a, b);
             break;
         case 14:
-            cv::threshold(vw::gray(source), result, number(a, "threshold", 0, 255), 255, cv::THRESH_BINARY);
-            break;
         case 15:
-            cv::threshold(vw::gray(source), result, 0, 255, cv::THRESH_BINARY | cv::THRESH_OTSU);
+        case 24:
+        {
+            const bool fixed = operation == 14;
+            const double threshold = fixed ? number(a, "threshold", 0, 255) : 0;
+            const int mode = static_cast<int>(number(fixed ? b : a, "threshold mode", cv::THRESH_BINARY, cv::THRESH_TOZERO_INV, true));
+            const int method = fixed ? 0 : operation == 15 ? cv::THRESH_OTSU : cv::THRESH_TRIANGLE;
+            const double maximum = number(fixed ? c : b, "maximum", 0, 255, true);
+            // 既有橋接呼叫以 0 略過未指定的輸出亮度。
+            cv::threshold(vw::gray(source), result, threshold, maximum == 0 ? 255 : maximum, mode | method);
             break;
+        }
         case 16:
         {
             const int block = static_cast<int>(number(a, "block", 3, 99, true, true));
             const double offset = number(b, "offset", -255, 255);
-            cv::adaptiveThreshold(vw::gray(source), result, 255, cv::ADAPTIVE_THRESH_GAUSSIAN_C,
-                cv::THRESH_BINARY, block, offset);
+            const int mode = static_cast<int>(number(c, "adaptive threshold mode", 0, 3, true));
+            const double maximum = number(d, "maximum", 0, 255, true);
+            cv::adaptiveThreshold(vw::gray(source), result, maximum == 0 ? 255 : maximum,
+                (mode & 1) ? cv::ADAPTIVE_THRESH_MEAN_C : cv::ADAPTIVE_THRESH_GAUSSIAN_C,
+                (mode & 2) ? cv::THRESH_BINARY_INV : cv::THRESH_BINARY, block, offset);
             break;
         }
         case 17:
         case 18:
         case 19:
         case 20:
+        case 21:
+        case 22:
+        case 23:
         {
             const int kernel = static_cast<int>(number(a, "kernel", 1, 99, true, true));
             const int iterations = static_cast<int>(number(b, "iterations", 1, 20, true));
-            const int mode = operation == 17 ? cv::MORPH_ERODE : operation == 18 ? cv::MORPH_DILATE
-                : operation == 19 ? cv::MORPH_OPEN : cv::MORPH_CLOSE;
-            cv::morphologyEx(source, result, mode, cv::Mat::ones(kernel, kernel, CV_8U),
+            const int shape = static_cast<int>(number(c, "kernel shape", cv::MORPH_RECT, cv::MORPH_DIAMOND, true));
+            const int mode = cv::MORPH_ERODE + operation - 17;
+            cv::morphologyEx(source, result, mode, cv::getStructuringElement(shape, cv::Size(kernel, kernel)),
                 cv::Point(-1, -1), iterations);
             break;
         }

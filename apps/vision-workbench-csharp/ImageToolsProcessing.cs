@@ -4,9 +4,9 @@ using System.Runtime.InteropServices;
 
 namespace VisionWorkbench;
 
-/// <summary>描述處理器表單數值的預設值、範圍與整數或奇數限制。</summary>
+/// <summary>描述處理器表單的數值限制；具名選項以清單索引傳給原生處理器。</summary>
 internal sealed record ImageParameter(string Label, double Default, double Minimum, double Maximum,
-    bool Integer = false, bool Odd = false);
+    bool Integer = false, bool Odd = false, string[]? Choices = null);
 
 /// <summary>以固定原生 ID 連接繁中選單與原生 OpenCV 處理。</summary>
 internal sealed record OperationDefinition(int Id, string Category, string Title, params ImageParameter[] Parameters)
@@ -15,9 +15,22 @@ internal sealed record OperationDefinition(int Id, string Category, string Title
     public override string ToString() => Title;
 }
 
-/// <summary>保留與 Python 工作台相同的 21 項操作及輸入限制。</summary>
+/// <summary>保存可套用至目前影像的操作與參數定義。</summary>
 internal static class ImageToolsOperations
 {
+    /// <summary>依 OpenCV ThresholdTypes 的順序列出五種像素輸出規則。</summary>
+    private static readonly ImageParameter ThresholdMode = new("門檻模式", 0, 0, 4, true,
+        Choices: ["二值", "反向二值", "截斷", "低值歸零", "高值歸零"]);
+    /// <summary>二值類模式命中時的亮度；截斷及歸零模式依原像素與門檻決定。</summary>
+    private static readonly ImageParameter ThresholdMaximum = new("二值輸出亮度", 255, 1, 255, true);
+    /// <summary>共用置中、奇數邊長的結構元素及套用次數。</summary>
+    private static readonly ImageParameter[] MorphologyParameters =
+    [
+        new("核心奇數 1～99", 3, 1, 99, true, true),
+        new("次數 1～20", 1, 1, 20, true),
+        new("結構元素", 0, 0, 3, true, Choices: ["矩形", "十字", "橢圓", "菱形"])
+    ];
+
     /// <summary>操作順序就是 NativeVision.Process 的 ABI 編號。</summary>
     internal static readonly OperationDefinition[] All =
     [
@@ -31,12 +44,19 @@ internal static class ImageToolsOperations
         new(11, "平滑與邊緣", "Gaussian 模糊", new ImageParameter("核心奇數 3～99", 3, 3, 99, true, true)),
         new(12, "平滑與邊緣", "中值模糊", new ImageParameter("核心奇數 3～99", 3, 3, 99, true, true)),
         new(13, "平滑與邊緣", "Canny 邊緣", new("低門檻 0～255", 100, 0, 255), new("高門檻 0～255", 200, 0, 255)),
-        new(14, "二值化", "固定門檻", new ImageParameter("門檻 0～255", 127, 0, 255)), new(15, "二值化", "Otsu 自動門檻"),
-        new(16, "二值化", "自適應門檻", new("區塊奇數 3～99", 11, 3, 99, true, true), new("偏移 C −255～255", 2, -255, 255)),
-        new(17, "形態學", "侵蝕", new("核心奇數 1～99", 3, 1, 99, true, true), new("次數 1～20", 1, 1, 20, true)),
-        new(18, "形態學", "膨脹", new("核心奇數 1～99", 3, 1, 99, true, true), new("次數 1～20", 1, 1, 20, true)),
-        new(19, "形態學", "開運算", new("核心奇數 1～99", 3, 1, 99, true, true), new("次數 1～20", 1, 1, 20, true)),
-        new(20, "形態學", "閉運算", new("核心奇數 1～99", 3, 1, 99, true, true), new("次數 1～20", 1, 1, 20, true))
+        new(14, "二值化", "固定門檻", new("門檻 0～255", 127, 0, 255), ThresholdMode, ThresholdMaximum),
+        new(15, "二值化", "Otsu 自動門檻", ThresholdMode, ThresholdMaximum),
+        new(16, "二值化", "自適應門檻", new("區塊奇數 3～99", 11, 3, 99, true, true),
+            new("偏移 C −255～255", 2, -255, 255), new("自適應方法與模式", 0, 0, 3, true,
+                Choices: ["Gaussian 二值", "平均值二值", "Gaussian 反向二值", "平均值反向二值"]), ThresholdMaximum),
+        new(17, "形態學", "侵蝕", MorphologyParameters),
+        new(18, "形態學", "膨脹", MorphologyParameters),
+        new(19, "形態學", "開運算", MorphologyParameters),
+        new(20, "形態學", "閉運算", MorphologyParameters),
+        new(21, "形態學", "形態學梯度", MorphologyParameters),
+        new(22, "形態學", "頂帽", MorphologyParameters),
+        new(23, "形態學", "黑帽", MorphologyParameters),
+        new(24, "二值化", "Triangle 自動門檻", ThresholdMode, ThresholdMaximum)
     ];
 
     /// <summary>在呼叫原生橋接前驗證參數，裁切採用目前結果的原圖座標。</summary>

@@ -1,0 +1,217 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$ZipPath,
+    [string]$EvidenceRoot = (Join-Path $PSScriptRoot '.build/evidence'),
+    [string]$VerificationReport
+)
+
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing.Common
+Add-Type @'
+using System.Text;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+public static class WorkbenchUiMessages {
+    private delegate bool WindowCallback(nint window, nint state);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(WindowCallback callback, nint state);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(nint parent, WindowCallback callback, nint state);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint process);
+    [DllImport("user32.dll")] private static extern int GetDlgCtrlID(nint window);
+    [DllImport("user32.dll")] private static extern nint GetParent(nint window);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(nint window, StringBuilder name, int capacity);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(nint window, StringBuilder text, int capacity);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern nint SendMessageTimeout(nint window, int message, nint argument, string data, uint flags, uint timeout, out nint result);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", SetLastError = true)]
+    private static extern nint SendNumber(nint window, int message, nint argument, nint data, uint flags, uint timeout, out nint result);
+    [DllImport("user32.dll")] internal static extern bool PostMessage(nint window, int message, nint argument, nint data);
+    public static void Post(nint window, int message, nint argument, nint data) {
+        if (!PostMessage(window, message, argument, data)) throw new System.ComponentModel.Win32Exception();
+    }
+    public static nint Dialog(uint process) {
+        nint result = 0;
+        EnumWindows((window, _) => {
+            GetWindowThreadProcessId(window, out uint owner);
+            if (owner != process || !IsWindowVisible(window)) return true;
+            var name = new StringBuilder(32);
+            GetClassName(window, name, name.Capacity);
+            if (name.ToString() != "#32770") return true;
+            result = window;
+            return false;
+        }, 0);
+        return result;
+    }
+    public static Task Invoke(object pattern) {
+        return Task.Run(() => pattern.GetType().GetMethod("Invoke").Invoke(pattern, null));
+    }
+    public static bool Submit(nint dialog, string path) {
+        nint edit = 0, button = 0;
+        EnumChildWindows(dialog, (window, _) => {
+            int id = GetDlgCtrlID(window);
+            var name = new StringBuilder(32);
+            GetClassName(window, name, name.Capacity);
+            if (id is 1148 or 1001 && name.ToString() == "Edit") edit = window;
+            if (id == 1 && name.ToString() == "Button") button = window;
+            return edit == 0 || button == 0;
+        }, 0);
+        if (edit == 0 || button == 0) return false;
+        if (SendMessageTimeout(edit, 0x000C, 0, path, 2, 2000, out _) == 0)
+            throw new System.ComponentModel.Win32Exception();
+        Post(dialog, 0x0111, 1, button);
+        return true;
+    }
+    public static void Select(nint combo, string text) {
+        if (SendMessageTimeout(combo, 0x0158, -1, text, 2, 2000, out nint index) == 0 || index < 0)
+            throw new System.InvalidOperationException(text);
+        if (SendNumber(combo, 0x014E, index, 0, 2, 2000, out nint selected) == 0 || selected != index)
+            throw new System.InvalidOperationException(text);
+        Post(GetParent(combo), 0x0111, (GetDlgCtrlID(combo) & 0xffff) | (1 << 16), combo);
+    }
+    public static string Describe(nint dialog) {
+        var title = new StringBuilder(256);
+        GetWindowText(dialog, title, title.Capacity);
+        EnumChildWindows(dialog, (window, _) => {
+            var name = new StringBuilder(32);
+            GetClassName(window, name, name.Capacity);
+            if (name.ToString() == "Edit" || name.ToString() == "Button")
+                title.Append(' ').Append(name).Append('=').Append(GetDlgCtrlID(window));
+            return true;
+        }, 0);
+        return title.ToString();
+    }
+}
+'@
+
+# 輪詢條件直到表單完成非同步處理，逾時時保留實際輸出供查核。
+function Wait-For([string]$Description, [scriptblock]$Probe) {
+    $limit = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $value = & $Probe
+        if ($value) { return $value }
+        Start-Sleep -Milliseconds 80
+    } while ($limit.Elapsed.TotalSeconds -lt 10)
+    throw "等待逾時：$Description"
+}
+
+# 從指定視窗找具名控制項，以類型排除同名標籤。
+function Find-Control($Root, $Name, $Type) {
+    $conditions = [Windows.Automation.AndCondition]::new(
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Name),
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, $Type))
+    $Root.FindFirst([Windows.Automation.TreeScope]::Descendants, $conditions)
+}
+
+# 在原生 ComboBox 依文字選取項目並送出 CBN_SELCHANGE，確認表單收到選取值。
+function Select-Option($Name, $Option) {
+    $combo = Wait-For $Name { Find-Control $window $Name ([Windows.Automation.ControlType]::ComboBox) }
+    if ($combo.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -eq $Option) { return }
+    [WorkbenchUiMessages]::Select($combo.Current.NativeWindowHandle, $Option)
+    $null = Wait-For "選取 $Option" {
+        $combo.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -eq $Option
+    }
+}
+
+# 排入按鈕點擊，避免同步自動化呼叫被應用程式的模態對話框阻塞。
+function Start-Click($Name) {
+    $button = Wait-For $Name {
+        $element = Find-Control $window $Name ([Windows.Automation.ControlType]::Button)
+        if ($element -and $element.Current.IsEnabled) { $element }
+    }
+    [WorkbenchUiMessages]::Invoke($button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern))
+}
+
+# 操作同一處理序的檔案對話框，以 Win32 控制項 ID 辨識確定與檔名欄。
+function Submit-FileDialog($Path) {
+    $handle = Wait-For "開啟 $Path 的檔案對話框" { [WorkbenchUiMessages]::Dialog($process.Id).ToInt64() }
+    try {
+        Write-Verbose "提交 $Path"
+        $null = Wait-For '檔案名稱與確定按鈕' { [WorkbenchUiMessages]::Submit($handle, $Path) }
+        $null = Wait-For '檔案對話框關閉' { [WorkbenchUiMessages]::Dialog($process.Id) -eq [IntPtr]::Zero }
+    } catch {
+        throw "$_ $Path [$([WorkbenchUiMessages]::Describe($handle))]"
+    }
+}
+
+$zip = (Resolve-Path -LiteralPath $ZipPath).Path
+if (-not $VerificationReport) { $VerificationReport = Join-Path (Split-Path -Parent $zip) 'verification.txt' }
+$coords = (Select-String -LiteralPath $VerificationReport -Pattern '^TAB-POINTS (.*)$').Matches[0].Groups[1].Value.Split(' ')[3].Split(',')
+$evidence = Join-Path ([IO.Path]::GetFullPath($EvidenceRoot)) ('processing-ui-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$unpacked = Join-Path $evidence 'unpacked'
+Expand-Archive -LiteralPath $zip -DestinationPath $unpacked
+$fixture = Join-Path $evidence '檢查來源.png'
+$output = Join-Path $evidence '形態學梯度結果.png'
+
+$source = [Drawing.Bitmap]::new(9, 9, [Drawing.Imaging.PixelFormat]::Format24bppRgb)
+try {
+    $graphics = [Drawing.Graphics]::FromImage($source)
+    try { $graphics.Clear([Drawing.Color]::Black) } finally { $graphics.Dispose() }
+    $source.SetPixel(4, 4, [Drawing.Color]::White)
+    $source.Save($fixture, [Drawing.Imaging.ImageFormat]::Png)
+} finally { $source.Dispose() }
+$hash = (Get-FileHash -LiteralPath $fixture).Hash
+
+$exe = Join-Path $unpacked 'OpenCV-Vision-Workbench-CSharp.exe'
+$process = Start-Process -FilePath $exe -WindowStyle Normal -PassThru
+try {
+    $desktop = [Windows.Automation.AutomationElement]::RootElement
+    $pidCondition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id)
+    $windowCondition = [Windows.Automation.AndCondition]::new($pidCondition,
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'OpenCV 影像工作台（C#）'))
+    $window = Wait-For '工作台正常啟動' { $desktop.FindFirst([Windows.Automation.TreeScope]::Children, $windowCondition) }
+    $tab = $window.FindFirst([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Tab))
+    # 使用成品自測擷取的 WinForms 分頁標頭座標，避開原生 UIA 分頁代理的索引錯位。
+    $position = ([int]$coords[1] -shl 16) -bor [int]$coords[0]
+    [WorkbenchUiMessages]::Post($tab.Current.NativeWindowHandle, 0x0201, 1, $position)
+    [WorkbenchUiMessages]::Post($tab.Current.NativeWindowHandle, 0x0202, 0, $position)
+    $click = Start-Click '開啟影像'
+    Submit-FileDialog $fixture
+    $click.GetAwaiter().GetResult()
+    Select-Option '處理分類' '二值化'
+    Select-Option '處理操作' 'Triangle 自動門檻'
+    Select-Option '門檻模式' '反向二值'
+    (Start-Click '套用操作').GetAwaiter().GetResult()
+    $null = Wait-For 'Triangle 預覽' {
+        Find-Control $window '已套用「Triangle 自動門檻」。' ([Windows.Automation.ControlType]::Text)
+    }
+    (Start-Click '復原上一步').GetAwaiter().GetResult()
+    $null = Wait-For '原像素復原' { Find-Control $window '已復原上一步。' ([Windows.Automation.ControlType]::Text) }
+
+    Select-Option '處理分類' '形態學'
+    Select-Option '處理操作' '形態學梯度'
+    Select-Option '結構元素' '菱形'
+    (Start-Click '套用操作').GetAwaiter().GetResult()
+    $null = Wait-For '形態學梯度預覽' { Find-Control $window '已套用「形態學梯度」。' ([Windows.Automation.ControlType]::Text) }
+    $click = Start-Click '另存結果'
+    Submit-FileDialog $output
+    $click.GetAwaiter().GetResult()
+    $null = Wait-For '另存 PNG 完成' { Test-Path -LiteralPath $output }
+} finally {
+    if (-not $process.HasExited) {
+        $dialog = [WorkbenchUiMessages]::Dialog($process.Id)
+        if ($dialog -ne [IntPtr]::Zero) { [WorkbenchUiMessages]::Post($dialog, 0x0010, 0, 0) }
+        $process.Refresh()
+        [void]$process.CloseMainWindow()
+        if (-not $process.WaitForExit(2500)) { Stop-Process -InputObject $process }
+    }
+}
+
+$result = [Drawing.Bitmap]::new($output)
+try {
+    if ($result.Width -ne 9 -or $result.Height -ne 9) { throw '匯出 PNG 尺寸錯誤。' }
+    for ($y = 0; $y -lt 9; $y++) {
+        for ($x = 0; $x -lt 9; $x++) {
+            $expected = if ([Math]::Abs($x - 4) + [Math]::Abs($y - 4) -le 1) { [Drawing.Color]::White } else { [Drawing.Color]::Black }
+            if ($result.GetPixel($x, $y).ToArgb() -ne $expected.ToArgb()) { throw "匯出像素 ($x, $y) 錯誤。" }
+        }
+    }
+} finally { $result.Dispose() }
+if ((Get-FileHash -LiteralPath $fixture).Hash -ne $hash) { throw '來源 PNG 雜湊已改變。' }
+
+@(
+    "ZIP SHA256=$((Get-FileHash -LiteralPath $zip).Hash)"
+    "來源 PNG SHA256=$hash"
+    "輸出 PNG SHA256=$((Get-FileHash -LiteralPath $output).Hash)"
+    'PASS 乾淨解壓、正常啟動、原生開檔、Triangle 反向二值預覽、復原、菱形梯度、原生另存及 9 × 9 PNG 全像素'
+) | Tee-Object -FilePath (Join-Path $evidence 'report.txt')

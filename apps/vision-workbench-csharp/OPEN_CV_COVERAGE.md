@@ -1,0 +1,99 @@
+# OpenCV 公開能力覆蓋矩陣
+
+來源為 **OpenCV 5.2.0-dev**，來源提交 `c685c9a222e3bd17ea374d4733f4139b4bd75bb4`，工作台基線為 `9ad5df34b8766edea41d95119c58999d7fc50ef1`。在工作台目錄執行 `./inventory-opencv.ps1`。輸出位於 `.build/coverage`，包含來源版本、模組、版本控制中的公開 include 路徑、宣告標記、範例與文件路徑。
+
+本次索引含 **22 個主模組目錄、291 個直接位於公開 include 樹的追蹤檔案、3,738 行宣告及文件標記、2,279 個範例及文件路徑**。標記是一個定位索引，行數可能包含型別、部分多行宣告、文件群組及巨集定義。標記之外的 C++ inline、模板、未標記的列舉和相依標頭仍須逐項複核。後續以固定能力編號對照完整簽章及參數規則，模組或家族列可保留為索引。
+
+## Windows x64 Release 實際建置
+
+`BUILD_LIST` 明列 `core,imgproc,imgcodecs,objdetect,calib,video`。以生成的 `.build/opencv/opencv2/opencv_modules.hpp`、`OpenCVConfig.cmake` 及 `CMakeVars.txt` 查核，另編入 `features,flann,geometry,stereo`，合計十個靜態模組。橋接 DLL 的 CMake 元件列出七個直接連結模組，工作台能力另按實際呼叫確認。
+
+| 模組 | Release | 公開入口、既有對接及盤點動作 |
+|---|---|---|
+| `calib` | 已編入 | `opencv2/calib.hpp`。單相機棋盤校正、重投影、去畸變已接入。盤點其他靶標、校正重載及旗標、PnP、立體及手眼校正。 |
+| `core` | 已編入 | `opencv2/core.hpp` 與 `core/*`。Mat 生命週期、BGR 往返、LUT、幾何索引與部分 AOI 陣列運算已接入。盤點深度、通用 Mat、代數、持久化、GPU 及平台後端。 |
+| `dnn` | 未編入 | `opencv2/dnn.hpp` 與 `dnn/*`。依序驗證 CPU ONNX 輸入、前處理、推論及結果，再盤點模型格式、層、網路及各後端。 |
+| `features` | 依賴編入 | `opencv2/features.hpp`。尚待接出關鍵點、描述子、關鍵點繪製及匹配。 |
+| `flann` | 依賴編入 | `opencv2/flann.hpp`、`flann/miniflann.hpp` 等。盤點精確及近鄰索引、距離、搜尋與索引持久化。 |
+| `geometry` | 依賴編入 | `opencv2/geometry.hpp`。現有幾何 UI 多由 C# 及 NetTopologySuite 實作，橋接另有校正及幾何支援。盤點 2D、3D、線段、姿態與需 Eigen 的項目。 |
+| `highgui` | 未編入 | `opencv2/highgui.hpp`。逐項對照現有 WinForms 視窗、滑鼠與影像預覽。另盤點 Win32、OpenGL 與外部 GUI 後端。 |
+| `imgcodecs` | 已編入 | `opencv2/imgcodecs.hpp`。目前以 `imdecode` 解碼 8U BGR PNG／JPEG，GDI+ 負責輸出。盤點旗標、格式、深度、多頁、動畫及中繼資料。 |
+| `imgproc` | 已編入 | `opencv2/imgproc.hpp`。影像處理與 AOI 有部分入口，以下按門檻、形態學、繪圖、輪廓等區分。 |
+| `java` | 未編入 | Java 與 Android 語言繫結及平台相機介面，列為重複語言繫結及平台差異。 |
+| `js` | 未編入 | JavaScript／WebAssembly 繫結。算法隨原生模組盤點。 |
+| `objc` | 未編入 | Objective-C／Apple 平台繫結。算法隨原生模組盤點。 |
+| `objdetect` | 已編入 | `opencv2/objdetect.hpp` 與 `objdetect/*`。已接 QR。盤點條碼、標記偵測、QR 編碼、分類器、人臉及板卡。 |
+| `photo` | 未編入 | `opencv2/photo.hpp`。盤點去噪、修補、HDR、色調映射及影像融合。 |
+| `ptcloud` | 未編入 | `opencv2/ptcloud.hpp` 及 `ptcloud/*`。盤點點雲資料、配準、取樣及過濾。 |
+| `python` | 未編入 | Python 生成繫結與 NumPy 轉換規則。算法隨原生模組盤點。 |
+| `stereo` | 依賴編入 | `opencv2/stereo.hpp`。盤點立體匹配器、視差及參數附件，尚待接出。 |
+| `stitching` | 未編入 | `opencv2/stitching.hpp` 及 `stitching/detail/*`。盤點整體拼接、曝光補償、接縫、投影與融合。 |
+| `ts` | 未編入 | `opencv2/ts.hpp` 及 `ts/*`。OpenCV 測試及效能測試工具。 |
+| `video` | 已編入 | `opencv2/video.hpp`、`video/tracking.hpp` 等。已接 ECC 配準。盤點光流、背景分離、追蹤與濾波。 |
+| `videoio` | 未編入 | `opencv2/videoio.hpp`、`videoio/registry.hpp` 等。優先驗證檔案與合成影片，另列相機及編解碼後端。 |
+| `world` | 未編入 | 包含其他 OpenCV 模組的聚合建置方式。工作台使用依模組靜態連結。 |
+
+## 已對照的能力
+
+每列以程式入口所支援的變體為範圍。未接的其他變體留在各自的待辦列，或列於仍待細分的家族。原生矩陣的灰階結果在目前 WinForms 預覽、直方圖及匯出入口複製為 24 bpp Bitmap。除非列內另註，畫面輸入採 PNG／JPEG，運算使用 8U BGR 或由 BGR 轉換的 8U 灰階，影像結果可匯出 PNG／JPEG。
+
+| ID | 來源 API／用途 | C#／橋接及操作入口 | 型別、參數及輸出 | 狀態 | 證據及下一步 |
+|---|---|---|---|---|---|
+| CORE-001 | `Mat`、尺寸、列距、8U 轉移 | `NativeImage`／`vw_image_from_bgr`、`vw_image_copy_bgr`、`vw_image_info`、`vw_image_release`，各影像分頁 | 24 bpp 負列距可複製，原生 8UC1／3，SafeHandle 釋放 | 已離線驗證 | `VerifyInterop` 針對實際 DLL 驗證 BGR 往返與尺寸；補跨深度、四通道及更多列距邊界。 |
+| CORE-002 | `Mat(Rect)`、`clone` | `NativeVision.Process`／`vw_process(0)`，拖曳裁切 | 原圖像素座標、非空矩形；回傳獨立區塊 | 已離線驗證 | `VerifyInterop`、`RunProcessing` 驗證裁切尺寸、像素、無效矩形、串接與復原。 |
+| CORE-003 | `rotate`、`flip` | `vw_process(2–6)`，處理頁「幾何」 | 90°、−90°、180°；上下及左右；同型 | 已實作待驗證 | `VerifyInterop` 驗證順 90° 尺寸。補逐變體像素矩陣。 |
+| CORE-004 | `bitwise_not` | `vw_process(8)`，處理頁「反相」 | 8U BGR，各通道 255 減原值 | 已離線驗證 | `VerifyInterop` 驗證 RGB 三通道。另盤點 bitwise 遮罩及二元運算。 |
+| CORE-005 | `LUT` | `vw_process(9–10)`，亮度與對比、Gamma | 256 筆 8U 查表。亮度範圍 −255～255、對比 0～5、Gamma 0.05～10 | 已實作待驗證 | `RunProcessing` 拒絕非有限 Gamma，待補數值端點及通用查表。 |
+| CORE-006 | `add*`、`multiply`、`convertTo`、`split`／`merge`、遮罩、代數、FFT、I/O | AOI 內部使用部分陣列函式，待逐項接出 | 整數、浮點、複數、稀疏矩陣與運算溢位規則待細分 | 待盤點 | `core.hpp`、`core/*` 及公開標記索引。先補像素型別及通道模型。 |
+| IO-001 | `imdecode(buf, IMREAD_COLOR)` | `ImageFiles.Open`／`vw_image_decode`，各影像分頁 | `.png`、`.jpg`、`.jpeg`；記憶體輸入、8U BGR，Unicode 檔名由 C# 讀取 | 已離線驗證 | `VerifyFiles`、`VerifyQr` 及棋盤樣本；補同尺寸異深度、EXIF 與縮圖旗標。 |
+| IO-002 | `imencode`、`imwrite`、寫入旗標 | `ImageFiles.Save` 已有 PNG／JPEG GDI+ 入口；OpenCV 編碼尚待接出 | 8U 輸出雜湊、來源保護既有；OpenCV 壓縮等級、品質與 codec 數量待細分 | 待實作 | `imgcodecs.hpp`、`VerifyFiles`。沿用 Unicode 及原子寫入，驗證相容性。 |
+| IO-003 | `imread`（值回傳及指定輸出）、`imdecode(..., Mat*)`、讀取旗標 | 待接 | unchanged、灰階、RGB、ANYDEPTH、縮減比例、方向及預配置重用 | 待實作 | 先接檔案格式與深度選擇，配已知 16U、透明度與 EXIF 樣本。 |
+| IO-004 | `imreadmulti`、`imdecodemulti`、`imencodemulti`、`imcount`、`ImageCollection` | 待接 | 全部或範圍取頁、逐頁迭代、格式相容性 | 待實作 | `imgcodecs.hpp`。確認 TIFF 建置、記憶體限制和取消。 |
+| IO-005 | `*WithMetadata`、`*animation`、`haveImageReader`／`haveImageWriter` | 待接 | EXIF、ICC 等中繼資料，動畫影格、時間與重複，讀寫能力探測 | 待實作 | 按每個 codec 的 CMake 開關實測及補可分發授權。 |
+| PROC-001 | `resize` | `vw_process(1)`，指定尺寸縮放 | 兩軸皆縮小用 `INTER_AREA`，其餘 `INTER_LINEAR`；邊長 1～16384、總像素至 4,000 萬 | 已實作待驗證 | 既有驗收拒絕面積超限。補像素、單軸、`fx/fy` 和插值變體。 |
+| PROC-002 | `cvtColor` 的 BGR↔GRAY | `vw::gray`、`vw::bgr`、`vw_process(7)`，處理與各檢測流程 | 8UC1／3，灰階預覽還原 BGR | 已離線驗證 | `RunProcessing` 的標準 RGB 色塊分箱；其餘色彩空間見 PROC-003。 |
+| PROC-003 | `cvtColor`、`cvtColorTwoPlane`、`demosaicing` | 待接 | HSV／Lab／YUV、RGB／RGBA、Bayer 等轉換碼及深度 | 待盤點 | `imgproc.hpp` 的 `ColorConversionCodes` 逐值對照。 |
+| PROC-004 | `GaussianBlur`、`medianBlur`、`Canny` | `vw_process(11–13)`，平滑與邊緣 | 3～99 奇數核；自動 sigma；灰階 Canny 預設 aperture/L1、雙門檻 | 已實作待驗證 | 既有驗收拒絕錯誤核心與門檻順序。補像素、邊界、梯度重載及可調參數。 |
+| PROC-005 | `threshold`，固定、`THRESH_OTSU`、`THRESH_TRIANGLE` | `ImageProcessingDocument.Apply`／`vw_process(14,15,24)`，二值化 | 8UC1，固定門檻 0～255；兩種自動法各可搭五種 `THRESH_*` 輸出；二值亮度 1～255，輸出同尺寸 | 已離線驗證 | `RunThresholdAndMorphology` 驗證三種方法各五種像素規則、等於固定門檻的邊界、指定亮度及非法模式。另用桌面驗收操作 Triangle 反向二值與復原。 |
+| PROC-006 | `adaptiveThreshold` | `ImageProcessingDocument.Apply`／`vw_process(16)`，自適應門檻 | 8UC1，Gaussian／平均值 × 二值／反向；區塊 3～99 奇數、C −255～255、亮度 1～255 | 已離線驗證 | 像素自測涵蓋四種組合、方法差異、無效區塊及處理串接。 |
+| PROC-007 | `thresholdWithMask`、`THRESH_DRYRUN`、`threshold` 的原生其他深度／多通道／回傳門檻 | 待接 | 8U 遮罩外保留，回傳實際門檻，驗證 16U Otsu 及固定門檻其他型別 | 待實作 | `imgproc.hpp` 簽章與注意事項。需多深度影像入口及可顯示數值結果。 |
+| PROC-008 | `morphologyEx` 及 `getStructuringElement` 的七種運算及四種形狀 | `ImageProcessingDocument.Apply`／`vw_process(17–23)`，形態學 | 8U BGR，侵蝕、膨脹、開、閉、梯度、頂帽、黑帽；置中 1～99 奇數邊長、1～20 次、矩形／十字／橢圓／菱形 | 已離線驗證 | 像素自測驗證全部 28 種組合、精確面積、尺寸、錯誤結構、復原與來源。桌面驗收逐像素讀回菱形梯度 PNG。 |
+| PROC-009 | `MORPH_HITMISS`、自訂核、anchor／border 型別及值、其他深度 | 待接 | 8UC1 二值影像及有號結構元素；其他形態學保留來源合法深度 | 待實作 | 以二值圖樣及角落測試；另列 `erode`／`dilate` 的預設和參數對應。 |
+| PROC-010 | `calcHist`、`calcBackProject`、`compareHist`、`equalizeHist`、`CLAHE` | `ImageHistogram` 已提供 C# 256 分箱、預覽和 CSV；原生功能待接 | 8U 精確整數直方圖；均勻或非均勻 bin、遮罩、多維及原生回投待細分 | 待實作 | `RunProcessing` 只證現有灰階與 RGB 統計，不能覆蓋原生 API。 |
+| PROC-011 | `blur`、`boxFilter`、`bilateralFilter`、`filter2D`、`sepFilter2D`、梯度及核產生 | 待接 | 各深度、邊界、原始核、輸出深度及單位待細分 | 待盤點 | `imgproc_filter` 及 `imgproc_feature` 公開宣告。 |
+| PROC-012 | `warpAffine`、`warpPerspective`、`remap`、`get*Transform`、`warpPolar`、`pyr*` | AOI 內部有仿射；通用變換待接 | 矩陣、點座標、插值、邊界及 map 型別 | 待盤點 | `imgproc_transform` 公開宣告。 |
+| PROC-013 | `line`、`arrowedLine`、`rectangle`、`circle`、`ellipse`、`polylines`、`fillPoly`、`putText` | 原生 AOI 用 `rectangle`；現有 `ImageAnnotationDocument` 走 GDI+ | 既有標註有 Unicode 字型。原生固定小數座標、線段型別及原生字型待接出 | 待盤點 | `imgproc_draw`、`RunAnnotations`。保留既有輸出下新增可驗證的原生用途。 |
+| AOI-001 | `connectedComponentsWithStats`、`threshold`、`absdiff`、`bitwise_and` | `AoiCore`／`vw_aoi_inspect`、`vw_aoi_compare`，AOI 三個分頁 | 8U、8 連通、ROI、像素面積、外接框及質心；比較、亮區、暗區，輸出標記、配方 JSON、CSV | 已離線驗證 | `AoiSelfCheck.Run`。連通標籤、4 連通、ltype 及算法選項另行盤點。 |
+| AOI-002 | `phaseCorrelate`、`matchTemplate`、`findTransformECC`、`warpAffine` | AOI 檢查的配準選項 | 平移及小角度，既有正規化相似度及有效邊界；其他 motion、模板度量與遮罩待接 | 已離線驗證 | `AoiSelfCheck.Run`。補模板比對及配準獨立入口。 |
+| AOI-003 | `findContours`、`findContoursLinkRuns`、`approxPolyDP`、`moments`、`fitEllipse*`、`fitLine`、`minAreaRect` | C# 既有幾何操作；原生輪廓和擬合待接 | 二值圖、輪廓階層、亞像素、孔洞、面積與誤差 | 待實作 | `imgproc_shape`。合成圖驗證輪廓、孔洞、面積與座標。 |
+| AOI-004 | `watershed`、`grabCut`、`distanceTransform`、`floodFill`；其餘分割群組 | 待接 | 遮罩、標籤、種子、模型及連通性待細分 | 待盤點 | `imgproc_segmentation`、`imgproc_misc`。 |
+| GEOM-001 | `geometry.hpp`、`geometry/*.hpp` | 既有 `GeometryPane`／`GeoEngine` 支援量測及布林；OpenCV 原生幾何逐項比對中 | C# 規則含點、線、封閉圖形、孔洞與多個分離區域 | 待盤點 | `GeoVerification.Run` 證既有相容行為。拆成 OpenCV 2D／3D 入口列。 |
+| CAL-001 | `findChessboardCorners`、`cornerSubPix`、`drawChessboardCorners`、`calibrateCamera`、`projectPoints`、`undistort` | `CalibrationCore`／`vw_calibration_*`，單相機校正 | 8U 棋盤，內角點及格距，標準針孔、雙精度參數、JSON、重投影、去畸變 | 已離線驗證 | `CalibrationSelfCheck.Run` 用 13 張棋盤樣本與 11 張求解。補重載、旗標及其他模型。 |
+| CAL-002 | `calibrateCamera*`、`solvePnP*`、`findCirclesGrid`、`fisheye::*`、`stereoCalibrate`、`stereoRectify`、`calibrateHandEye` | 待接 | 立體、廣角模型、對應點、姿態及機器手臂資料待細分 | 待盤點 | `calib.hpp`、`stereo.hpp`。建立合成真值及離線照片試驗。 |
+| CAL-003 | 以實際相機取得標靶及物距驗證 | 既有校正分頁可讀相機照片 | 自備相機、固定焦距與實測格距。核對重投影與獨立量測 | 待實機驗證 | 已用 repo 樣本驗證 CAL-001；補實際相機與獨立標定。 |
+| OBJ-001 | `QRCodeDetector` 的多碼偵測／解碼及單碼備援 | `QrCore`／`vw_qr_scan`，QR 批次解碼 | PNG／JPEG 到文字、四邊形、未解結果、CSV 及疊圖 | 已離線驗證 | `VerifyQr` 多碼、部分解碼、損壞檔。曲面、重編碼與參數變體另列。 |
+| OBJ-002 | `QRCodeEncoder`、`detectAndDecodeCurved`、`BarcodeDetector`、`ArucoDetector`、`CharucoDetector`、`CascadeClassifier`、`HOGDescriptor`、`FaceDetectorYN` | 待接 | 各碼制、模型與標記圖樣、識別輸出待細分 | 待盤點 | `objdetect.hpp` 與子標頭。優先可由合成圖驗證的項目。 |
+| MATCH-001 | `Feature2D`、`SIFT`、`ORB`、`AKAZE`、`BFMatcher`、`FlannBasedMatcher`、`cv::flann::Index` 等 | 待接 | 稀疏特徵、二元／浮點描述子、遮罩、KNN、半徑、距離及索引內容待細分 | 待盤點 | `features.hpp`、`flann/*`。用已知位移和仿射合成圖回歸。 |
+| VIDEO-001 | `calcOpticalFlowPyrLK`、`calcOpticalFlowFarneback`、`Tracker*`、`BackgroundSubtractor*`、`KalmanFilter` | 待接 | 影格、點、流場、追蹤框及模型狀態 | 待盤點 | `video/tracking.hpp`、`video/background_segm.hpp`。合成影格驗證位移與生命週期。 |
+| VIDEO-002 | `VideoCapture`、`VideoWriter`、`videoio_registry` 檔案入口 | 未建置，待接 | 離線影片、影格、FPS、大小、時間戳和後端相容性 | 待實作 | `videoio.hpp`。確認可分發的 Windows 後端、實際讀寫及重啟。 |
+| VIDEO-003 | `VideoCapture` 相機、裝置索引與屬性 | 未建置，待接 | MSMF／DirectShow、外接相機、解析度及幀率 | 待實作 | 先接裝置後端，之後以實機記錄支持的設定與拒絕行為。 |
+| DNN-001 | `readNet*`、`blobFromImage*`、`Net::forward`、`NMSBoxes*` | 未建置，待接 | CPU ONNX 起步。輸入 layout、深度、維度，輸出 tensor、標籤或框 | 待實作 | 以可分發小模型驗證實際推論及數值，逐項擴充格式與 API。 |
+| OPT-001 | OpenCL／CUDA 等加速能力與後端 | 原生 Release CPU，未接加速 | `WITH_OPENCL=OFF`。CUDA 另需工具鏈、相容 contrib 及 GPU | 待盤點 | 檢查配置時的可用選項、可分發依賴、離線驗證及實機各自的門檻。 |
+| EXTRA-001 | `highgui`、`photo`、`ptcloud`、`stitching` 其他家族 | 待接，參考模組表 | 視窗、影像修復、點雲、拼接，型別及重載待細分 | 待盤點 | 依公開標頭與 C++ 範例拆成固定編號。 |
+| SCOPE-001 | Java、JavaScript、Objective-C、Python 語言繫結 | C# P/Invoke | 重複語言目標，原生算法按各模組對照 | 平台不適用 | 固定交付為 Windows C#，平台專有媒體能力另逐項評估。 |
+| SCOPE-002 | `ts`、`world`、內部 `detail`／HAL、相容標頭及已廢棄標記 | 工作台自測及靜態模組 | `calib3d.hpp` 與 `features2d.hpp` 是舊名稱相容標頭。公開 `detail` API 及已廢棄 API 的替代關係逐項核對 | 待盤點 | 依安裝標頭、文件、宣告標記與呼叫者判斷公開性。逐項保留分類依據。 |
+
+## opencv_contrib
+
+上游 [opencv_contrib](https://github.com/opencv/opencv_contrib/tree/b67a855188a3d683813731010f6d39ac614733a4) 的 5.x 來源快照為 `b67a855188a3d683813731010f6d39ac614733a4`。這個提交是本次盤點候選。儲存庫授權為 Apache-2.0。依模組仍須檢查個別第三方程式、模型、字型及資料的授權和可分發性。以固定版本、`OPENCV_EXTRA_MODULES_PATH=<checkout>/modules` 及指定 `BUILD_LIST` 驗證相容性。既有 Release 未指定擴充路徑。
+
+| ID | 候選模組及用途 | 依賴、可納入條件及下一步 | 狀態 |
+|---|---|---|---|
+| CONTRIB-001 | `cudaarithm,cudabgsegm,cudacodec,cudafeatures2d,cudafilters,cudaimgproc,cudalegacy,cudaobjdetect,cudaoptflow,cudastereo,cudawarping,cudev` | 需要能與 MSVC 搭配的 CUDA 工具鏈及 NVIDIA GPU 驗收，`cudacodec` 另查 Video Codec SDK 和授權。逐項核對 CPU 可用替代入口。 | 待盤點 |
+| CONTRIB-002 | `freetype,hdf,ovis,sfm,viz,cannops,fastcv` | 每項核對該提交的 CMake 及 README。分別檢查 FreeType／HarfBuzz、HDF5、OGRE、Eigen／Ceres 等相依、VTK 及廠商 SDK 的 Windows 支援與散布條件。 | 待盤點 |
+| CONTRIB-003 | `alphamat,bgsegm,bioinspired,ccalib,cnn_3dobj,cvv,datasets,dnn_objdetect,dnn_superres,dpm,face,fuzzy,gapi,hfs,img_hash,intensity_transform,line_descriptor,ml,optflow,phase_unwrapping,plot,quality,rapid,reg,rgbd,saliency,shape,signal,structured_light,superres,surface_matching,text,tracking,videostab,wechat_qrcode,xfeatures2d,ximgproc,xobjdetect,xphoto,xstereo` | 優先盤點 AOI 所需的 `ximgproc`、`optflow`、`text`、`xfeatures2d`。逐模組固定版本後檢查 CMake 依賴、CPU 離線驗收及第三方授權。 | 待盤點 |
+| CONTRIB-004 | `julia,matlab` | 附加語言繫結。需要對應執行環境，算法按原生模組盤點。 | 平台不適用 |
+
+## 驗收口徑
+
+只對已逐項核對的參數及入口標為「已離線驗證」。建置、原生像素、實際 WinForms 操作和硬體驗收各有獨立證據。各批報告與重跑命令見 [PROGRESS.md](PROGRESS.md)。矩陣仍有家族待拆解，現階段的列數只能表示已列項目的狀態，不能推算整個版本的 API 覆蓋率。

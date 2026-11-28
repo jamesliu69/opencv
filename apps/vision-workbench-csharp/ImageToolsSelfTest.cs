@@ -12,13 +12,13 @@ internal static class ImageToolsSelfTest
     /// <summary>檢查參數拒絕、RGB／灰階分箱、串接、十步復原及失敗不改動文件。</summary>
     internal static void RunProcessing()
     {
-        Require(ImageToolsOperations.All.Select(operation => operation.Id).SequenceEqual(Enumerable.Range(0, 21)), "21 項原生操作編號");
+        Require(ImageToolsOperations.All.Select(operation => operation.Id).SequenceEqual(Enumerable.Range(0, 25)), "既有及新增原生操作編號");
         Reject(() => ImageToolsOperations.Arguments(ImageToolsOperations.All[11], [2], new Size(3, 1), null));
         Reject(() => ImageToolsOperations.Arguments(ImageToolsOperations.All[13], [200, 100], new Size(3, 1), null));
         Reject(() => ImageToolsOperations.Arguments(ImageToolsOperations.All[10], [double.NaN], new Size(3, 1), null));
         Reject(() => ImageToolsOperations.Arguments(ImageToolsOperations.All[1], [10000, 10000], new Size(3, 1), null));
         Reject(() => ImageToolsOperations.Arguments(ImageToolsOperations.All[0], [], new Size(3, 1), new Rectangle(2, 0, 2, 1)));
-        Reject(() => ImageToolsOperations.Arguments(ImageToolsOperations.All[17], [3, 1.5], new Size(3, 1), null));
+        Reject(() => ImageToolsOperations.Arguments(ImageToolsOperations.All[17], [3, 1.5, 0], new Size(3, 1), null));
         using var image = new Bitmap(3, 1);
         image.SetPixel(0, 0, Color.Blue); image.SetPixel(1, 0, Color.Lime); image.SetPixel(2, 0, Color.Red);
         ImageHistogram rgb = ImageHistogram.Calculate(image, true);
@@ -46,6 +46,89 @@ internal static class ImageToolsSelfTest
         Require(document.HistoryCount == 0 && document.Current?.GetPixel(0, 0).ToArgb() == Color.Blue.ToArgb(), "十步復原的像素");
         Require(image.GetPixel(0, 0).ToArgb() == Color.Blue.ToArgb()
             && document.Original?.GetPixel(0, 0).ToArgb() == Color.Blue.ToArgb(), "原圖從未改寫");
+    }
+
+    /// <summary>用可預期的小影像驗證門檻、結構元素及形態學的所有新增選項。</summary>
+    internal static void RunThresholdAndMorphology()
+    {
+        using var document = new ImageProcessingDocument();
+        using var strip = new Bitmap(7, 1);
+        byte[] levels = [0, 0, 0, 0, 0, 127, 255];
+        for (int x = 0; x < levels.Length; x++) strip.SetPixel(x, 0, Color.FromArgb(levels[x], levels[x], levels[x]));
+        byte[][] fixedRows = [
+            [0, 0, 0, 0, 0, 0, 201], [201, 201, 201, 201, 201, 201, 0],
+            [0, 0, 0, 0, 0, 127, 127], [0, 0, 0, 0, 0, 0, 255], [0, 0, 0, 0, 0, 127, 0]
+        ];
+        for (int mode = 0; mode < fixedRows.Length; mode++)
+        {
+            document.Load(strip, null, false);
+            document.Apply(ImageToolsOperations.All[14], [127, mode, 201], null, false);
+            Require(Enumerable.Range(0, levels.Length).Select(x => document.Current!.GetPixel(x, 0).R)
+                .SequenceEqual(fixedRows[mode]), $"固定門檻模式 {mode} 的精確像素");
+        }
+        strip.SetPixel(5, 0, Color.Black);
+        foreach (var (operation, threshold) in new[] { (15, (byte)0), (24, (byte)2) })
+        {
+            byte[] high = [201, 0, threshold, 255, 0];
+            for (int mode = 0; mode < high.Length; mode++)
+            {
+                document.Load(strip, null, false);
+                document.Apply(ImageToolsOperations.All[operation], [mode, 201], null, false);
+                Require(document.Current!.Size == strip.Size
+                    && Enumerable.Range(0, 6).All(x => document.Current.GetPixel(x, 0).R == (mode == 1 ? 201 : 0))
+                    && document.Current.GetPixel(6, 0).R == high[mode], $"自動門檻 {operation} 模式 {mode} 的精確像素");
+            }
+        }
+        using var spot = new Bitmap(9, 9);
+        using (Graphics graphics = Graphics.FromImage(spot)) graphics.Clear(Color.Black);
+        spot.SetPixel(4, 4, Color.White);
+        for (int mode = 0; mode < 4; mode++)
+        {
+            document.Load(spot, null, false);
+            document.Apply(ImageToolsOperations.All[16], [3, 0, mode, 201], null, false);
+            bool inverse = mode is 2 or 3;
+            Require(document.Current!.GetPixel(0, 0).R == (inverse ? 201 : 0)
+                && document.Current.GetPixel(4, 4).R == (inverse ? 0 : 201), $"自適應模式 {mode} 的背景與亮點");
+            document.Apply(ImageToolsOperations.All[16], [3, 1, mode, 201], null, false);
+            Require(document.HistoryCount == 2, "可串接自適應門檻");
+        }
+        using var nearSpot = new Bitmap(spot);
+        nearSpot.SetPixel(3, 3, Color.FromArgb(20, 20, 20));
+        foreach (int method in new[] { 0, 1 })
+        {
+            document.Load(nearSpot, null, false);
+            document.Apply(ImageToolsOperations.All[16], [3, 10, method, 201], null, false);
+            Require(document.Current!.GetPixel(3, 3).R == (method == 0 ? 201 : 0), $"Gaussian 與平均值方法 {method} 可區分");
+        }
+        int[] areas = [25, 9, 17, 13];
+        for (int shape = 0; shape < areas.Length; shape++)
+        {
+            foreach (var (operation, whitePixels) in new[] { (17, 0), (18, areas[shape]), (19, 0),
+                (20, 1), (21, areas[shape]), (22, 1), (23, 0) })
+            {
+                document.Load(spot, null, false);
+                document.Apply(ImageToolsOperations.All[operation], [5, 1, shape], null, false);
+                Require(document.Current!.Size == spot.Size && document.Histogram!.Channels[0].Bins[255] == whitePixels,
+                    $"形態學 {operation} 結構 {shape} 的白像素數");
+                document.Undo(false);
+                Require(document.Histogram!.Channels[0].Bins[255] == 1 && spot.GetPixel(4, 4).ToArgb() == Color.White.ToArgb(),
+                    "形態學可復原並保留來源亮點");
+            }
+        }
+        Reject(() => document.Apply(ImageToolsOperations.All[21], [5, 1, 4], null, false));
+        Reject(() => document.Apply(ImageToolsOperations.All[14], [127, 1.5, 255], null, false));
+        Reject(() => document.Apply(ImageToolsOperations.All[16], [4, 0, 1, 255], null, false));
+        using var legacyThreshold = NativeVision.Process(strip, 14, 127);
+        using var legacyAdaptive = NativeVision.Process(spot, 16, 3, 0);
+        using var legacyDilation = NativeVision.Process(spot, 18, 3, 1);
+        Require(legacyThreshold.GetPixel(6, 0).R == 255 && legacyAdaptive.GetPixel(4, 4).R == 255
+            && legacyDilation.GetPixel(3, 3).R == 255, "未指定新增參數的橋接呼叫沿用 255 亮度與矩形核");
+        try
+        {
+            using var invalid = NativeVision.Process(spot, 18, 3, 1, 4);
+            throw new InvalidOperationException("原生橋接接受了無效結構元素。");
+        }
+        catch (InvalidOperationException error) when (error.Message.Contains("kernel shape", StringComparison.Ordinal)) { }
     }
 
     /// <summary>檢查所有圖形及中文的像素重繪、不可變座標、清除復原與重做分支。</summary>

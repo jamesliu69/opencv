@@ -11,10 +11,10 @@ internal sealed class ProcessingPane : UserControl, IWorkbenchActivity
     private readonly ComboBox _category = new() { Width = 290, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "處理分類" };
     /// <summary>保存已對應原生編號的操作描述。</summary>
     private readonly ComboBox _operation = new() { Width = 290, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "處理操作" };
-    /// <summary>隨操作切換重建標籤與數值控制項。</summary>
+    /// <summary>隨操作切換重建標籤與參數控制項。</summary>
     private readonly FlowLayoutPanel _parameters = new() { Width = 300, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-    /// <summary>依原生參數順序讀取目前表單輸入。</summary>
-    private readonly List<NumericUpDown> _values = [];
+    /// <summary>依原生參數順序讀取目前的數值欄位與選項索引。</summary>
+    private readonly List<Control> _values = [];
     /// <summary>來源及結果分別預覽；直方圖的通道模式獨立於影像操作。</summary>
     private readonly ImageView _before = new() { Dock = DockStyle.Fill, AccessibleName = "原始影像" };
     /// <summary>顯示目前處理結果並接收裁切滑鼠事件。</summary>
@@ -146,7 +146,7 @@ internal sealed class ProcessingPane : UserControl, IWorkbenchActivity
         if (_operation.Items.Count > 0) _operation.SelectedIndex = 0;
     }
 
-    /// <summary>依選取操作建立有限數值欄位，縮放預設採用目前尺寸。</summary>
+    /// <summary>依操作建立具名選單與數值欄位，縮放預設採用目前尺寸。</summary>
     private void BuildParameters()
     {
         foreach (Control control in _parameters.Controls.Cast<Control>().ToArray()) control.Dispose();
@@ -155,12 +155,20 @@ internal sealed class ProcessingPane : UserControl, IWorkbenchActivity
         for (int i = 0; i < operation.Parameters.Length; i++)
         {
             ImageParameter parameter = operation.Parameters[i];
+            _parameters.Controls.Add(new Label { Text = parameter.Label, AutoSize = true });
+            if (parameter.Choices is { } choices)
+            {
+                var choice = new ComboBox { Width = 280, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = parameter.Label };
+                choice.Items.AddRange(choices);
+                choice.SelectedIndex = (int)parameter.Default;
+                _parameters.Controls.Add(choice); _values.Add(choice);
+                continue;
+            }
             double initial = operation.Id == 1 && _document.Current is Bitmap image ? (i == 0 ? image.Width : image.Height) : parameter.Default;
             var entry = new NumericUpDown { Width = 280, DecimalPlaces = parameter.Integer ? 0 : 3,
                 Minimum = (decimal)parameter.Minimum, Maximum = (decimal)parameter.Maximum,
                 Increment = parameter.Odd ? 2 : parameter.Integer ? 1 : .1m,
                 Value = (decimal)Math.Clamp(initial, parameter.Minimum, parameter.Maximum), AccessibleName = parameter.Label };
-            _parameters.Controls.Add(new Label { Text = parameter.Label, AutoSize = true });
             _parameters.Controls.Add(entry); _values.Add(entry);
         }
     }
@@ -179,7 +187,7 @@ internal sealed class ProcessingPane : UserControl, IWorkbenchActivity
     private async Task ApplyAsync()
     {
         if (_operation.SelectedItem is not OperationDefinition operation || _document.Current is null) return;
-        var values = _values.Select(value => (double)value.Value).ToArray();
+        var values = _values.Select(input => input is ComboBox choice ? choice.SelectedIndex : (double)((NumericUpDown)input).Value).ToArray();
         Rectangle? roi = _roi; bool rgb = IsRgb;
         await ChangeAsync(() => _document.Apply(operation, values, roi, rgb), $"正在套用「{operation.Title}」…", $"已套用「{operation.Title}」。");
     }
