@@ -10,6 +10,9 @@
     <AssemblyName>OpenCV-Vision-Workbench-CSharp</AssemblyName>
     <RootNamespace>VisionWorkbench</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="NetTopologySuite" Version="2.6.0" />
+  </ItemGroup>
   <ItemGroup Condition="'$(NativeBridgePath)' != ''">
     <Content Include="$(NativeBridgePath)" Link="WorkbenchVision.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
