@@ -127,6 +127,21 @@ class WorkbenchTest(unittest.TestCase):
         self.open_file(pane, "開啟基準圖", ref)
         self.open_file(pane, "開啟待測圖", moved)
         left, top, sx, sy = pane.before.placement
+        release = Event()
+        pane.perform("測試工作", lambda: release.wait(5), lambda _: None)
+        try:
+            pane.before.event_generate("<ButtonPress-1>", x=round(left + 16 * sx), y=round(top + 16 * sy))
+            pane.before.event_generate("<B1-Motion>", x=round(left + 240 * sx), y=round(top + 240 * sy))
+            self.root.update()
+            self.assertIsNone(pane.before.origin)
+            self.assertIsNone(pane.before.draft)
+        finally:
+            release.set()
+        deadline = time.monotonic() + 5
+        while pane.busy and time.monotonic() < deadline:
+            self.root.update()
+            time.sleep(0.02)
+        self.assertFalse(pane.busy)
         for sequence, (x, y) in (
             ("<ButtonPress-1>", (16, 16)), ("<B1-Motion>", (240, 240)), ("<ButtonRelease-1>", (240, 240)),
         ):

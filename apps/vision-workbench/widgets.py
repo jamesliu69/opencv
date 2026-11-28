@@ -59,7 +59,7 @@ def table(parent, columns, height=8):
 class Preview(tk.Canvas):
     """將 OpenCV 影像等比例放在畫布，並把選框還原成原圖像素座標。"""
 
-    def __init__(self, parent, *, on_roi=None):
+    def __init__(self, parent, *, on_roi=None, roi_enabled=lambda: True):
         """初始化預覽框及選用的 ROI 滑鼠事件。"""
         super().__init__(parent, background="#17242b", highlightthickness=0,
                          width=480, height=330, cursor="crosshair" if on_roi else "")
@@ -70,6 +70,7 @@ class Preview(tk.Canvas):
         self.origin = None
         self.draft = None
         self.on_roi = on_roi
+        self.roi_enabled = roi_enabled
         self.bind("<Configure>", self.render)
         if on_roi:
             self.bind("<ButtonPress-1>", self.start_roi)
@@ -127,19 +128,16 @@ class Preview(tk.Canvas):
 
     def start_roi(self, event):
         """從影像內的按下位置開始選區。"""
-        if self.placement:
-            x, y = self.image_point(event)
-            if 0 < x < self.image.shape[1] and 0 < y < self.image.shape[0]:
-                self.origin = (x, y)
-            else:
-                left, top, sx, sy = self.placement
-                h, w = self.image.shape[:2]
-                if left <= event.x <= left + sx * w and top <= event.y <= top + sy * h:
-                    self.origin = (x, y)
+        if not self.placement or not self.roi_enabled():
+            return
+        left, top, sx, sy = self.placement
+        h, w = self.image.shape[:2]
+        if left <= event.x <= left + sx * w and top <= event.y <= top + sy * h:
+            self.origin = self.image_point(event)
 
     def move_roi(self, event):
         """更新拖曳中的框線，原先的選區保留到放開滑鼠。"""
-        if self.origin is not None:
+        if self.origin is not None and self.roi_enabled():
             if self.draft is not None:
                 self.delete(self.draft)
             self.draft = self.rectangle(self.origin, self.image_point(event), "#f6bc5e")
@@ -154,7 +152,7 @@ class Preview(tk.Canvas):
         if self.draft is not None:
             self.delete(self.draft)
             self.draft = None
-        if x != end_x and y != end_y:
+        if self.roi_enabled() and x != end_x and y != end_y:
             self.on_roi((min(x, end_x), min(y, end_y), abs(end_x - x), abs(end_y - y)))
 
 

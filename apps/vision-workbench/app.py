@@ -175,6 +175,7 @@ class AOIPane(Pane):
         ))
         self.before, self.after_image = paired_previews(
             self.screen, "基準圖／檢查區域", "待測圖／標記結果", on_roi=self.set_roi,
+            roi_enabled=lambda: not self.busy,
         )
         self.update_buttons()
 
