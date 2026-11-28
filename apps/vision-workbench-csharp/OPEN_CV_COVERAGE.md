@@ -46,10 +46,11 @@
 | CORE-005 | `LUT` | `vw_process(9–10)`，亮度與對比、Gamma | 256 筆 8U 查表。亮度範圍 −255～255、對比 0～5、Gamma 0.05～10 | 已實作待驗證 | `RunProcessing` 拒絕非有限 Gamma，待補數值端點及通用查表。 |
 | CORE-006 | `add*`、`multiply`、`convertTo`、`split`／`merge`、遮罩、代數、FFT、I/O | AOI 內部使用部分陣列函式，待逐項接出 | 整數、浮點、複數、稀疏矩陣與運算溢位規則待細分 | 待盤點 | `core.hpp`、`core/*` 及公開標記索引。先補像素型別及通道模型。 |
 | IO-001 | `imdecode(buf, IMREAD_COLOR)` | `ImageFiles.Open`／`vw_image_decode`，各影像分頁 | `.png`、`.jpg`、`.jpeg`；記憶體輸入、8U BGR，Unicode 檔名由 C# 讀取 | 已離線驗證 | `VerifyFiles`、`VerifyQr` 及棋盤樣本；補同尺寸異深度、EXIF 與縮圖旗標。 |
-| IO-002 | `imencode`、`imwrite`、寫入旗標 | `ImageFiles.Save` 已有 PNG／JPEG GDI+ 入口；OpenCV 編碼尚待接出 | 8U 輸出雜湊、來源保護既有；OpenCV 壓縮等級、品質與 codec 數量待細分 | 待實作 | `imgcodecs.hpp`、`VerifyFiles`。沿用 Unicode 及原子寫入，驗證相容性。 |
+| IO-002 | `imencode` 的單張 PNG／JPEG 及三個寫入旗標 | `ImageFiles.SaveWithOpenCv`／`vw_image_encode`，影像處理頁「OpenCV 編碼另存」 | 目前結果為 8U BGR。PNG 壓縮 0～9，JPEG 品質 0～100、漸進開關；以原子寫入輸出至 Unicode 路徑 | 已離線驗證 | `VerifyImageEncoding` 讀回 PNG 全像素與 JPEG 容差，區分基線／漸進標記及壓縮輸出，驗證拒絕無效選項與來源覆寫。桌面覆核取消、PNG 壓縮 9、JPEG 品質 88 及漸進標記。 |
 | IO-003 | `imread`（值回傳及指定輸出）、`imdecode(..., Mat*)`、讀取旗標 | 待接 | unchanged、灰階、RGB、ANYDEPTH、縮減比例、方向及預配置重用 | 待實作 | 先接檔案格式與深度選擇，配已知 16U、透明度與 EXIF 樣本。 |
 | IO-004 | `imreadmulti`、`imdecodemulti`、`imencodemulti`、`imcount`、`ImageCollection` | 待接 | 全部或範圍取頁、逐頁迭代、格式相容性 | 待實作 | `imgcodecs.hpp`。確認 TIFF 建置、記憶體限制和取消。 |
 | IO-005 | `*WithMetadata`、`*animation`、`haveImageReader`／`haveImageWriter` | 待接 | EXIF、ICC 等中繼資料，動畫影格、時間與重複，讀寫能力探測 | 待實作 | 按每個 codec 的 CMake 開關實測及補可分發授權。 |
+| IO-006 | `imencode` 其他寫入旗標及格式、`imwrite`、`imwritemulti` | 待接或待對照等效檔案入口 | PNG 二值化／策略／濾波，JPEG 重啟間隔、亮度／色度、取樣等；原生 alpha、深度、其他格式 | 待盤點 | 逐項核對 `ImwriteFlags`，以生成的 `cvconfig.h` 確認本批 libpng 和 libjpeg-turbo，另驗證每個編碼後端的旗標行為。 |
 | PROC-001 | `resize` | `vw_process(1)`，指定尺寸縮放 | 兩軸皆縮小用 `INTER_AREA`，其餘 `INTER_LINEAR`；邊長 1～16384、總像素至 4,000 萬 | 已實作待驗證 | 既有驗收拒絕面積超限。補像素、單軸、`fx/fy` 和插值變體。 |
 | PROC-002 | `cvtColor` 的 BGR↔GRAY | `vw::gray`、`vw::bgr`、`vw_process(7)`，處理與各檢測流程 | 8UC1／3，灰階預覽還原 BGR | 已離線驗證 | `RunProcessing` 的標準 RGB 色塊分箱；其餘色彩空間見 PROC-003。 |
 | PROC-003 | `cvtColor`、`cvtColorTwoPlane`、`demosaicing` | 待接 | HSV／Lab／YUV、RGB／RGBA、Bayer 等轉換碼及深度 | 待盤點 | `imgproc.hpp` 的 `ColorConversionCodes` 逐值對照。 |
@@ -57,7 +58,7 @@
 | PROC-005 | `threshold`，固定、`THRESH_OTSU`、`THRESH_TRIANGLE` | `ImageProcessingDocument.Apply`／`vw_process(14,15,24)`，二值化 | 8UC1，固定門檻 0～255；兩種自動法各可搭五種 `THRESH_*` 輸出；二值亮度 1～255，輸出同尺寸 | 已離線驗證 | `RunThresholdAndMorphology` 驗證三種方法各五種像素規則、等於固定門檻的邊界、指定亮度及非法模式。另用桌面驗收操作 Triangle 反向二值與復原。 |
 | PROC-006 | `adaptiveThreshold` | `ImageProcessingDocument.Apply`／`vw_process(16)`，自適應門檻 | 8UC1，Gaussian／平均值 × 二值／反向；區塊 3～99 奇數、C −255～255、亮度 1～255 | 已離線驗證 | 像素自測涵蓋四種組合、方法差異、無效區塊及處理串接。 |
 | PROC-007 | `thresholdWithMask`、`THRESH_DRYRUN`、`threshold` 的原生其他深度／多通道／回傳門檻 | 待接 | 8U 遮罩外保留，回傳實際門檻，驗證 16U Otsu 及固定門檻其他型別 | 待實作 | `imgproc.hpp` 簽章與注意事項。需多深度影像入口及可顯示數值結果。 |
-| PROC-008 | `morphologyEx` 及 `getStructuringElement` 的七種運算及四種形狀 | `ImageProcessingDocument.Apply`／`vw_process(17–23)`，形態學 | 8U BGR，侵蝕、膨脹、開、閉、梯度、頂帽、黑帽；置中 1～99 奇數邊長、1～20 次、矩形／十字／橢圓／菱形 | 已離線驗證 | 像素自測驗證全部 28 種組合、精確面積、尺寸、錯誤結構、復原與來源。桌面驗收逐像素讀回菱形梯度 PNG。 |
+| PROC-008 | `morphologyEx` 及 `getStructuringElement` 的七種運算及四種形狀 | `ImageProcessingDocument.Apply`／`vw_process(17–23)`，形態學 | 8U BGR，侵蝕、膨脹、開、閉、梯度、頂帽、黑帽；置中 1～99 奇數邊長、1～20 次、矩形／十字／橢圓／菱形 | 已離線驗證 | 像素自測驗證全部 28 種組合、矩形膨脹兩次、精確面積、尺寸、錯誤結構、復原與來源。桌面驗收逐像素讀回菱形梯度 PNG。 |
 | PROC-009 | `MORPH_HITMISS`、自訂核、anchor／border 型別及值、其他深度 | 待接 | 8UC1 二值影像及有號結構元素；其他形態學保留來源合法深度 | 待實作 | 以二值圖樣及角落測試；另列 `erode`／`dilate` 的預設和參數對應。 |
 | PROC-010 | `calcHist`、`calcBackProject`、`compareHist`、`equalizeHist`、`CLAHE` | `ImageHistogram` 已提供 C# 256 分箱、預覽和 CSV；原生功能待接 | 8U 精確整數直方圖；均勻或非均勻 bin、遮罩、多維及原生回投待細分 | 待實作 | `RunProcessing` 只證現有灰階與 RGB 統計，不能覆蓋原生 API。 |
 | PROC-011 | `blur`、`boxFilter`、`bilateralFilter`、`filter2D`、`sepFilter2D`、梯度及核產生 | 待接 | 各深度、邊界、原始核、輸出深度及單位待細分 | 待盤點 | `imgproc_filter` 及 `imgproc_feature` 公開宣告。 |

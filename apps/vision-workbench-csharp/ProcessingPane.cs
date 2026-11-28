@@ -39,6 +39,8 @@ internal sealed class ProcessingPane : UserControl, IWorkbenchActivity
     private readonly Button _reset;
     /// <summary>目前結果可用時允許另存影像。</summary>
     private readonly Button _save;
+    /// <summary>目前結果可用時允許設定 OpenCV 編碼參數並另存。</summary>
+    private readonly Button _encode;
     /// <summary>完整直方圖可用且未忙碌時允許匯出 CSV。</summary>
     private readonly Button _csv;
     /// <summary>選區以目前結果的像素座標保存，替換像素後重設。</summary>
@@ -63,7 +65,8 @@ internal sealed class ProcessingPane : UserControl, IWorkbenchActivity
         _form.Controls.Add(new Label { Text = "常用影像處理", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(3, 3, 3, 12) });
         var fileRow = AddRow(_form);
         AddButton(fileRow, "開啟影像", async (_, _) => await OpenImageAsync());
-        _save = AddButton(fileRow, "另存結果", async (_, _) => await ExportImageAsync());
+        _save = AddButton(fileRow, "另存結果", async (_, _) => await ExportImageAsync(useOpenCv: false));
+        _encode = AddButton(AddRow(_form), "OpenCV 編碼另存", async (_, _) => await ExportImageAsync(useOpenCv: true));
         _form.Controls.Add(_source);
         _form.Controls.Add(_dimensions);
         _form.Controls.Add(new Label { Text = "處理分類", AutoSize = true, Margin = new Padding(3, 12, 3, 3) });
@@ -224,15 +227,58 @@ internal sealed class ProcessingPane : UserControl, IWorkbenchActivity
         }
     }
 
-    /// <summary>以共用原子寫入入口另存 PNG／JPEG，來源路徑受保護。</summary>
-    private async Task ExportImageAsync()
+    /// <summary>保留原另存行為，或先取得 OpenCV 編碼參數再寫出同一份預覽影像。</summary>
+    private async Task ExportImageAsync(bool useOpenCv)
     {
         if (_document.Current is not Bitmap image) return;
         using var dialog = new SaveFileDialog { Filter = "PNG 影像|*.png|JPEG 影像|*.jpg;*.jpeg", FileName = "處理結果.png", DefaultExt = "png" };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         string path = dialog.FileName;
         string[] sources = _document.SourcePath is string source ? [source] : [];
-        await ChangeAsync(() => ImageFiles.Save(image, path, sources), "正在儲存結果…", $"已儲存 {Path.GetFileName(path)}。", replacePixels: false);
+        Action save = () => ImageFiles.Save(image, path, sources);
+        if (useOpenCv)
+        {
+            bool jpeg = Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg";
+            if (ChooseEncoding(jpeg) is not { } settings) return;
+            save = () => ImageFiles.SaveWithOpenCv(image, path, settings.Level, settings.Progressive, sources);
+        }
+        await ChangeAsync(save, "正在儲存結果…", $"已儲存 {Path.GetFileName(path)}。", replacePixels: false);
+    }
+
+    /// <summary>只顯示目標格式可用的參數，取消對話框時尚未寫入檔案。</summary>
+    private (int Level, bool Progressive)? ChooseEncoding(bool jpeg)
+    {
+        using var dialog = new Form
+        {
+            Text = jpeg ? "OpenCV JPEG 編碼" : "OpenCV PNG 編碼", Font = Font,
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, AutoScaleMode = AutoScaleMode.Dpi,
+            FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
+            ShowInTaskbar = false, MinimizeBox = false, MaximizeBox = false
+        };
+        var fields = new FlowLayoutPanel
+        {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.TopDown,
+            WrapContents = false, Padding = new Padding(12)
+        };
+        dialog.Controls.Add(fields);
+        string label = jpeg ? "JPEG 品質 0～100" : "PNG 壓縮級別 0～9";
+        fields.Controls.Add(new Label { Text = label, AutoSize = true });
+        var level = new NumericUpDown { AccessibleName = label, Maximum = jpeg ? 100 : 9, Value = jpeg ? 95 : 1 };
+        fields.Controls.Add(level);
+        CheckBox? progressive = null;
+        if (jpeg)
+        {
+            progressive = new CheckBox { Text = "漸進式 JPEG", AutoSize = true };
+            fields.Controls.Add(progressive);
+        }
+        var buttons = AddRow(fields);
+        var accept = new Button { Text = "編碼並儲存", AutoSize = true, DialogResult = DialogResult.OK };
+        var cancel = new Button { Text = "取消", AutoSize = true, DialogResult = DialogResult.Cancel };
+        buttons.Controls.Add(accept);
+        buttons.Controls.Add(cancel);
+        dialog.AcceptButton = accept;
+        dialog.CancelButton = cancel;
+        return dialog.ShowDialog(this) == DialogResult.OK ? (decimal.ToInt32(level.Value), progressive?.Checked == true) : null;
     }
 
     /// <summary>將全部 256 個亮度與通道整數分箱另存 CSV，保護來源檔案。</summary>
@@ -284,7 +330,7 @@ internal sealed class ProcessingPane : UserControl, IWorkbenchActivity
     {
         _form.Enabled = !IsBusy; _histogramMode.Enabled = !IsBusy && _document.Current is not null;
         _after.Enabled = !IsBusy;
-        _save.Enabled = _apply.Enabled = _reset.Enabled = _document.Current is not null;
+        _save.Enabled = _encode.Enabled = _apply.Enabled = _reset.Enabled = _document.Current is not null;
         _undo.Enabled = _document.HistoryCount > 0; _csv.Enabled = !IsBusy && _document.Histogram is not null;
     }
 

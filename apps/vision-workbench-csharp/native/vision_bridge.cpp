@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 
 namespace
 {
@@ -165,6 +166,40 @@ VW_API int vw_image_decode(unsigned char* bytes, int length, void** output) noex
 VW_API const char* vw_last_error() noexcept
 {
     return vw::last_error.c_str();
+}
+
+/// 以 OpenCV 壓縮單張 8 位元影像；位元組借自回傳的原生向量。
+VW_API int vw_image_encode(const void* input, int jpeg, int level, int progressive,
+    void** owner, const unsigned char** bytes, int* length) noexcept
+{
+    return vw::guard([&]
+    {
+        if (!owner || !bytes || !length)
+            throw std::invalid_argument("編碼輸出參數不可為空。");
+        *owner = nullptr;
+        *bytes = nullptr;
+        *length = 0;
+        if ((jpeg != 0 && jpeg != 1) || level < 0 || level > (jpeg ? 100 : 9)
+            || progressive < 0 || progressive > jpeg)
+            throw std::invalid_argument("影像編碼選項超出範圍。");
+        const auto& source = vw::image(input);
+        const std::vector<int> options = jpeg
+            ? std::vector<int>{cv::IMWRITE_JPEG_QUALITY, level, cv::IMWRITE_JPEG_PROGRESSIVE, progressive}
+            : std::vector<int>{cv::IMWRITE_PNG_COMPRESSION, level};
+        auto output = std::make_unique<std::vector<unsigned char>>();
+        if (!cv::imencode(jpeg ? ".jpg" : ".png", source, *output, options)
+            || output->empty() || output->size() > static_cast<size_t>(std::numeric_limits<int>::max()))
+            throw std::runtime_error("OpenCV 影像編碼失敗或結果超出大小限制。");
+        *bytes = output->data();
+        *length = static_cast<int>(output->size());
+        *owner = output.release();
+    });
+}
+
+/// 釋放編碼向量，呼叫者保留自己複製的位元組。
+VW_API void vw_encoded_release(void* owner) noexcept
+{
+    delete static_cast<std::vector<unsigned char>*>(owner);
 }
 
 /// 將呼叫端 BGR 像素逐列複製至新 cv::Mat，允許 GDI 的負列距。

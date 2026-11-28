@@ -123,6 +123,23 @@ internal static class NativeVision
         return image.ToBitmap();
     }
 
+    /// <summary>以 OpenCV 回傳 PNG 或 JPEG 位元組，將原生向量的生命週期限於複製期間。</summary>
+    internal static byte[] Encode(Bitmap source, bool jpeg, int level, bool progressive)
+    {
+        using var input = NativeImage.FromBitmap(source);
+        Check(EncodeImage(input, jpeg ? 1 : 0, level, progressive ? 1 : 0, out var owner, out var bytes, out int length));
+        try
+        {
+            var result = new byte[length];
+            Marshal.Copy(bytes, result, 0, length);
+            return result;
+        }
+        finally
+        {
+            ReleaseEncoded(owner);
+        }
+    }
+
     /// <summary>讀取同一執行緒最近一次失敗的 UTF-8 訊息，指標由 DLL 持有。</summary>
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_last_error")]
     private static extern IntPtr LastError();
@@ -152,4 +169,13 @@ internal static class NativeVision
     /// <summary>將受控制的檔案位元組傳給 OpenCV 圖檔解碼器。</summary>
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_image_decode")]
     private static extern int DecodeImage([In] byte[] bytes, int length, out IntPtr output);
+
+    /// <summary>取得編碼向量及其連續位元組，直到釋放擁有者前皆有效。</summary>
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_image_encode")]
+    private static extern int EncodeImage(NativeImage image, int jpeg, int level, int progressive,
+        out IntPtr owner, out IntPtr bytes, out int length);
+
+    /// <summary>由配置向量的原生 DLL 釋放編碼記憶體。</summary>
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_encoded_release")]
+    private static extern void ReleaseEncoded(IntPtr owner);
 }

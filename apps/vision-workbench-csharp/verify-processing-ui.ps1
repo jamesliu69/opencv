@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$ZipPath,
     [string]$EvidenceRoot = (Join-Path $PSScriptRoot '.build/evidence'),
-    [string]$VerificationReport
+    [string]$VerificationReport,
+    [switch]$CheckOpenCvEncoding
 )
 
 $ErrorActionPreference = 'Stop'
@@ -29,14 +30,19 @@ public static class WorkbenchUiMessages {
     public static void Post(nint window, int message, nint argument, nint data) {
         if (!PostMessage(window, message, argument, data)) throw new System.ComponentModel.Win32Exception();
     }
-    public static nint Dialog(uint process) {
+    public static void PressSpace(nint window) {
+        Post(window, 0x0100, 0x20, 0x00390001);
+        Post(window, 0x0101, 0x20, unchecked((int)0xc0390001));
+    }
+    public static nint Dialog(uint process, string title = null) {
         nint result = 0;
         EnumWindows((window, _) => {
             GetWindowThreadProcessId(window, out uint owner);
             if (owner != process || !IsWindowVisible(window)) return true;
-            var name = new StringBuilder(32);
-            GetClassName(window, name, name.Capacity);
-            if (name.ToString() != "#32770") return true;
+            var name = new StringBuilder(256);
+            if (title == null) GetClassName(window, name, name.Capacity);
+            else GetWindowText(window, name, name.Capacity);
+            if (name.ToString() != (title ?? "#32770")) return true;
             result = window;
             return false;
         }, 0);
@@ -113,12 +119,40 @@ function Select-Option($Name, $Option) {
 }
 
 # 排入按鈕點擊，避免同步自動化呼叫被應用程式的模態對話框阻塞。
-function Start-Click($Name) {
+function Start-Click($Name, $Root = $window) {
     $button = Wait-For $Name {
-        $element = Find-Control $window $Name ([Windows.Automation.ControlType]::Button)
+        $element = Find-Control $Root $Name ([Windows.Automation.ControlType]::Button)
         if ($element -and $element.Current.IsEnabled) { $element }
     }
     [WorkbenchUiMessages]::Invoke($button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern))
+}
+
+# 透過「OpenCV 編碼另存」選路徑與參數，並核對取消時未建立檔案。
+function Export-WithOpenCv($Path, [int]$Level, [switch]$Jpeg, [switch]$Cancel) {
+    $button = Wait-For 'OpenCV 編碼另存' {
+        $element = Find-Control $window 'OpenCV 編碼另存' ([Windows.Automation.ControlType]::Button)
+        if ($element -and $element.Current.IsEnabled) { $element }
+    }
+    [WorkbenchUiMessages]::PressSpace($button.Current.NativeWindowHandle)
+    Submit-FileDialog $Path
+    $title = if ($Jpeg) { 'OpenCV JPEG 編碼' } else { 'OpenCV PNG 編碼' }
+    $handle = Wait-For $title { [WorkbenchUiMessages]::Dialog($process.Id, $title).ToInt64() }
+    $options = [Windows.Automation.AutomationElement]::FromHandle($handle)
+    if ($Cancel) {
+        (Start-Click '取消' $options).GetAwaiter().GetResult()
+        $null = Wait-For '取消後編碼對話框關閉' { [WorkbenchUiMessages]::Dialog($process.Id, $title) -eq [IntPtr]::Zero }
+        if (Test-Path -LiteralPath $Path) { throw '取消 OpenCV 編碼後出現檔案。' }
+        return
+    }
+    $label = if ($Jpeg) { 'JPEG 品質 0～100' } else { 'PNG 壓縮級別 0～9' }
+    $entry = Wait-For $label { Find-Control $options $label ([Windows.Automation.ControlType]::Edit) }
+    $entry.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue([string]$Level)
+    if ($Jpeg) {
+        $toggle = Wait-For '漸進式 JPEG' { Find-Control $options '漸進式 JPEG' ([Windows.Automation.ControlType]::CheckBox) }
+        $toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+    }
+    (Start-Click '編碼並儲存' $options).GetAwaiter().GetResult()
+    $null = Wait-For "編碼輸出 $Path" { Test-Path -LiteralPath $Path }
 }
 
 # 操作同一處理序的檔案對話框，以 Win32 控制項 ID 辨識確定與檔名欄。
@@ -141,6 +175,8 @@ $unpacked = Join-Path $evidence 'unpacked'
 Expand-Archive -LiteralPath $zip -DestinationPath $unpacked
 $fixture = Join-Path $evidence '檢查來源.png'
 $output = Join-Path $evidence '形態學梯度結果.png'
+$nativePng = Join-Path $evidence 'OpenCV 梯度.png'
+$nativeJpeg = Join-Path $evidence 'OpenCV 梯度.jpg'
 
 $source = [Drawing.Bitmap]::new(9, 9, [Drawing.Imaging.PixelFormat]::Format24bppRgb)
 try {
@@ -187,6 +223,11 @@ try {
     Submit-FileDialog $output
     $click.GetAwaiter().GetResult()
     $null = Wait-For '另存 PNG 完成' { Test-Path -LiteralPath $output }
+    if ($CheckOpenCvEncoding) {
+        Export-WithOpenCv -Path $nativePng -Cancel
+        Export-WithOpenCv -Path $nativePng -Level 9
+        Export-WithOpenCv -Path $nativeJpeg -Level 88 -Jpeg
+    }
 } finally {
     if (-not $process.HasExited) {
         $dialog = [WorkbenchUiMessages]::Dialog($process.Id)
@@ -197,21 +238,55 @@ try {
     }
 }
 
-$result = [Drawing.Bitmap]::new($output)
-try {
-    if ($result.Width -ne 9 -or $result.Height -ne 9) { throw '匯出 PNG 尺寸錯誤。' }
-    for ($y = 0; $y -lt 9; $y++) {
-        for ($x = 0; $x -lt 9; $x++) {
-            $expected = if ([Math]::Abs($x - 4) + [Math]::Abs($y - 4) -le 1) { [Drawing.Color]::White } else { [Drawing.Color]::Black }
-            if ($result.GetPixel($x, $y).ToArgb() -ne $expected.ToArgb()) { throw "匯出像素 ($x, $y) 錯誤。" }
+# 以 GDI+ 獨立讀回 PNG 的 81 個像素。
+function Confirm-Gradient($Path) {
+    $result = [Drawing.Bitmap]::new($Path)
+    try {
+        if ($result.Width -ne 9 -or $result.Height -ne 9) { throw '匯出 PNG 尺寸錯誤。' }
+        for ($y = 0; $y -lt 9; $y++) {
+            for ($x = 0; $x -lt 9; $x++) {
+                $expected = if ([Math]::Abs($x - 4) + [Math]::Abs($y - 4) -le 1) { [Drawing.Color]::White } else { [Drawing.Color]::Black }
+                if ($result.GetPixel($x, $y).ToArgb() -ne $expected.ToArgb()) { throw "匯出像素 ($x, $y) 錯誤。" }
+            }
         }
-    }
-} finally { $result.Dispose() }
+    } finally { $result.Dispose() }
+}
+
+Confirm-Gradient $output
 if ((Get-FileHash -LiteralPath $fixture).Hash -ne $hash) { throw '來源 PNG 雜湊已改變。' }
 
-@(
+$checks = @(
     "ZIP SHA256=$((Get-FileHash -LiteralPath $zip).Hash)"
     "來源 PNG SHA256=$hash"
     "輸出 PNG SHA256=$((Get-FileHash -LiteralPath $output).Hash)"
     'PASS 乾淨解壓、正常啟動、原生開檔、Triangle 反向二值預覽、復原、菱形梯度、原生另存及 9 × 9 PNG 全像素'
-) | Tee-Object -FilePath (Join-Path $evidence 'report.txt')
+)
+if ($CheckOpenCvEncoding) {
+    Confirm-Gradient $nativePng
+    $pngBytes = [IO.File]::ReadAllBytes($nativePng)
+    $idat = [Text.Encoding]::ASCII.GetString($pngBytes).IndexOf('IDAT', [StringComparison]::Ordinal)
+    if ($idat -lt 0 -or ($pngBytes[$idat + 5] -shr 6) -ne 3) { throw 'PNG 未帶有高壓縮的 zlib FLEVEL。' }
+    $jpeg = [Drawing.Bitmap]::new($nativeJpeg)
+    try {
+        if ($jpeg.Width -ne 9 -or $jpeg.Height -ne 9 -or $jpeg.GetPixel(4, 4).R -lt 225 -or $jpeg.GetPixel(0, 0).R -gt 30) {
+            throw 'OpenCV JPEG 的尺寸或檢查像素超出容差。'
+        }
+    } finally { $jpeg.Dispose() }
+    $bytes = [IO.File]::ReadAllBytes($nativeJpeg)
+    $progressive = $false
+    $luminanceDc = $null
+    for ($i = 0; $i -lt $bytes.Length - 5; $i++) {
+        if ($bytes[$i] -ne 0xff) { continue }
+        if ($bytes[$i + 1] -eq 0xc2) { $progressive = $true }
+        if ($bytes[$i + 1] -eq 0xdb -and $bytes[$i + 4] -eq 0 -and $null -eq $luminanceDc) {
+            $luminanceDc = $bytes[$i + 5]
+        }
+    }
+    if (-not $progressive) { throw 'UI 選取的漸進式 JPEG 缺少 SOF2 標記。' }
+    # libjpeg-turbo 在品質 88 時會將標準亮度 DC 值 16 量化成 4。
+    if ($luminanceDc -ne 4) { throw "JPEG 品質 88 的亮度量化值不符：$luminanceDc" }
+    $checks += "OpenCV PNG SHA256=$((Get-FileHash -LiteralPath $nativePng).Hash)"
+    $checks += "OpenCV JPEG SHA256=$((Get-FileHash -LiteralPath $nativeJpeg).Hash)"
+    $checks += 'PASS OpenCV 編碼另存、取消、PNG 壓縮級別、9 × 9 全像素、JPEG 品質／漸進與讀回'
+}
+$checks | Tee-Object -FilePath (Join-Path $evidence 'report.txt')

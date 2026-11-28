@@ -67,6 +67,7 @@ internal static class WorkbenchVerification
         Check(results, "AOI 配方、檢測、批次與報表", AoiSelfCheck.Run);
         Check(results, "影像處理與標註", ImageToolsSelfTest.Run);
         Check(results, "影像門檻及形態學的模式、像素與無效輸入", ImageToolsSelfTest.RunThresholdAndMorphology);
+        Check(results, "OpenCV PNG 與 JPEG 編碼、像素及來源保護", () => VerifyImageEncoding(fixtures));
         Check(results, "點線與封閉幾何、交點、布林運算及標註轉入", GeoVerification.Run);
         if (samples is not null)
         {
@@ -108,6 +109,73 @@ internal static class WorkbenchVerification
         Require(area.Size == new Size(6, 5) && area.GetPixel(0, 0).ToArgb() == restored.GetPixel(2, 4).ToArgb(),
             "裁切應使用來源像素座標。");
         Require(bitmap.GetPixel(2, 4).ToArgb() == restored.GetPixel(2, 4).ToArgb(), "處理不應改寫原圖。");
+    }
+
+    /// <summary>從實際 OpenCV 匯出入口驗證 PNG 無損、JPEG 參數、拒絕輸入與名稱保護。</summary>
+    private static void VerifyImageEncoding(string fixtures)
+    {
+        using var image = new Bitmap(96, 64, PixelFormat.Format24bppRgb);
+        Color background = Color.FromArgb(40, 100, 180);
+        Color foreground = Color.FromArgb(210, 90, 60);
+        using (var graphics = Graphics.FromImage(image))
+        using (var brush = new SolidBrush(foreground))
+        {
+            graphics.Clear(background);
+            graphics.FillRectangle(brush, 16, 16, 32, 32);
+        }
+
+        string rawPng = Path.Combine(fixtures, "編碼無壓縮.png");
+        string compressedPng = Path.Combine(fixtures, "編碼壓縮.PNG");
+        ImageFiles.SaveWithOpenCv(image, rawPng, 0, false);
+        ImageFiles.SaveWithOpenCv(image, compressedPng, 9, false);
+        Require(new FileInfo(compressedPng).Length < new FileInfo(rawPng).Length, "PNG 壓縮設定應影響輸出。");
+        using (var decoded = new Bitmap(compressedPng))
+        {
+            Require(decoded.Size == image.Size && decoded.RawFormat.Guid == ImageFormat.Png.Guid, "PNG 格式及尺寸應一致。");
+            for (int y = 0; y < image.Height; y++)
+                for (int x = 0; x < image.Width; x++)
+                    Require(decoded.GetPixel(x, y).ToArgb() == image.GetPixel(x, y).ToArgb(), "PNG 應逐像素保真。");
+        }
+
+        string baseline = Path.Combine(fixtures, "基線 JPEG.jpeg");
+        string progressive = Path.Combine(fixtures, "漸進 JPEG.jpg");
+        string lowQuality = Path.Combine(fixtures, "低品質 JPEG.jpg");
+        ImageFiles.SaveWithOpenCv(image, baseline, 100, false);
+        ImageFiles.SaveWithOpenCv(image, progressive, 95, true);
+        ImageFiles.SaveWithOpenCv(image, lowQuality, 0, false);
+        using (var decoded = new Bitmap(lowQuality))
+            Require(decoded.Size == image.Size && new FileInfo(lowQuality).Length < new FileInfo(baseline).Length,
+                "最低 JPEG 品質應能解碼，且此測試圖應比最高品質小。");
+        Require(File.ReadAllBytes(baseline).AsSpan().IndexOf(new byte[] { 0xff, 0xc0 }) >= 0
+            && File.ReadAllBytes(progressive).AsSpan().IndexOf(new byte[] { 0xff, 0xc2 }) >= 0, "JPEG 應依選項使用基線或漸進掃描。");
+        using (var decoded = new Bitmap(progressive))
+        {
+            Require(decoded.RawFormat.Guid == ImageFormat.Jpeg.Guid && decoded.Size == image.Size, "JPEG 格式及尺寸應一致。");
+            foreach (Point point in new[] { new Point(2, 2), new Point(25, 25) })
+            {
+                Color expected = image.GetPixel(point.X, point.Y);
+                Color actual = decoded.GetPixel(point.X, point.Y);
+                Require(Math.Abs(expected.R - actual.R) <= 4 && Math.Abs(expected.G - actual.G) <= 4
+                    && Math.Abs(expected.B - actual.B) <= 4, "JPEG 平坦色塊應在像素容差內。");
+            }
+        }
+
+        string invalid = Path.Combine(fixtures, "錯誤參數.png");
+        foreach (var (path, level, isProgressive) in new[] { (invalid, -1, false), (invalid, 10, false),
+            (invalid, 3, true), (Path.ChangeExtension(invalid, ".jpg"), 101, false), (Path.ChangeExtension(invalid, ".tga"), 3, false) })
+        {
+            try { ImageFiles.SaveWithOpenCv(image, path, level, isProgressive); }
+            catch (ArgumentException) when (!File.Exists(path)) { continue; }
+            throw new InvalidOperationException("錯誤的編碼選項必須被拒絕，且不得建立輸出。");
+        }
+        byte[] before = File.ReadAllBytes(rawPng);
+        try
+        {
+            ImageFiles.SaveWithOpenCv(image, rawPng, 9, false, rawPng);
+            throw new InvalidOperationException("OpenCV 編碼不得覆寫來源影像。");
+        }
+        catch (IOException error) when (error.Message == "請選擇其他輸出路徑，以免覆寫來源。"
+            && File.ReadAllBytes(rawPng).SequenceEqual(before)) { }
     }
 
     /// <summary>用實際 WinForms 視窗逐一切換分頁並驗證拖曳座標映射。</summary>

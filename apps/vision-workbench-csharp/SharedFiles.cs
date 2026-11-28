@@ -31,6 +31,17 @@ internal static class ImageFiles
         OutputFile.Write(path, stream => image.Save(stream, format), protectedPaths);
     }
 
+    /// <summary>選用 OpenCV 單張編碼器，按格式驗證 PNG 壓縮級別或 JPEG 品質，再由原子輸出保護來源。</summary>
+    internal static void SaveWithOpenCv(Bitmap image, string path, int level, bool progressive, params string[] protectedPaths)
+    {
+        bool jpeg = Format(path).Equals(ImageFormat.Jpeg);
+        if (level < 0 || level > (jpeg ? 100 : 9))
+            throw new ArgumentOutOfRangeException(nameof(level), jpeg ? "JPEG 品質須在 0～100。" : "PNG 壓縮級別須在 0～9。");
+        if (!jpeg && progressive)
+            throw new ArgumentException("漸進式設定僅適用於 JPEG。", nameof(progressive));
+        OutputFile.Write(path, stream => stream.Write(NativeVision.Encode(image, jpeg, level, progressive)), protectedPaths);
+    }
+
     /// <summary>列出資料夾這一層支援的圖檔，供批次按固定順序處理。</summary>
     internal static string[] Folder(string path) => Directory.EnumerateFiles(path)
         .Where(file => Path.GetExtension(file).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg")

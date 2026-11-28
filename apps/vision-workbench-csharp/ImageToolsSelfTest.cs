@@ -118,6 +118,10 @@ internal static class ImageToolsSelfTest
         Reject(() => document.Apply(ImageToolsOperations.All[21], [5, 1, 4], null, false));
         Reject(() => document.Apply(ImageToolsOperations.All[14], [127, 1.5, 255], null, false));
         Reject(() => document.Apply(ImageToolsOperations.All[16], [4, 0, 1, 255], null, false));
+        document.Load(spot, null, false);
+        document.Apply(ImageToolsOperations.All[18], [3, 2, 0], null, false);
+        Require(document.Histogram!.Channels[0].Bins[255] == 25 && document.Current!.GetPixel(2, 2).R == 255
+            && document.Current.GetPixel(1, 2).R == 0, "矩形膨脹兩次的範圍");
         using var legacyThreshold = NativeVision.Process(strip, 14, 127);
         using var legacyAdaptive = NativeVision.Process(spot, 16, 3, 0);
         using var legacyDilation = NativeVision.Process(spot, 18, 3, 1);
