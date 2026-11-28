@@ -1,0 +1,118 @@
+namespace VisionWorkbench;
+
+/// <summary>以實際處理文件與 GDI+ 重繪驗證兩頁核心邏輯，不開啟檔案對話框。</summary>
+internal static class ImageToolsSelfTest
+{
+    /// <summary>供工作台共用自我檢查入口執行參數、直方圖、復原及標註測試。</summary>
+    internal static void Run()
+    {
+        RunProcessing(); RunAnnotations();
+    }
+
+    /// <summary>檢查參數拒絕、RGB／灰階分箱、串接、十步復原及失敗不改動文件。</summary>
+    internal static void RunProcessing()
+    {
+        Require(ImageToolsOperations.All.Select(operation => operation.Id).SequenceEqual(Enumerable.Range(0, 21)), "21 項原生操作編號");
+        Reject(() => ImageToolsOperations.Arguments(ImageToolsOperations.All[11], [2], new Size(3, 1), null));
+        Reject(() => ImageToolsOperations.Arguments(ImageToolsOperations.All[13], [200, 100], new Size(3, 1), null));
+        Reject(() => ImageToolsOperations.Arguments(ImageToolsOperations.All[10], [double.NaN], new Size(3, 1), null));
+        Reject(() => ImageToolsOperations.Arguments(ImageToolsOperations.All[1], [10000, 10000], new Size(3, 1), null));
+        Reject(() => ImageToolsOperations.Arguments(ImageToolsOperations.All[0], [], new Size(3, 1), new Rectangle(2, 0, 2, 1)));
+        Reject(() => ImageToolsOperations.Arguments(ImageToolsOperations.All[17], [3, 1.5], new Size(3, 1), null));
+        using var image = new Bitmap(3, 1);
+        image.SetPixel(0, 0, Color.Blue); image.SetPixel(1, 0, Color.Lime); image.SetPixel(2, 0, Color.Red);
+        ImageHistogram rgb = ImageHistogram.Calculate(image, true);
+        Require(rgb.Channels.Select(channel => channel.Name).SequenceEqual(["R", "G", "B"]), "RGB 通道順序");
+        Require(rgb.Channels.All(channel => channel.Bins[255] == 1 && channel.Bins[0] == 2), "RGB 精確分箱");
+        ImageHistogram gray = ImageHistogram.Calculate(image, false);
+        Require(gray.Channels.Length == 1 && gray.Channels[0].Bins[29] == 1
+            && gray.Channels[0].Bins[150] == 1 && gray.Channels[0].Bins[76] == 1, "OpenCV 灰階分箱");
+        Require(gray.Rows().Count() == 257, "CSV 標頭與 256 亮度列");
+        using var document = new ImageProcessingDocument();
+        document.Load(image, null, false);
+        document.Apply(ImageToolsOperations.All[0], [], new Rectangle(1, 0, 2, 1), false);
+        document.Apply(ImageToolsOperations.All[7], [], null, false);
+        Require(document.Current?.Size == new Size(2, 1) && document.Current.GetPixel(0, 0).R == 150, "裁切後串接灰階");
+        document.Undo(false);
+        Require(document.Current?.GetPixel(0, 0).ToArgb() == Color.Lime.ToArgb(), "復原至裁切後彩色像素");
+        document.Reset(false);
+        Require(document.Current?.Size == image.Size && document.HistoryCount == 0, "還原原圖並清空步驟");
+        for (int step = 0; step < 12; step++) document.Apply(ImageToolsOperations.All[8], [], null, false);
+        Require(document.HistoryCount == 10, "僅保留最近十步");
+        Bitmap? previous = document.Current;
+        Reject(() => document.Apply(ImageToolsOperations.All[12], [4], null, false));
+        Require(ReferenceEquals(previous, document.Current) && document.HistoryCount == 10, "無效操作保留結果與歷程");
+        for (int step = 0; step < 10; step++) document.Undo(false);
+        Require(document.HistoryCount == 0 && document.Current?.GetPixel(0, 0).ToArgb() == Color.Blue.ToArgb(), "十步復原的像素");
+        Require(image.GetPixel(0, 0).ToArgb() == Color.Blue.ToArgb()
+            && document.Original?.GetPixel(0, 0).ToArgb() == Color.Blue.ToArgb(), "原圖從未改寫");
+    }
+
+    /// <summary>檢查所有圖形及中文的像素重繪、不可變座標、清除復原與重做分支。</summary>
+    internal static void RunAnnotations()
+    {
+        Reject(() => ImageAnnotationDocument.CreateBlank(0, 10));
+        Reject(() => ImageAnnotationDocument.CreateBlank(10000, 10000));
+        using Bitmap original = ImageAnnotationDocument.CreateBlank(160, 120);
+        var shapes = new[]
+        {
+            new ImageAnnotation(ImageAnnotationTool.Freehand, [new(5, 5), new(15, 15)], Color.Blue, 2),
+            new ImageAnnotation(ImageAnnotationTool.Line, [new(20, 5), new(40, 20)], Color.Lime, 2),
+            new ImageAnnotation(ImageAnnotationTool.Arrow, [new(45, 5), new(65, 20)], Color.Red, 2),
+            new ImageAnnotation(ImageAnnotationTool.Rectangle, [new(70, 5), new(95, 30)], Color.FromArgb(220, 40, 20), 2, true),
+            new ImageAnnotation(ImageAnnotationTool.Ellipse, [new(100, 5), new(125, 30)], Color.Yellow, 2),
+            new ImageAnnotation(ImageAnnotationTool.Polygon, [new(130, 5), new(155, 5), new(145, 30)], Color.Magenta, 2, true),
+            new ImageAnnotation(ImageAnnotationTool.Text, [new(5, 50)], Color.White, 2, text: "繁體中文\n第二行")
+        };
+        foreach (ImageAnnotation shape in shapes)
+        {
+            using var single = new ImageAnnotationDocument(original);
+            single.Add(shape);
+            using Bitmap rendered = single.Render();
+            Require(HasColoredPixel(rendered), $"{shape.Tool} 產生原圖尺寸像素");
+        }
+        using var document = new ImageAnnotationDocument(original);
+        foreach (ImageAnnotation shape in shapes) document.Add(shape);
+        using (Bitmap rendered = document.Render())
+        {
+            Require(rendered.Size == original.Size, "匯出維持原圖尺寸");
+            Require(rendered.GetPixel(80, 15).ToArgb() == Color.FromArgb(220, 40, 20).ToArgb(), "矩形內部填色");
+            Require(rendered.GetPixel(145, 15).ToArgb() == Color.Magenta.ToArgb(), "多邊形內部填色");
+        }
+        Require(!HasColoredPixel(original), "標註不會修改原始像素");
+        document.Clear(); Require(document.Annotations.Count == 0, "清除全部標註");
+        document.Undo(); Require(document.Annotations.Count == 7, "清除可復原");
+        document.Redo(); Require(document.Annotations.Count == 0, "清除可重做");
+        document.Undo(); document.Undo(); document.Add(shapes[0]);
+        Require(!document.CanRedo && document.Annotations.Count == 7, "新增分支清除重做歷程");
+        var points = new[] { new Point(1, 1), new Point(3, 3) };
+        var copied = new ImageAnnotation(ImageAnnotationTool.Line, points, Color.Red, 1);
+        points[0] = new Point(99, 99);
+        Require(copied.Points[0] == new Point(1, 1), "提交座標不受外部修改");
+        Reject(() => document.Add(new ImageAnnotation(ImageAnnotationTool.Polygon, [new(1, 1), new(2, 2)], Color.Red, 1)));
+        Reject(() => document.Add(new ImageAnnotation(ImageAnnotationTool.Line, [new(1, 1), new(2, 2)], Color.Red, 0)));
+    }
+
+    /// <summary>以小型測試影像逐像素判斷圖形或中文是否確實寫入。</summary>
+    private static bool HasColoredPixel(Bitmap image)
+    {
+        for (int y = 0; y < image.Height; y++)
+            for (int x = 0; x < image.Width; x++)
+                if ((image.GetPixel(x, y).ToArgb() & 0xffffff) != 0) return true;
+        return false;
+    }
+
+    /// <summary>驗證無效輸入在執行原生操作或配置大影像之前被拒絕。</summary>
+    private static void Reject(Action action)
+    {
+        try { action(); }
+        catch (ArgumentException) { return; }
+        throw new InvalidOperationException("影像工具自我檢查失敗：無效輸入未被拒絕。");
+    }
+
+    /// <summary>以可辨識訊息回報核心行為的反例。</summary>
+    private static void Require(bool condition, string behavior)
+    {
+        if (!condition) throw new InvalidOperationException($"影像工具自我檢查失敗：{behavior}。");
+    }
+}
