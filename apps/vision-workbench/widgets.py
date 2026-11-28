@@ -1,4 +1,4 @@
-"""三項離線影像工具共用的 Tk 元件與工作執行方式。"""
+"""離線影像工具共用的 Tk 元件與工作執行方式。"""
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -7,7 +7,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import cv2 as cv
 
-# 三項工具共用的圖片開啟篩選，與 image_io 的副檔名一致。
+# 各工具共用的圖片開啟篩選，與 image_io 的副檔名一致。
 IMAGE_TYPES = [("圖片", "*.png *.jpg *.jpeg")]
 # 供各工具匯出 PNG 與 CSV 的原生對話框檔案類型。
 PNG_TYPES = [("PNG 圖片", "*.png")]
@@ -224,7 +224,7 @@ class Pane(ttk.Frame):
 
 
 def configure_styles(root):
-    """設定三分頁共用的高對比文字、按鈕與表格樣式。"""
+    """設定各分頁共用的高對比文字、按鈕與表格樣式。"""
     style = ttk.Style(root)
     style.theme_use("clam")
     root.configure(background="#edf2f4")
@@ -250,7 +250,7 @@ def configure_styles(root):
 
 
 class Workbench(tk.Tk):
-    """提供三項工具共用的 Windows 主視窗與工作執行緒。"""
+    """提供各工具共用的 Windows 主視窗與工作執行緒。"""
 
     def __init__(self, panes):
         """建立主視窗並接上同一個分頁導覽。"""

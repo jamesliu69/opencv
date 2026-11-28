@@ -1,4 +1,4 @@
-"""從 Windows 工作台的分頁與按鈕驗證三項核心操作。"""
+"""從 Windows 工作台的分頁與按鈕驗證相容性與跨工具流程。"""
 
 import csv
 from pathlib import Path
@@ -30,7 +30,11 @@ class WorkbenchTest(unittest.TestCase):
         self.root = create_app()
         self.addCleanup(self.root.close)
         self.root.update()
-        self.assertEqual(len(self.root.tabs.tabs()), 3)
+        tabs = self.root.tabs.tabs()
+        self.assertEqual(tuple(self.root.tabs.tab(tab, "text") for tab in tabs), (
+            "QR 批次解碼", "AOI 影像差異", "單相機校正", "影像處理", "影像標註",
+            "AOI 檢測量測", "AOI 批次報表",
+        ))
 
     def select(self, index):
         """切換 Notebook 分頁，等元件完成佈局。"""
@@ -205,3 +209,39 @@ class WorkbenchTest(unittest.TestCase):
         self.open_file(pane, "校正單張", wrong_size)
         self.assertIsNone(pane.corrected)
         self.assertIn("640×480", pane.status.get())
+
+
+    def test_single_recipe_flows_into_batch_reports_in_same_window(self):
+        """從單張檢測另存配方，同一視窗完成批次與圖表匯出。"""
+        folder = self.directory / "批次圖片"
+        folder.mkdir()
+        clean = np.zeros((64, 64, 3), np.uint8)
+        defective = clean.copy()
+        defective[10:30, 10:30] = 255
+        write_image(folder / "01良品.png", clean)
+        write_image(folder / "02異常.png", defective)
+        (folder / "03損壞.png").write_bytes(b"corrupt")
+        inspection = self.select(5)
+        inspection.mode.set("亮區")
+        self.open_file(inspection, "開啟待測圖", folder / "01良品.png")
+        self.run_action(inspection, "執行檢測")
+        self.assertTrue(inspection.result.passed)
+        recipe_path = self.directory / "共用配方.json"
+        self.export(inspection, "另存配方", recipe_path)
+
+        batch = self.select(6)
+        self.open_file(batch, "載入檢測配方", recipe_path)
+        with patch("tkinter.filedialog.askdirectory", return_value=str(folder)):
+            self.run_action(batch, "選擇資料夾")
+        self.run_action(batch, "開始批次檢測")
+        self.assertEqual([result.status for result in batch.results], ["OK", "NG", "Error"])
+        self.assertEqual(batch.results[1].items[0].area, 400)
+        summary = self.directory / "批次彙總.csv"
+        graph = self.directory / "批次統計.png"
+        self.export(batch, "匯出彙總 CSV", summary)
+        self.export(batch, "匯出圖表 PNG", graph)
+        self.assertGreater(read_image(graph).shape[0], 64)
+        with summary.open(encoding="utf-8-sig", newline="") as stream:
+            rows = list(csv.reader(stream))
+        self.assertEqual(len(rows), 4)
+        self.assertTrue(self.select(5).result.passed)

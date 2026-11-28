@@ -1,4 +1,4 @@
-"""OpenCV 影像工作台的三個操作分頁與啟動入口。"""
+"""OpenCV 影像工作台的操作分頁與啟動入口。"""
 
 from pathlib import Path
 import tkinter as tk
@@ -7,7 +7,11 @@ from tkinter import filedialog, ttk
 import cv2 as cv
 
 import aoi
+from annotation_pane import AnnotationPane
 import calibration
+from inspection_pane import InspectionPane
+from inspection_batch_pane import InspectionBatchPane
+from processing_pane import ProcessingPane
 from image_io import read_image, write_image
 import qr
 from widgets import (
@@ -475,11 +479,15 @@ class CalibrationPane(Pane):
 
 
 def create_app():
-    """建立同時包含三個影像工具的視窗。"""
+    """建立同時包含原有功能及新增影像與 AOI 操作的視窗。"""
     return Workbench((
         ("QR 批次解碼", QRPane),
         ("AOI 影像差異", AOIPane),
         ("單相機校正", CalibrationPane),
+        ("影像處理", ProcessingPane),
+        ("影像標註", AnnotationPane),
+        ("AOI 檢測量測", InspectionPane),
+        ("AOI 批次報表", InspectionBatchPane),
     ))
 
 

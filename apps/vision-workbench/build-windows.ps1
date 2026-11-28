@@ -16,7 +16,7 @@ if (Test-Path -LiteralPath $root) {
 New-Item -Path $root -ItemType Directory | Out-Null
 $buildArgs = @('-m', 'PyInstaller', '--onedir', '--windowed', '--name', $name,
     '--distpath', $root, '--workpath', (Join-Path $root 'work'),
-    '--specpath', $root, '--collect-data', 'cv2')
+    '--specpath', $root, '--collect-data', 'cv2', '--copy-metadata', 'Pillow')
 
 # Tcl/Tk 9 可將指令庫嵌入 DLL 的 zipfs，PyInstaller 無法用一般檔案路徑收集。
 $extractTk = @"
