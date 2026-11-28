@@ -39,18 +39,20 @@
 
 | ID | 來源 API／用途 | C#／橋接及操作入口 | 型別、參數及輸出 | 狀態 | 證據及下一步 |
 |---|---|---|---|---|---|
-| CORE-001 | `Mat`、尺寸、列距、8U 轉移 | `NativeImage`／`vw_image_from_bgr`、`vw_image_copy_bgr`、`vw_image_info`、`vw_image_release`，各影像分頁 | 24 bpp 負列距可複製，原生 8UC1／3，SafeHandle 釋放 | 已離線驗證 | `VerifyInterop` 針對實際 DLL 驗證 BGR 往返與尺寸；補跨深度、四通道及更多列距邊界。 |
+| CORE-001 | `Mat`、尺寸、列距、8U 轉移 | `NativeImage`／`vw_image_from_bgr`、`vw_image_copy_bgr`、`vw_image_info`、`vw_image_release`，各影像分頁 | 24 bpp 可複製有號列距，原生 8UC1／3，SafeHandle 釋放 | 已離線驗證 | `VerifyInterop` 針對實際 DLL 驗證 BGR 往返與尺寸。原始深度及四通道見 CORE-007，補更多列距邊界。 |
 | CORE-002 | `Mat(Rect)`、`clone` | `NativeVision.Process`／`vw_process(0)`，拖曳裁切 | 原圖像素座標、非空矩形；回傳獨立區塊 | 已離線驗證 | `VerifyInterop`、`RunProcessing` 驗證裁切尺寸、像素、無效矩形、串接與復原。 |
 | CORE-003 | `rotate`、`flip` | `vw_process(2–6)`，處理頁「幾何」 | 90°、−90°、180°；上下及左右；同型 | 已實作待驗證 | `VerifyInterop` 驗證順 90° 尺寸。補逐變體像素矩陣。 |
 | CORE-004 | `bitwise_not` | `vw_process(8)`，處理頁「反相」 | 8U BGR，各通道 255 減原值 | 已離線驗證 | `VerifyInterop` 驗證 RGB 三通道。另盤點 bitwise 遮罩及二元運算。 |
 | CORE-005 | `LUT` | `vw_process(9–10)`，亮度與對比、Gamma | 256 筆 8U 查表。亮度範圍 −255～255、對比 0～5、Gamma 0.05～10 | 已實作待驗證 | `RunProcessing` 拒絕非有限 Gamma，待補數值端點及通用查表。 |
 | CORE-006 | `add*`、`multiply`、`convertTo`、`split`／`merge`、遮罩、代數、FFT、I/O | AOI 內部使用部分陣列函式，待逐項接出 | 整數、浮點、複數、稀疏矩陣與運算溢位規則待細分 | 待盤點 | `core.hpp`、`core/*` 及公開標記索引。先補像素型別及通道模型。 |
+| CORE-007 | `Mat::depth`、`channels`、`elemSize1`、`ptr`、尺寸 | C# `NativeImage.Layout` 及 `CopySamples`／`vw_sample_layout`、`vw_sample_copy` | 非空二維矩陣，回傳深度代碼、位元組數、尺寸、通道及緊密交錯原始樣本；Windows x64 小端序 | 已離線驗證 | `ImageReadVerification.Run` 核對 16UC1、8UC4、8UC1／3、16UC3、原始樣本與小陣列的容量拒絕。其他深度與非連續矩陣仍待取得對應樣本。 |
 | IO-001 | `imdecode(buf, IMREAD_COLOR)` | `ImageFiles.Open`／`vw_image_decode`，各影像分頁 | `.png`、`.jpg`、`.jpeg`；記憶體輸入、8U BGR，Unicode 檔名由 C# 讀取 | 已離線驗證 | `VerifyFiles`、`VerifyQr` 及棋盤樣本；補同尺寸異深度、EXIF 與縮圖旗標。 |
 | IO-002 | `imencode` 的單張 PNG／JPEG 及三個寫入旗標 | `ImageFiles.SaveWithOpenCv`／`vw_image_encode`，影像處理頁「OpenCV 編碼另存」 | 目前結果為 8U BGR。PNG 壓縮 0～9，JPEG 品質 0～100、漸進開關；以原子寫入輸出至 Unicode 路徑 | 已離線驗證 | `VerifyImageEncoding` 讀回 PNG 全像素與 JPEG 容差，區分基線／漸進標記及壓縮輸出，驗證拒絕無效選項與來源覆寫。桌面覆核取消、PNG 壓縮 9、JPEG 品質 88 及漸進標記。 |
-| IO-003 | `imread`（值回傳及指定輸出）、`imdecode(..., Mat*)`、讀取旗標 | 待接 | unchanged、灰階、RGB、ANYDEPTH、縮減比例、方向及預配置重用 | 待實作 | 先接檔案格式與深度選擇，配已知 16U、透明度與 EXIF 樣本。 |
+| IO-003 | `imread`（值回傳及指定輸出）、`imdecode(..., Mat*)`、`IMREAD_LOAD_GDAL`；檔案與預配置用途 | 已有預設檔案開啟及 IO-007 的原始位元組入口，仍待接其他用途 | 預配置重用、原始像素 UI 與 GDAL 特殊格式 | 待實作 | 先將 IO-007 接入正常檔案操作及明確的預覽轉換。另驗證 Windows GDAL 建置與相依。 |
 | IO-004 | `imreadmulti`、`imdecodemulti`、`imencodemulti`、`imcount`、`ImageCollection` | 待接 | 全部或範圍取頁、逐頁迭代、格式相容性 | 待實作 | `imgcodecs.hpp`。確認 TIFF 建置、記憶體限制和取消。 |
 | IO-005 | `*WithMetadata`、`*animation`、`haveImageReader`／`haveImageWriter` | 待接 | EXIF、ICC 等中繼資料，動畫影格、時間與重複，讀寫能力探測 | 待實作 | 按每個 codec 的 CMake 開關實測及補可分發授權。 |
 | IO-006 | `imencode` 其他寫入旗標及格式、`imwrite`、`imwritemulti` | 待接或待對照等效檔案入口 | PNG 二值化／策略／濾波，JPEG 重啟間隔、亮度／色度、取樣等；原生 alpha、深度、其他格式 | 待盤點 | 逐項核對 `ImwriteFlags`，以生成的 `cvconfig.h` 確認本批 libpng 和 libjpeg-turbo，另驗證每個編碼後端的旗標行為。 |
+| IO-007 | `imdecode(buf, flags)` 原生型別讀取 | C# `NativeVision.DecodeRaw`／`vw_image_decode_mode` | `UNCHANGED`、灰階、BGR、RGB、`ANYDEPTH`、`ANYCOLOR`、縮減 2／4／8、忽略 EXIF。回傳 `NativeImage`，支援旗標組合由解碼器解讀 | 已離線驗證 | `ImageReadVerification.Run` 核對已知 PNG 逐樣本、色序、深度、縮減尺寸與 JPEG EXIF 尺寸。拒絕衝突旗標、GDAL 與損壞資料。更廣格式、縮減像素容差及 UI 見 IO-003 等列。 |
 | PROC-001 | `resize` | `vw_process(1)`，指定尺寸縮放 | 兩軸皆縮小用 `INTER_AREA`，其餘 `INTER_LINEAR`；邊長 1～16384、總像素至 4,000 萬 | 已實作待驗證 | 既有驗收拒絕面積超限。補像素、單軸、`fx/fy` 和插值變體。 |
 | PROC-002 | `cvtColor` 的 BGR↔GRAY | `vw::gray`、`vw::bgr`、`vw_process(7)`，處理與各檢測流程 | 8UC1／3，灰階預覽還原 BGR | 已離線驗證 | `RunProcessing` 的標準 RGB 色塊分箱；其餘色彩空間見 PROC-003。 |
 | PROC-003 | `cvtColor`、`cvtColorTwoPlane`、`demosaicing` | 待接 | HSV／Lab／YUV、RGB／RGBA、Bayer 等轉換碼及深度 | 待盤點 | `imgproc.hpp` 的 `ColorConversionCodes` 逐值對照。 |

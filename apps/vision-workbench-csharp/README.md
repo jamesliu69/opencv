@@ -61,3 +61,15 @@ Windows x64 離線工作台。桌面介面使用 C# WinForms，影像運算透�
 ~~~
 
 儲存庫內的 `OPEN_CV_COVERAGE.md` 記錄來源 API、工作台入口及驗收範圍。
+
+## C# 讀取原始樣本
+
+在工作台程式碼中，當運算需要保留 16 位元值、alpha 或特定色序時，使用 `NativeVision.DecodeRaw`。以 `using` 持有原生影像。用 `Layout` 讀取尺寸、OpenCV 深度代碼、通道及樣本長度，再從 `CopySamples` 取得緊密交錯的原始樣本。
+
+```csharp
+using var image = NativeVision.DecodeRaw(File.ReadAllBytes(inputPath), ImageReadMode.Unchanged);
+ImageSampleLayout layout = image.Layout;
+byte[] samples = image.CopySamples();
+```
+
+Windows x64 的 16 位元樣本以小端序排列。要讀取 RGB 順序，指定 `ImageReadMode.Rgb`。現有分頁的預覽使用 8 位元灰階或 BGR，讀取原始樣本的入口供工作台內的 C# 呼叫使用。

@@ -68,6 +68,7 @@ internal static class WorkbenchVerification
         Check(results, "影像處理與標註", ImageToolsSelfTest.Run);
         Check(results, "影像門檻及形態學的模式、像素與無效輸入", ImageToolsSelfTest.RunThresholdAndMorphology);
         Check(results, "OpenCV PNG 與 JPEG 編碼、像素及來源保護", () => VerifyImageEncoding(fixtures));
+        Check(results, "OpenCV 16 位元、alpha、色序及讀取旗標", ImageReadVerification.Run);
         Check(results, "點線與封閉幾何、交點、布林運算及標註轉入", GeoVerification.Run);
         if (samples is not null)
         {

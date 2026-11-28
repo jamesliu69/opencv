@@ -42,13 +42,22 @@ namespace vw
         return -1;
     }
 
-    /// 驗證橋接影像指標與像素格式，供其他模組共用唯讀的輸入矩陣。
-    inline const cv::Mat& image(const void* pointer)
+    /// 取得非空的二維矩陣，供保留深度與通道的樣本存取。
+    inline const cv::Mat& matrix(const void* pointer)
     {
         if (!pointer)
             throw std::invalid_argument("影像指標不可為空。 ");
         const auto& value = *static_cast<const cv::Mat*>(pointer);
-        if (value.empty() || value.depth() != CV_8U || (value.channels() != 1 && value.channels() != 3))
+        if (value.empty() || value.dims != 2)
+            throw std::invalid_argument("請使用非空的二維影像。");
+        return value;
+    }
+
+    /// 限定既有處理、Bitmap 及 AOI 入口使用 8 位元灰階或 BGR。
+    inline const cv::Mat& image(const void* pointer)
+    {
+        const auto& value = matrix(pointer);
+        if (value.depth() != CV_8U || (value.channels() != 1 && value.channels() != 3))
             throw std::invalid_argument("請使用非空的 8 位元灰階或 BGR 影像。 ");
         return value;
     }

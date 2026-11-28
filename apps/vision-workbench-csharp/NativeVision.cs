@@ -16,21 +16,39 @@ internal enum ImageOperation
     Open = 19, Close = 20
 }
 
+/// <summary>對應現有離線建置可使用的 OpenCV ImreadModes。</summary>
+[Flags]
+internal enum ImageReadMode
+{
+    Unchanged = -1, Grayscale = 0, Bgr = 1, PreserveDepth = 2, AnyColor = 4,
+    ReducedHalf = 16, ReducedQuarter = 32, ReducedEighth = 64, IgnoreOrientation = 128, Rgb = 256
+}
+
+/// <summary>描述原生矩陣的尺寸、OpenCV 深度代碼、通道數及每通道樣本的位元組數。</summary>
+internal readonly record struct ImageSampleLayout(int Width, int Height, int Depth, int Channels, int SampleBytes);
+
 /// <summary>持有獨立的 cv::Mat，並讓 P/Invoke 在呼叫期間保留其生命週期。</summary>
 internal sealed class NativeImage : SafeHandle
 {
+    /// <summary>明確以 RGB 解碼時，禁止以假定 BGR 的預覽例程讀取。</summary>
+    private readonly bool _rgb;
+
     /// <summary>接管由橋接 DLL 配置的 cv::Mat；呼叫端不得再次釋放同一指標。</summary>
-    private NativeImage(IntPtr pointer) : base(IntPtr.Zero, true) => SetHandle(pointer);
+    private NativeImage(IntPtr pointer, bool rgb) : base(IntPtr.Zero, true)
+    {
+        _rgb = rgb;
+        SetHandle(pointer);
+    }
 
     /// <summary>指出此控點尚未持有原生影像。</summary>
     public override bool IsInvalid => handle == IntPtr.Zero;
 
     /// <summary>接管成功呼叫回傳的影像指標，供其他功能共用相同釋放方式。</summary>
-    internal static NativeImage Adopt(IntPtr pointer)
+    internal static NativeImage Adopt(IntPtr pointer, bool rgb = false)
     {
         if (pointer == IntPtr.Zero)
             throw new InvalidOperationException("原生影像處理未回傳影像。");
-        return new NativeImage(pointer);
+        return new NativeImage(pointer, rgb);
     }
 
     /// <summary>將 Bitmap 正規化為 BGR 並複製像素，原生端不保留 GDI 記憶體。</summary>
@@ -57,9 +75,11 @@ internal sealed class NativeImage : SafeHandle
         }
     }
 
-    /// <summary>複製原生影像為可由表單持有的 24 位元 Bitmap，灰階會轉為 BGR。</summary>
+    /// <summary>將 8 位元灰階或 BGR 複製為表單用的 24 位元 Bitmap。</summary>
     internal Bitmap ToBitmap()
     {
+        if (_rgb)
+            throw new InvalidOperationException("RGB 原始樣本須先轉成 BGR 才能使用此預覽入口。");
         NativeVision.Check(NativeVision.ImageInfo(this, out var width, out var height));
         var bitmap = new Bitmap(width, height, PixelFormat.Format24bppRgb);
         try
@@ -81,6 +101,26 @@ internal sealed class NativeImage : SafeHandle
             bitmap.Dispose();
             throw;
         }
+    }
+
+    /// <summary>讀取矩陣的原生深度及通道，供呼叫端解讀樣本。</summary>
+    internal ImageSampleLayout Layout
+    {
+        get
+        {
+            NativeVision.Check(NativeVision.SampleLayout(this, out int width, out int height,
+                out int depth, out int channels, out int sampleBytes));
+            return new ImageSampleLayout(width, height, depth, channels, sampleBytes);
+        }
+    }
+
+    /// <summary>逐列複製原生樣本，保留交錯通道、深度和 Windows x64 的小端序，省去列尾填補。</summary>
+    internal byte[] CopySamples()
+    {
+        ImageSampleLayout layout = Layout;
+        var samples = new byte[checked(layout.Width * layout.Height * layout.Channels * layout.SampleBytes)];
+        NativeVision.CopySamples(this, samples);
+        return samples;
     }
 
     /// <summary>由 SafeHandle 在 Dispose 或回收時釋放原生 cv::Mat。</summary>
@@ -122,6 +162,18 @@ internal static class NativeVision
         using var image = NativeImage.Adopt(pointer);
         return image.ToBitmap();
     }
+
+    /// <summary>依讀取旗標解碼原生像素；由呼叫端釋放影像，指定 RGB 時保留該色序。</summary>
+    internal static NativeImage DecodeRaw(byte[] bytes, ImageReadMode mode)
+    {
+        ArgumentNullException.ThrowIfNull(bytes);
+        Check(DecodeImageWithMode(bytes, bytes.Length, mode, out var pointer));
+        return NativeImage.Adopt(pointer, mode != ImageReadMode.Unchanged && (mode & ImageReadMode.Rgb) != 0);
+    }
+
+    /// <summary>以受控陣列的實際長度限制原生樣本複製。</summary>
+    internal static void CopySamples(NativeImage image, byte[] samples) =>
+        Check(CopySampleBuffer(image, samples, samples.Length));
 
     /// <summary>以 OpenCV 回傳 PNG 或 JPEG 位元組，將原生向量的生命週期限於複製期間。</summary>
     internal static byte[] Encode(Bitmap source, bool jpeg, int level, bool progressive)
@@ -169,6 +221,19 @@ internal static class NativeVision
     /// <summary>將受控制的檔案位元組傳給 OpenCV 圖檔解碼器。</summary>
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_image_decode")]
     private static extern int DecodeImage([In] byte[] bytes, int length, out IntPtr output);
+
+    /// <summary>把 C# 選取的 ImreadModes 傳入 OpenCV 並接管解碼影像。</summary>
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_image_decode_mode")]
+    private static extern int DecodeImageWithMode([In] byte[] bytes, int length, ImageReadMode mode, out IntPtr output);
+
+    /// <summary>讀取矩陣的型別與緊密樣本排列需要的尺寸。</summary>
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_sample_layout")]
+    internal static extern int SampleLayout(NativeImage image, out int width, out int height,
+        out int depth, out int channels, out int sampleBytes);
+
+    /// <summary>將所有原生樣本寫入供應的受控緩衝區，複製後不保留參考。</summary>
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_sample_copy")]
+    private static extern int CopySampleBuffer(NativeImage image, [Out] byte[] samples, int length);
 
     /// <summary>取得編碼向量及其連續位元組，直到釋放擁有者前皆有效。</summary>
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_image_encode")]

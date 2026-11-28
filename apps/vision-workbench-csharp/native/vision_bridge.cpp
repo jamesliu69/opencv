@@ -143,8 +143,8 @@ namespace
     }
 }
 
-/// 對檔案位元組執行 OpenCV 彩色解碼，回傳橋接 DLL 擁有的新影像。
-VW_API int vw_image_decode(unsigned char* bytes, int length, void** output) noexcept
+/// 依目前離線建置支援的旗標解碼輸入，保留 OpenCV 傳回的像素型別。
+VW_API int vw_image_decode_mode(unsigned char* bytes, int length, int mode, void** output) noexcept
 {
     return vw::guard([&]
     {
@@ -154,11 +154,57 @@ VW_API int vw_image_decode(unsigned char* bytes, int length, void** output) noex
         if (!bytes || length <= 0)
             throw std::invalid_argument("請使用含有有效像素的 PNG 或 JPEG。");
 
+        constexpr int reductions = cv::IMREAD_REDUCED_GRAYSCALE_2 | cv::IMREAD_REDUCED_GRAYSCALE_4
+            | cv::IMREAD_REDUCED_GRAYSCALE_8;
+        constexpr int color_orders = cv::IMREAD_COLOR_BGR | cv::IMREAD_COLOR_RGB;
+        constexpr int supported = reductions | color_orders | cv::IMREAD_ANYDEPTH | cv::IMREAD_ANYCOLOR
+            | cv::IMREAD_IGNORE_ORIENTATION;
+        const int scale = mode & reductions;
+        if (mode != cv::IMREAD_UNCHANGED && ((mode & ~supported) != 0 || (mode & color_orders) == color_orders
+            || (scale & (scale - 1)) != 0))
+            throw std::invalid_argument("影像讀取旗標超出範圍或互相衝突。");
+
         const cv::Mat buffer(1, length, CV_8U, bytes);
-        auto decoded = cv::imdecode(buffer, cv::IMREAD_COLOR);
+        auto decoded = cv::imdecode(buffer, mode);
         if (decoded.empty())
             throw std::invalid_argument("無法解碼影像。");
         *output = new cv::Mat(std::move(decoded));
+    });
+}
+
+/// 保留既有 PNG／JPEG 解碼的 BGR 輸出與 EXIF 方向設定。
+VW_API int vw_image_decode(unsigned char* bytes, int length, void** output) noexcept
+{
+    return vw_image_decode_mode(bytes, length, cv::IMREAD_COLOR_BGR, output);
+}
+
+/// 回傳二維影像原生型別與排列所需的資訊，供呼叫者配置樣本緩衝區。
+VW_API int vw_sample_layout(const void* input, int* width, int* height, int* depth, int* channels, int* sample_bytes) noexcept
+{
+    return vw::guard([&]
+    {
+        if (!width || !height || !depth || !channels || !sample_bytes)
+            throw std::invalid_argument("樣本配置的輸出指標不可為空。");
+        const auto& source = vw::matrix(input);
+        *width = source.cols;
+        *height = source.rows;
+        *depth = source.depth();
+        *channels = source.channels();
+        *sample_bytes = static_cast<int>(source.elemSize1());
+    });
+}
+
+/// 逐列複製交錯的原生樣本，跳過來源步距中的填補。
+VW_API int vw_sample_copy(const void* input, unsigned char* destination, int length) noexcept
+{
+    return vw::guard([&]
+    {
+        const auto& source = vw::matrix(input);
+        const auto row_bytes = source.cols * source.elemSize();
+        if (!destination || length <= 0 || static_cast<size_t>(source.rows) > static_cast<size_t>(length) / row_bytes)
+            throw std::invalid_argument("樣本緩衝區容量不足。");
+        for (int row = 0; row < source.rows; ++row)
+            std::memcpy(destination + row * row_bytes, source.ptr(row), row_bytes);
     });
 }
 

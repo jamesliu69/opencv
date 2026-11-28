@@ -2,7 +2,7 @@
 
 工作樹為 `D:\Github\opencv-workbench-csharp`，分支為 `codex/vision-workbench-csharp`。v2 基線是 `9ad5df34b8766edea41d95119c58999d7fc50ef1`。OpenCV 來源提交及逐項狀態見 [OPEN_CV_COVERAGE.md](OPEN_CV_COVERAGE.md)。
 
-從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 提交為 `7c09c0a0edd90ed9442b45a799200951cc9badf0`。批次 02 提交主旨為 `feat(vision-workbench): 新增 OpenCV PNG 與 JPEG 編碼另存`。
+從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 提交為 `7c09c0a0edd90ed9442b45a799200951cc9badf0`，批次 02 提交為 `950f93c154dce27d334d578742a7d286fba3c0b1`。批次 03 提交主旨為 `feat(vision-workbench): 保留 OpenCV 解碼的原始深度與通道`。
 
 ## 批次 01　門檻與形態學
 
@@ -21,6 +21,14 @@
 - **免安裝包**　`dist/20261129-075158-364/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `9035BF75E84DDF5955FCFA0B65829EF928B0CAF52ED3483992A7F083AFF2338F`。
 - **盤點**　矩陣 48 列，含 13 列已離線驗證、4 列已實作待驗證、10 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。能力家族仍待細分。
 
+## 批次 03　原始像素型別與單張讀取旗標
+
+- **入口**　從工作台 C# 呼叫 `NativeVision.DecodeRaw`，再使用 `NativeImage.Layout` 及 `CopySamples`。README 有呼叫範例。現有 WinForms 預覽仍用原本的 8 位元灰階及 BGR 入口。
+- **離線驗收**　十一項成品自測通過。16 位元 PNG 的 64 個原始樣本逐值吻合，含 alpha PNG 的 BGRA、BGR、RGB 各自有色序斷言。另驗證 16UC3、縮減尺寸、JPEG EXIF 方向、衝突旗標、損壞資料及容量不足時不改動目的陣列。[Release 驗收](dist/20261129-075715-535/verification.txt)
+- **桌面回歸**　同一 ZIP 乾淨解壓並啟動，既有開檔、處理、預覽、復原、取消與 PNG／JPEG 另存通過。新增的原始讀取證據來自實際 C# 和 DLL 的離線自測。[桌面報告](.build/evidence/processing-ui-20261129-075719-452/report.txt)
+- **免安裝包**　`dist/20261129-075715-535/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `A3B660A21404A81C06D03347BE7F310A17D0AB410AD66AE496E444ACBDB9EDBB`。
+- **盤點**　矩陣 50 列，含 15 列已離線驗證、4 列已實作待驗證、10 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
+
 ## 重跑
 
 ```powershell
@@ -33,8 +41,8 @@ $zip = Get-ChildItem ./dist -Recurse -Filter OpenCV-Vision-Workbench-CSharp-Wind
 
 沒有靜態庫快取時執行 `./build-windows.ps1`。桌面驗收需同一個 Windows 使用者工作階段。相同成品自測可重跑，不需遠端存取、相機或其他設備。`dist` 及 `.build` 內的驗收檔是產物，每個 checkout 以本節命令重新生成。
 
-## 下一批　原始像素型別與單張讀取旗標
+## 下一批　保留深度與 alpha 的 PNG 匯出
 
-- 從 IO-003 接 `IMREAD_UNCHANGED` 及讀取旗標。公開原生尺寸、深度、通道與原始樣本。WinForms 預覽才轉 8 位元，既有 `ImageFiles.Open` 的 BGR 預設與 AOI 輸入相容。
-- 已在 `.build/evidence/native-read-fixtures` 建立已知答案的 16 位元灰階及含 alpha PNG。舊入口把首個 `1` 與末個 `65535` 轉成 8 位元 `0` 與 `255`，且移除 alpha。第一個實作步驟是用這兩張圖驗證原生尺寸、型別、通道與樣本，另比較灰階、BGR、RGB 和縮減旗標。
+- IO-006 已用兩張已知答案 PNG 建立基線。以 `IMREAD_UNCHANGED` 讀取成功，但既有 `vw_image_encode` 會拒絕 16UC1 及 8UC4。該版 OpenCV 的 libpng 編碼器接受 8U 和 16U。這兩張圖也已嵌入 `ImageReadVerification.cs`。[橋接基線](.build/evidence/native-read-fixtures/encode-before.txt)
+- 第一個實作步驟是以 `NativeImage` 接上 PNG 的深度及 alpha 保留，寫入後重新解碼並核對全部原始樣本。再將原始匯入、預覽及另存接到使用者操作，讓 8 位元預覽與原始樣本各自保留。
 - 待細分項包含未接的多深度、alpha、遮罩及門檻數值、非中心的形態學核心、各媒體後端、模型與硬體依賴。完整待辦以覆蓋矩陣為準。
