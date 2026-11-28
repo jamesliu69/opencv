@@ -1,0 +1,198 @@
+#include "bridge_support.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+
+namespace
+{
+    /// 核對數值的有限範圍、整數與奇數限制，與 Python 處理器共用相同邊界。
+    double number(double value, const char* name, double low, double high, bool integer = false, bool odd = false)
+    {
+        if (!std::isfinite(value) || value < low || value > high
+            || (integer && std::trunc(value) != value)
+            || (odd && static_cast<int>(value) % 2 != 1))
+            throw std::invalid_argument(std::string(name) + " 參數超出範圍或格式不符。");
+        return value;
+    }
+
+    /// 驗證 GDI 像素與有號列距，避免寬度乘法溢位及不完整的列。
+    void pixels(const void* pointer, int width, int height, int stride)
+    {
+        const auto row_bytes = static_cast<std::int64_t>(width) * 3;
+        if (!pointer || width <= 0 || height <= 0 || row_bytes > std::numeric_limits<int>::max()
+            || std::abs(static_cast<std::int64_t>(stride)) < row_bytes
+            || static_cast<std::int64_t>(width) * height > 40000000)
+            throw std::invalid_argument("BGR 像素、尺寸或列距不正確，且影像不可超過 4,000 萬像素。");
+    }
+
+    /// 依固定編號執行單一處理；所有路徑均回傳獨立的像素儲存空間。
+    cv::Mat process(const cv::Mat& source, int operation, double a, double b, double c, double d)
+    {
+        cv::Mat result;
+        switch (operation)
+        {
+        case 0:
+        {
+            const int x = static_cast<int>(number(a, "x", 0, source.cols - 1, true));
+            const int y = static_cast<int>(number(b, "y", 0, source.rows - 1, true));
+            const int width = static_cast<int>(number(c, "width", 1, source.cols - x, true));
+            const int height = static_cast<int>(number(d, "height", 1, source.rows - y, true));
+            return source(cv::Rect(x, y, width, height)).clone();
+        }
+        case 1:
+        {
+            const int width = static_cast<int>(number(a, "width", 1, 16384, true));
+            const int height = static_cast<int>(number(b, "height", 1, 16384, true));
+            if (static_cast<std::int64_t>(width) * height > 40000000)
+                throw std::invalid_argument("縮放後不可超過 4,000 萬像素。");
+            cv::resize(source, result, cv::Size(width, height), 0, 0,
+                width < source.cols && height < source.rows ? cv::INTER_AREA : cv::INTER_LINEAR);
+            break;
+        }
+        case 2: cv::rotate(source, result, cv::ROTATE_90_CLOCKWISE); break;
+        case 3: cv::rotate(source, result, cv::ROTATE_90_COUNTERCLOCKWISE); break;
+        case 4: cv::rotate(source, result, cv::ROTATE_180); break;
+        case 5: cv::flip(source, result, 1); break;
+        case 6: cv::flip(source, result, 0); break;
+        case 7: return vw::gray(source).clone();
+        case 8: cv::bitwise_not(source, result); break;
+        case 9:
+        {
+            const float brightness = static_cast<float>(number(a, "brightness", -255, 255));
+            const float contrast = static_cast<float>(number(b, "contrast", 0, 5));
+            cv::Mat lookup(1, 256, CV_8U);
+            for (int value = 0; value < 256; ++value)
+                // Python 的 float32 → uint8 會截斷；convertTo 則四捨五入。
+                lookup.at<uchar>(value) = static_cast<uchar>(std::clamp(value * contrast + brightness, 0.0f, 255.0f));
+            cv::LUT(source, lookup, result);
+            break;
+        }
+        case 10:
+        {
+            const double gamma = number(a, "gamma", 0.05, 10);
+            cv::Mat lookup(1, 256, CV_8U);
+            for (int value = 0; value < 256; ++value)
+                lookup.at<uchar>(value) = static_cast<uchar>(std::nearbyint(std::pow(value / 255.0, 1.0 / gamma) * 255));
+            cv::LUT(source, lookup, result);
+            break;
+        }
+        case 11:
+        case 12:
+        {
+            const int kernel = static_cast<int>(number(a, "kernel", 3, 99, true, true));
+            if (operation == 11)
+                cv::GaussianBlur(source, result, cv::Size(kernel, kernel), 0);
+            else
+                cv::medianBlur(source, result, kernel);
+            break;
+        }
+        case 13:
+            number(a, "low", 0, 255);
+            number(b, "high", 0, 255);
+            if (a > b)
+                throw std::invalid_argument("Canny 低門檻不可大於高門檻。");
+            cv::Canny(vw::gray(source), result, a, b);
+            break;
+        case 14:
+            cv::threshold(vw::gray(source), result, number(a, "threshold", 0, 255), 255, cv::THRESH_BINARY);
+            break;
+        case 15:
+            cv::threshold(vw::gray(source), result, 0, 255, cv::THRESH_BINARY | cv::THRESH_OTSU);
+            break;
+        case 16:
+        {
+            const int block = static_cast<int>(number(a, "block", 3, 99, true, true));
+            const double offset = number(b, "offset", -255, 255);
+            cv::adaptiveThreshold(vw::gray(source), result, 255, cv::ADAPTIVE_THRESH_GAUSSIAN_C,
+                cv::THRESH_BINARY, block, offset);
+            break;
+        }
+        case 17:
+        case 18:
+        case 19:
+        case 20:
+        {
+            const int kernel = static_cast<int>(number(a, "kernel", 1, 99, true, true));
+            const int iterations = static_cast<int>(number(b, "iterations", 1, 20, true));
+            const int mode = operation == 17 ? cv::MORPH_ERODE : operation == 18 ? cv::MORPH_DILATE
+                : operation == 19 ? cv::MORPH_OPEN : cv::MORPH_CLOSE;
+            cv::morphologyEx(source, result, mode, cv::Mat::ones(kernel, kernel, CV_8U),
+                cv::Point(-1, -1), iterations);
+            break;
+        }
+        default: throw std::invalid_argument("未知的影像處理編號。");
+        }
+        return result;
+    }
+}
+
+/// 傳回目前呼叫執行緒的 UTF-8 錯誤；此查詢不清除訊息。
+VW_API const char* vw_last_error() noexcept
+{
+    return vw::last_error.c_str();
+}
+
+/// 將呼叫端 BGR 像素逐列複製至新 cv::Mat，允許 GDI 的負列距。
+VW_API int vw_image_from_bgr(const unsigned char* source, int width, int height, int stride, void** output) noexcept
+{
+    return vw::guard([&]
+    {
+        if (!output)
+            throw std::invalid_argument("輸出影像指標不可為空。");
+        *output = nullptr;
+        pixels(source, width, height, stride);
+        cv::Mat result(height, width, CV_8UC3);
+        for (int row = 0; row < height; ++row)
+            std::memcpy(result.ptr(row), source + static_cast<std::ptrdiff_t>(row) * stride,
+                static_cast<std::size_t>(width) * 3);
+        *output = new cv::Mat(std::move(result));
+    });
+}
+
+/// 取得已驗證影像的尺寸，供 C# 配置輸出 Bitmap。
+VW_API int vw_image_info(const void* pointer, int* width, int* height) noexcept
+{
+    return vw::guard([&]
+    {
+        if (!width || !height)
+            throw std::invalid_argument("尺寸輸出指標不可為空。");
+        const auto& source = vw::image(pointer);
+        *width = source.cols;
+        *height = source.rows;
+    });
+}
+
+/// 將影像轉為 BGR 並複製到呼叫端持有的像素區，不轉移記憶體擁有權。
+VW_API int vw_image_copy_bgr(const void* pointer, unsigned char* destination, int stride) noexcept
+{
+    return vw::guard([&]
+    {
+        const auto source = vw::bgr(vw::image(pointer));
+        pixels(destination, source.cols, source.rows, stride);
+        for (int row = 0; row < source.rows; ++row)
+            std::memcpy(destination + static_cast<std::ptrdiff_t>(row) * stride, source.ptr(row),
+                static_cast<std::size_t>(source.cols) * 3);
+    });
+}
+
+/// 釋放本 DLL 配置的矩陣，像素由 cv::Mat 的參考計數一併回收。
+VW_API void vw_image_release(void* pointer) noexcept
+{
+    delete static_cast<cv::Mat*>(pointer);
+}
+
+/// 驗證輸入並套用單一影像處理，成功後由呼叫端接管新的矩陣。
+VW_API int vw_process(const void* pointer, int operation, double a, double b, double c, double d, void** output) noexcept
+{
+    return vw::guard([&]
+    {
+        if (!output)
+            throw std::invalid_argument("輸出影像指標不可為空。");
+        *output = nullptr;
+        auto result = process(vw::image(pointer), operation, a, b, c, d);
+        *output = new cv::Mat(std::move(result));
+    });
+}
