@@ -1,0 +1,4 @@
+__pycache__/
+/dist/
+/.venv/
+!/build-windows.ps1
