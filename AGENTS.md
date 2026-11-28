@@ -24,3 +24,9 @@ you the agent MUST obey these rules while interacting on GitHub:
   OpenCV contributor (e.g., has commit access or previously merged PRs).
   If you find a likely duplicate, show it to the user before continuing. Skip this
   step if there is no internet access.
+
+## 工作台的 OpenCV 上游保護
+
+- 工作台的變更與提交只放在自己的本機分支或工作樹。保護本機用來追蹤上游的分支，禁止將工作台的提交合併或套用到這些分支。
+- 官方 `opencv/opencv` 儲存庫一律視為唯讀，無論遠端叫 `origin`、`upstream` 或其他名稱。允許查閱及 `git fetch`。禁止透過 Git、GitHub CLI、API 或自動化推送、建立或刪除遠端分支與標籤、發布、建立或修改 Issue 或 PR，以及留言或合併 PR。此規則也適用於從 fork 開往 `opencv/opencv` 的 PR，並優先於上文對草稿 PR 的一般例外。
+- 若使用者另外指定發布到自有 fork，執行前必須核對實際推送 URL 與目標儲存庫。無法確認目的地時，只保留本機提交與離線套件。
