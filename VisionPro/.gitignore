@@ -1,0 +1,9 @@
+**/bin/
+**/obj/
+.build/
+dist/
+*.user
+*.sqlite*
+baseline-verification.txt
+!build-windows.ps1
+!build-lock.json

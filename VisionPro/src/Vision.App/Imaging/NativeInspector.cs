@@ -5,6 +5,8 @@ using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+
 namespace VisionPro;
 
 internal enum PixelFormatKind { Mono8, Mono16, Bgr24, Rgb24, Bgra32 }
@@ -58,7 +60,16 @@ internal sealed class VisionImage : IDisposable
 
 internal static class NativeInspector
 {
-    public static int AbiVersion => NativeMethods.Version();
+    public static int AbiVersion { get; } = ValidateAbi();
+
+    static NativeInspector() { }
+
+    private static int ValidateAbi()
+    {
+        int version = NativeMethods.Version();
+        return version == 1 ? version :
+            throw new InvalidOperationException($"不相容的 WorkbenchVision ABI：{version}，需要 ABI 1。");
+    }
 
     public static VisionImage Open(byte[] encoded)
     {
@@ -78,9 +89,6 @@ internal static class NativeInspector
     public static Bitmap Preview(VisionImage image)
     {
         ArgumentNullException.ThrowIfNull(image);
-        int stride = checked(image.Width * 3);
-        byte[] bytes = new byte[checked(stride * image.Height)];
-        NativeMethods.Check(NativeMethods.Preview(image.Handle, bytes, bytes.Length, stride));
         var bitmap = new Bitmap(image.Width, image.Height, PixelFormat.Format24bppRgb);
         try
         {
@@ -88,8 +96,9 @@ internal static class NativeInspector
                 ImageLockMode.WriteOnly, PixelFormat.Format24bppRgb);
             try
             {
-                for (int y = 0; y < image.Height; y++)
-                    Marshal.Copy(bytes, checked(y * stride), IntPtr.Add(data.Scan0, checked(y * data.Stride)), stride);
+                if (data.Stride <= 0) throw new InvalidDataException("預覽影像列距無效。");
+                NativeMethods.Check(NativeMethods.Preview(image.Handle, data.Scan0,
+                    checked(data.Stride * image.Height), data.Stride));
             }
             finally
             {
@@ -216,7 +225,7 @@ internal static class NativeMethods
     [DllImport(Library, EntryPoint = "vp_image_info", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     internal static extern int ImageInfo(ImageHandle image, out int width, out int height, out int depth);
     [DllImport(Library, EntryPoint = "vp_preview", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    internal static extern int Preview(ImageHandle image, [Out] byte[] bytes, int length, int stride);
+    internal static extern int Preview(ImageHandle image, IntPtr bytes, int length, int stride);
     [DllImport(Library, EntryPoint = "vp_inspect", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     internal static extern int Inspect(ImageHandle candidate, ImageHandle reference, ref Options options, IntPtr roi, int render, out ResultHandle result);
     [DllImport(Library, EntryPoint = "vp_inspect", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

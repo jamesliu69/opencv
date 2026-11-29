@@ -49,6 +49,7 @@ internal sealed class MainForm : Form
     private readonly ImageCanvas _productionImage = new() { Dock = DockStyle.Fill };
     private readonly TextBox _productionResult = DetailsBox();
     private readonly Button _batchStop = ButtonFor("停止批次");
+    private readonly Button _recover = ButtonFor("異常復原");
     private readonly List<Control> _engineInputs = [];
     private readonly List<Control> _productionInputs = [];
 
@@ -90,6 +91,19 @@ internal sealed class MainForm : Form
         _toolGrid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) EditTool(); };
         _previewStop.Click += (_, _) => _job?.Cancel();
         _batchStop.Click += (_, _) => _job?.Cancel();
+        _recover.Click += async (_, _) =>
+        {
+            _recover.Enabled = false;
+            try
+            {
+                await Task.Run(_runtime.Recover);
+                _productionStatus.Text = "待命";
+                _productionStatus.ForeColor = Color.DarkSlateGray;
+                SetFooter("資料庫及原生影像核心健檢通過。");
+            }
+            catch (Exception ex) { ReportError(ex); }
+            finally { UpdateBusy(); }
+        };
         _historyGrid.SelectionChanged += (_, _) => ShowHistorySelection(false);
 
         Shown += (_, _) => Safe(() =>
@@ -194,7 +208,7 @@ internal sealed class MainForm : Form
         var row2 = Flow();
         var file = AsyncButton("檢測單張影像", () => SelectProductionAsync(false), true);
         var folder = AsyncButton("批次檢測資料夾", () => SelectProductionAsync(true), true);
-        Add(row2, file, folder, _batchStop, _progress, _batchInfo);
+        Add(row2, file, folder, _batchStop, _recover, _progress, _batchInfo);
         Add(shell, row1, row2);
         var content = Split(780);
         var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
@@ -503,7 +517,7 @@ internal sealed class MainForm : Form
     private void AddTool()
     {
         var tool = new InspectionTool(Guid.NewGuid(), $"工具 {_tools.Count + 1}", ToolKind.Bright,
-            true, null, 128, 5, 0, 0, int.MaxValue, AlignmentMode.Fixed, Morphology.None, 3);
+            true, null, 128, 5, 0, 0, -1, AlignmentMode.Fixed, Morphology.None, 3);
         using var dialog = new ToolEditor(tool);
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         _tools.Add(dialog.Value);
@@ -562,7 +576,7 @@ internal sealed class MainForm : Form
     {
         var file = SelectImage(this);
         if (file is null) return;
-        var bytes = File.ReadAllBytes(file);
+        var bytes = Runtime.ReadImageBytes(file);
         using var native = NativeInspector.Open(bytes);
         _engineImage.SetImage(NativeInspector.Preview(native));
         _previewImage.SetImage(null);
@@ -577,7 +591,7 @@ internal sealed class MainForm : Form
     {
         var file = SelectImage(this);
         if (file is null) return;
-        var bytes = File.ReadAllBytes(file);
+        var bytes = Runtime.ReadImageBytes(file);
         using var native = NativeInspector.Open(bytes);
         _golden = bytes;
         UpdateGoldenLabel();
@@ -614,7 +628,8 @@ internal sealed class MainForm : Form
     {
         bool idle = _job is null;
         foreach (var control in _engineInputs) control.Enabled = idle;
-        foreach (var control in _productionInputs) control.Enabled = idle;
+        foreach (var control in _productionInputs) control.Enabled = idle && _runtime.State == RuntimeState.Ready;
+        _recover.Enabled = idle && _runtime.State == RuntimeState.Faulted;
         _previewStop.Enabled = !idle && _tabs.SelectedTab == _enginePage;
         _batchStop.Enabled = !idle;
         ShowSelectedRegion();
@@ -623,7 +638,7 @@ internal sealed class MainForm : Form
     private async Task PreviewAsync()
     {
         if (_previewSource is null) throw new InvalidOperationException("請先載入測試影像。");
-        var draft = _recipes.CreatePreview(Snapshot(), _golden);
+        var draft = RecipeRepository.CreatePreview(Snapshot(), _golden);
         BeginJob();
         _engineResult.Text = "預覽中（不儲存草稿、不寫入生產歷史）…";
         _previewImage.SetImage(null);

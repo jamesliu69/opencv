@@ -19,7 +19,7 @@ void validate_image(const cv::Mat& image) {
     require(!image.empty() && image.dims == 2, "Empty or invalid image.");
     require(image.depth() == CV_8U || image.depth() == CV_16U, "Only unsigned 8/16-bit images are supported.");
     require(image.channels() == 1 || image.channels() == 3, "Unsupported image channels.");
-    require(image.total() <= static_cast<size_t>(std::numeric_limits<int>::max()), "Image is too large.");
+    require(image.cols <= 16384 && image.rows <= 16384 && image.total() <= 40000000, "Image exceeds the 40 megapixel limit.");
 }
 
 const cv::Mat& image(const void* handle) {
@@ -169,6 +169,8 @@ int vp_samples(const unsigned char* bytes, int length, int width, int height,
         require(output != nullptr, "Missing image output.");
         *output = nullptr;
         require(bytes && width > 0 && height > 0 && stride > 0 && length > 0, "Invalid raw image dimensions.");
+        require(width <= 16384 && height <= 16384 && static_cast<int64_t>(width) * height <= 40000000,
+            "Image exceeds the 40 megapixel limit.");
         require(format >= 0 && format <= 4, "Unsupported raw pixel format.");
         const int sizes[] = {1, 2, 3, 3, 4};
         const int types[] = {CV_8UC1, CV_16UC1, CV_8UC3, CV_8UC3, CV_8UC4};

@@ -1,0 +1,11 @@
+{
+  "openCvCommit": "b38a5ae71e482a33c288d66edd2a41945cb4ece4",
+  "openCvVersion": "5.2.0",
+  "dotnetSdk": "11.0.100",
+  "runtime": "10.0.15",
+  "msvcToolset": "14.52.37025",
+  "msvcCompiler": "19.52.37029.0",
+  "cmake": "4.3.1",
+  "ninja": "1.13.0.git.kitware.jobserver-pipe-1",
+  "windowsSdk": "10.0.26100.0"
+}

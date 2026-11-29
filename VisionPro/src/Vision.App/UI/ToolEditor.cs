@@ -11,11 +11,11 @@ internal sealed class ToolEditor : Form
     private readonly CheckBox _enabled = new() { Text = "啟用", AutoSize = true };
     private readonly ComboBox _alignment = Choice<AlignmentMode>();
     private readonly ComboBox _morphology = Choice<Morphology>();
-    private readonly NumericUpDown _threshold = Number(0, 255);
+    private readonly NumericUpDown _threshold = Number(0, 65535);
     private readonly NumericUpDown _minArea = Number(1, int.MaxValue);
     private readonly NumericUpDown _minCount = Number(0, int.MaxValue);
-    private readonly NumericUpDown _maxCount = Number(0, int.MaxValue);
-    private readonly NumericUpDown _maxArea = Number(1, int.MaxValue);
+    private readonly NumericUpDown _maxCount = Number(-1, int.MaxValue);
+    private readonly NumericUpDown _maxArea = Number(-1, int.MaxValue);
     private readonly ComboBox _kernel = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
     private readonly CheckBox _wholeImage = new() { Text = "整張影像", AutoSize = true };
     private readonly NumericUpDown _x = Number(0, int.MaxValue);
@@ -47,13 +47,13 @@ internal sealed class ToolEditor : Form
         Add(table, "類型", _kind);
         Add(table, "狀態", _enabled);
         Add(table, "定位方式", _alignment);
-        Add(table, "二值化閾值 (0–255)", _threshold);
+        Add(table, "亮度／差異門檻 (8/16-bit)", _threshold);
         Add(table, "最小有效面積 (px²)", _minArea);
         Add(table, "最少物件數", _minCount);
-        Add(table, "最多物件數", _maxCount);
-        Add(table, "單一物件最大面積", _maxArea);
-        Add(table, "形態學", _morphology);
-        Add(table, "核心尺寸 (px)", _kernel);
+        Add(table, "最多物件數（-1 不限）", _maxCount);
+        Add(table, "最大面積（-1 不限）", _maxArea);
+        Add(table, "雜點／孔洞處理", _morphology);
+        Add(table, "處理尺寸 (px)", _kernel);
         Add(table, "範圍", _wholeImage);
         Add(table, "ROI X", _x);
         Add(table, "ROI Y", _y);
@@ -75,6 +75,11 @@ internal sealed class ToolEditor : Form
         CancelButton = cancel;
         ok.Click += (_, _) => Accept();
         _wholeImage.CheckedChanged += (_, _) => UpdateRegion();
+        _kind.SelectedIndexChanged += (_, _) =>
+        {
+            _alignment.Enabled = _kind.SelectedItem is ToolKind.GoldenDifference;
+            if (!_alignment.Enabled) _alignment.SelectedItem = AlignmentMode.Fixed;
+        };
         _morphology.SelectedIndexChanged += (_, _) => _kernel.Enabled = (Morphology)_morphology.SelectedItem! != Morphology.None;
 
         _name.Text = tool.Name;
@@ -85,9 +90,9 @@ internal sealed class ToolEditor : Form
         _minArea.Value = tool.MinArea;
         _minCount.Value = tool.MinCount;
         _maxCount.Value = tool.MaxCount;
-        _maxArea.Value = Math.Max(1, tool.MaxItemArea);
+        _maxArea.Value = tool.MaxItemArea;
         _morphology.SelectedItem = tool.Morphology;
-        for (int i = 1; i <= 31; i += 2) _kernel.Items.Add(i);
+        for (int i = 3; i <= 31; i += 2) _kernel.Items.Add(i);
         if (!_kernel.Items.Contains(tool.KernelSize)) _kernel.Items.Add(tool.KernelSize);
         _kernel.SelectedItem = tool.KernelSize;
         _wholeImage.Checked = tool.Region is null;
@@ -127,7 +132,9 @@ internal sealed class ToolEditor : Form
 
     private void Accept()
     {
-        if (string.IsNullOrWhiteSpace(_name.Text) || _minCount.Value > _maxCount.Value || _minArea.Value > _maxArea.Value)
+        if (string.IsNullOrWhiteSpace(_name.Text) ||
+            (_maxCount.Value != -1 && _minCount.Value > _maxCount.Value) ||
+            (_maxArea.Value != -1 && _minArea.Value > _maxArea.Value))
         {
             MessageBox.Show(this, "請輸入工具名稱，並確認最小值不大於最大值。", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
