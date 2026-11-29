@@ -70,8 +70,8 @@ internal static class Program
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             var license = LicensePolicy.Open(root);
             var security = new SecurityStore(Path.Combine(root, "Config", "Users.xml"));
-            if (security.NeedsSetup && !SecurityDialogs.Setup(null, security)) return 0;
-            var session = SecurityDialogs.Login(null, security);
+            bool firstRun = security.InitializeDefaultAdministrator();
+            var session = SecurityDialogs.Login(null, security, firstRun);
             if (session is null) return 0;
             using var form = new MainForm(root, security, session, license);
             Application.Run(form);

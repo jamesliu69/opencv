@@ -9,7 +9,7 @@
 | G3 離線檢測 | 已知真值 OK/NG、錯誤/取消/逾時不假 OK、正確 ROI/配準、唯一 RequestId、結果/影像/Recipe 追溯 | **PASS（離線）**：本輪 self-test 37/0（`.build/evidence/test-20261129-191039-793-c75ff8ed`）；實機 BLOCKED |
 | G4 資料 | XML/CSV 邊界與損壞、鎖、磁碟、權限、中斷、Recovery、備份還原；無重複或無聲遺失 | **PASS（離線）**：本輪全資料根備份/新目錄還原、保留清理、稽核雜湊鏈與僅附加權限、儲存容量不足不回 OK 回歸 PASS；百萬筆已量測（功能 PASS、無預算）；Windows 強制重啟 NOT_RUN |
 | G5 通訊 | TCP/Modbus localhost 真實封包、ACK/去重、重啟/逾時、結果一對一及不重複檢測 | **PASS（localhost 模擬）**：含間歇失敗修正；實機 BLOCKED |
-| G6 安全 | 首次設定無預設密碼、角色拒絕、鎖定/閒置、稽核、授權篡改/日期/綁定/feature、未授權不能操作 | **PASS（離線開發版）**：稽核雜湊鏈、僅附加 DACL 與 v1→v2 遷移回歸 PASS；正式簽發、可信時間、撤銷及產品 gate PENDING |
+| G6 安全 | 首次啟動可用預設管理員 `admin` 與空密碼登入且不強制修改；角色拒絕、鎖定/閒置、稽核、授權篡改/日期/綁定/feature、未授權不能操作 | **歷史基線 PASS（2026-11-29；當時驗證無預設密碼的初始化流程）**：稽核雜湊鏈、僅附加 DACL 與 v1→v2 遷移回歸 PASS；本次預設帳號要求未由該基線驗證（NOT_RUN）；正式簽發、可信時間、撤銷及產品 gate PENDING |
 | G7 品質 | 日良率及 NG Pareto 可追溯、數值真值與分組、Cp/Cpk/Pp/Ppk 明確限制、缺條件回傳理由 | **PASS（離線）**：SPC 規格 XML、主從式輸入 UI 與能力計算回歸 PASS；單邊規格不計算能力值；圖形化即時管制 PENDING |
 | G8 穩定 | ≥10000 離線循環、8h、正式發行前 ≥24h；零未處理例外、錯配、必要資料遺失；趨勢無無界成長，受控停止/復原 | **部分 PASS**：ABI2 10k × 2 輪（10000 persisted、0 mismatch、RSS 平穩）；續作 10k 再跑一輪（37/0、10000 persisted、0 mismatch、168.8 s、每 1000 筆 RSS 117.6–123.7 MB）；8h/24h NOT_RUN（續作依指示略過） |
 | G9 實機 | 真實相機、光學、PLC/MES；客戶獨立樣本；FAR/FRR、Precision/Recall、MSA/Gauge R&R、客戶精度及節拍門檻 | BLOCKED（設備、客戶資料、授權） |

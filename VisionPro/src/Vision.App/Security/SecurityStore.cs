@@ -94,6 +94,23 @@ internal sealed class SecurityStore
         }
     }
 
+    /// <summary>只在尚未初始化的空存放區建立預設管理員，並以同一把檔案鎖保護重入。</summary>
+    internal bool InitializeDefaultAdministrator()
+    {
+        lock (_gate)
+        {
+            using var lease = Acquire();
+            var state = Load();
+            if (state.Initialized) return false;
+            if (state.Users.Count != 0) throw InvalidStore();
+            InsertUser(state, "admin", "", SecurityRole.Administrator);
+            state.Initialized = true;
+            WriteAudit(state, "admin", "setup", "admin", "success");
+            Save(state);
+            return true;
+        }
+    }
+
     internal void CreateFirstAdministrator(string username, string password)
     {
         lock (_gate)
@@ -119,6 +136,7 @@ internal sealed class SecurityStore
         }
     }
 
+    /// <summary>依帳號 salt/hash 驗證登入，並更新失敗鎖定狀態與稽核鏈。</summary>
     internal AuthSession? Login(string username, string password)
     {
         lock (_gate)
@@ -128,7 +146,7 @@ internal sealed class SecurityStore
             var state = Load();
             Account? account = ValidUsername(username) && state.Initialized ? ReadAccount(state, username) : null;
             long now = _clock.GetUtcNow().ToUnixTimeMilliseconds();
-            bool valid = password is { Length: > 0 and <= 1024 } &&
+            bool valid = password is { Length: <= 1024 } &&
                 Verify(password, account?.Salt ?? _dummySalt, account?.Hash ?? new byte[32]);
             bool locked = account is not null && account.LockedUntil > now;
             if (account is null || !account.Enabled || locked || !valid)

@@ -18,10 +18,15 @@ internal static class SecurityVerification
             const string password = "test-only-A123456!";
             const string replacement = "test-only-B123456!";
             Check(store.NeedsSetup, "first run");
-            Check(store.Login("admin", password) is null, "no default credentials");
             Throws<ArgumentException>(() => store.CreateFirstAdministrator("admin", "short"));
-            store.CreateFirstAdministrator("admin", password);
-            Check(!store.NeedsSetup, "setup complete");
+            Check(store.InitializeDefaultAdministrator(), "first run creates default admin");
+            Check(!store.NeedsSetup, "default initialization complete");
+            var defaultAdmin = store.Login("ADMIN", "") ?? throw new Exception("empty-password default login");
+            Check(store.Login("admin", password) is null, "default admin starts with empty password");
+            Throws<ArgumentException>(() => store.ResetPassword(defaultAdmin, "admin", "short"));
+            store.ResetPassword(defaultAdmin, "admin", password);
+            Check(store.Login("admin", "") is null, "reset password replaces empty password");
+            Check(!store.InitializeDefaultAdministrator(), "initialized account remains unchanged");
             Throws<InvalidOperationException>(() => store.CreateFirstAdministrator("other", password));
             var admin = store.Login("ADMIN", password) ?? throw new Exception("case-insensitive login");
             foreach (var p in Enum.GetValues<SecurityPermission>())
