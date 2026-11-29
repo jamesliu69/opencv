@@ -2,7 +2,7 @@
 
 | ID | 現況與影響 | 狀態／處置 |
 |---|---|---|
-| K01 | 尚無完整最新 ABI2 整合報告；ABI1 10k 修正版 PASS、初次 FAIL 原報告保留；獨立 PASS 不能代替端到端 | PENDING：封存 self-test/UI-test/10k |
+| K01 | ABI2 完整同版本報告已建立（HEAD b48fa91e：build/CTest/self-test、UI、10k×2、publish、installer 編譯）；ABI1 10k 修正版 PASS、初次 FAIL 原報告保留。歷史 `abi2-full-regression.txt` 間歇 FAIL（Journal rename 遇 Windows 暫時鎖未重試）已以 `RetryFileMutation` 修正並經 3 輪回歸 PASS | 已緩解：離線證據齊備；8h/24h、實機、乾淨 Windows 仍 NOT_RUN |
 | K02 | Designer 結構已遷移，但未實際在 Visual Studio 開啟每個 Form、編輯/保存；多螢幕 DPI 與全部操作未驗收 | NOT_RUN：實際 VS 與螢幕測試 |
 | K03 | Runtime 僅單工件，原生呼叫取消屬協作邊界，非硬即時強制中斷 | PENDING：隔離/取消與節拍驗收 |
 | K04 | 無正式相機 SDK、PLC/MES 產線整合及校正標準件 | BLOCKED：硬體、樣本、現場授權 |
@@ -16,7 +16,7 @@
 | K12 | 正式簽發、公鑰與實際客戶 License.xml 交付程序未驗收 | PENDING：只由授權方安全簽發，私鑰不得封裝 |
 | K13 | 有棋盤內參及去畸變預覽；正式 Recipe 校正/世界座標、OCR、AI、多相機、多 ROI/DAG、進階幾何仍缺 | PENDING |
 
-| K14 | Inno Setup 6.7.1 編譯器顯示 Non-commercial use only；隔離 fixture compile PASS 不代表產品安裝或商業授權 | BLOCKED 商用授權；產品安裝/升級/卸載 NOT_RUN |
+| K14 | Inno Setup 6.7.1 編譯器顯示 Non-commercial use only；完整產品 installer 已以真實 payload 編譯 PASS（NotSigned、39.8 MB），但尚未實際安裝/升級/卸載 | BLOCKED 商用授權；產品安裝/升級/卸載/乾淨 Windows NOT_RUN |
 | K15 | 實際新手 10 分鐘操作與完整 ABI2 UI 尚無對應驗收 | NOT_RUN／PENDING |
 
 無法由本輪文件調查判斷所有缺陷已清除。未提供 FAIL 證據的項目不任意填 FAIL，亦不填 PASS。
