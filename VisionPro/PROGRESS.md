@@ -10,7 +10,7 @@
 - 10k self-contained 發行包：29/0、0 mismatch、374.3 s；304 檔案 manifest、CycloneDX 1.5 SBOM：`dist/publish-20261129-141609-101-4fc21909`
 - 完整產品 installer 編譯 PASS（首次真實 payload）、NotSigned、39.8 MB：`dist/installer/installer-development-20261129-142437-964-582385c8`
 
-歷史 `abi2-full-regression.txt` 間歇 FAIL（Journal rename 暫時鎖）已修正並經 3 輪回歸 PASS；原報告保留。
+歷史 `abi2-full-regression.txt` 間歇 FAIL（Journal rename 暫時鎖）已修正並經 3 輪回歸 PASS；原報告保留。上述證據文件已推送至自有 fork `jamesliu69/opencv` 的 `codex/visionpro-aoi`（commit `23219a9ad0`）。
 
 ## 已有歷史證據
 

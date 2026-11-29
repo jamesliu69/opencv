@@ -1,6 +1,6 @@
 # 開發續作交接（2026-11-29）
 
-主 checkout `D:\Repo\opencv\VisionPro`；工作分支/HEAD/隔離狀態以即時 git status、git rev-parse 為準。ABI 2 工作已提交為本機 commit `b48fa91e8c37902b796af163349e1a65600a5ef2`（分支 `codex/visionpro-aoi`）；若有未提交變更，禁止 reset/clean/覆蓋。外層 Git 與商用私有隔離由主代理處理。禁止 push 至官方 opencv/opencv。
+主 checkout `D:\Repo\opencv\VisionPro`；工作分支/HEAD/隔離狀態以即時 git status、git rev-parse 為準。ABI 2 工作已提交為本機 commit `b48fa91e8c37902b796af163349e1a65600a5ef2`（分支 `codex/visionpro-aoi`）；本輪證據文件已提交並推送至自有 fork `jamesliu69/opencv` 同名分支（commit `23219a9ad0`，推送前已核對 `origin` 唯一 push URL，無遠端指向 `opencv/opencv`）。若後續有未提交變更，禁止 reset/clean/覆蓋。外層 Git 與商用私有隔離由主代理處理。禁止 push 至官方 opencv/opencv。
 
 現行原始碼鎖定 native ABI 2（build-lock.json），OpenCV source pin b38a5ae71e482a33c288d66edd2a41945cb4ece4。已見 file/folder 取像 metadata、棋盤校正、Modbus localhost、pause boundary、結果 ZIP 還原、品質 CSV、TXT Log、installer。
 
