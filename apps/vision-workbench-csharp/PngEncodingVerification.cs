@@ -42,14 +42,19 @@ internal static class PngEncodingVerification
         byte[] oneBit = NativeVision.EncodePng(input, new(9, Bilevel: true));
         Require(oneBit[24] == 1 && oneBit[25] == 0, "黑白模式輸出須為 1 位元灰階 PNG。");
         RoundTrip(input, oneBit);
-        foreach (int buffer in new[] { 6, 1048576 })
-        {
-            byte[] encoded = NativeVision.EncodePng(input, new(9, ZlibBufferSize: buffer));
-            var (_, lengths) = ReadIdat(encoded);
-            Require(buffer == 6 ? lengths.Length > 1 && lengths.Max() == 6 : lengths.Length == 1,
-                $"PNG 未依 {buffer} 位元組限制分割 IDAT。");
-            RoundTrip(input, encoded);
-        }
+        byte[] smallBuffer = NativeVision.EncodePng(input, new(9, ZlibBufferSize: 6));
+        var (_, shortChunks) = ReadIdat(smallBuffer);
+        Require(shortChunks.Length > 1 && shortChunks.Max() == 6, "PNG 未依 6 位元組限制分割 IDAT。");
+        RoundTrip(input, smallBuffer);
+
+        using var larger = new Bitmap(129, 129);
+        byte[] largerBytes = NativeVision.Encode(larger, jpeg: false, level: 0, progressive: false);
+        using var largerGray = NativeVision.DecodeRaw(largerBytes, ImageReadMode.Grayscale);
+        byte[] defaultBuffer = NativeVision.EncodePng(largerGray, new(0));
+        byte[] maximumBuffer = NativeVision.EncodePng(largerGray, new(0, ZlibBufferSize: 1048576));
+        Require(ReadIdat(defaultBuffer).Lengths.Length > 1
+            && ReadIdat(maximumBuffer).Lengths is [> 8192], "PNG 緩衝 1 MiB 須能合併超過預設 8 KiB 的 IDAT。");
+        RoundTrip(largerGray, maximumBuffer);
 
         var strategies = Enum.GetValues<PngStrategy>().ToDictionary(strategy => strategy,
             strategy => NativeVision.EncodePng(input, new(9, strategy)));

@@ -42,9 +42,9 @@
 
 - **基線**　同一 OpenCV 靜態庫直接呼叫 `imencode`。33 × 16 黑白樣本輸出 1 位元 PNG，逐樣本相符。七種濾波值、五種壓縮策略皆輸出 PNG，6 位元組緩衝形成七個 IDAT 區塊。原生探針及 CMake 來源在 `.build/evidence/png-options`。[對照報告](.build/evidence/png-options/probe.txt)
 - **入口**　C# `NativeVision.EncodePng` 的 `PngEncodingOptions` 支援壓縮、策略、濾波、zlib 緩衝及 1 位元。可選值留空採用 OpenCV 預設。「來源另存 PNG」提供 1 位元黑白勾選，來源須為 8 位元灰階且每個像素為 0 或 255。
-- **Release 與離線驗收**　13 項成品自測通過。檢查全部濾波值和逐列類型、五種策略與固定 Huffman 碼、IDAT 兩端、黑白標頭、逐樣本、參數及輸入拒絕。明確指定相同壓縮級別時，新舊入口輸出的 PNG 位元組一致。[Release 驗收](dist/20261129-080915-775/verification.txt)
-- **桌面驗收**　ZIP 乾淨解壓後，從影像處理的來源匯出對話框勾選 1 位元黑白。標頭是 1 位元灰階，GDI+ 讀回 9 × 2 的全部 18 個像素，來源雜湊一致。同次跑完 Gray16、BGRA、取消、JPEG 及既有桌面流程。[桌面報告](.build/evidence/processing-ui-20261129-080919-881/report.txt)
-- **免安裝包**　`dist/20261129-080915-775/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `5D58EF9B056AEDD614DEAA36E6BA3017096B6C4FA16A9012B479224E7E70AD03`。
+- **Release 與離線驗收**　13 項成品自測通過。檢查全部濾波值和逐列類型、五種策略與固定 Huffman 碼、IDAT 兩端、黑白標頭、逐樣本、參數及輸入拒絕。明確指定相同壓縮級別時，新舊入口輸出的 PNG 位元組一致。審查後改用 129 × 129 樣本驗證緩衝上限，預設 8 KiB 會分塊，1 MiB 則寫出單個超過 8 KiB 的 IDAT。[Release 驗收](dist/20261129-081221-916/verification.txt)
+- **桌面驗收**　ZIP 乾淨解壓後，從影像處理的來源匯出對話框勾選 1 位元黑白。標頭是 1 位元灰階，GDI+ 讀回 9 × 2 的全部 18 個像素，來源雜湊一致。同次跑完 Gray16、BGRA、取消、JPEG 及既有桌面流程。[桌面報告](.build/evidence/processing-ui-20261129-081226-030/report.txt)
+- **免安裝包**　`dist/20261129-081221-916/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `5151DEAFADF2DED40B1F0004C0DD3C41E0B2D135C3233DFAF0188DCA9EC9DC08`。
 - **盤點**　矩陣 52 列，含 17 列已離線驗證、4 列已實作待驗證、10 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
 
 ## 重跑
