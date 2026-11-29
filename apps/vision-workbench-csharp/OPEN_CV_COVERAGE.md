@@ -82,9 +82,13 @@
 | PROC-023 | `cvtColor` 的 CIE Lab、Luv，含 `L` 前綴線性 RGB 代碼 | 待接 | 8U／32F，標註 Lab 或 Luv，雙向轉換分別可用 sRGB 或線性 RGB | 待實作 | [同一靜態庫探針](.build/evidence/cie-color/probe.txt) 核對黑白端點、線性與 sRGB 的亮度差、色度及輸出 α。 |
 | AOI-001 | `connectedComponentsWithStats`、`threshold`、`absdiff`、`bitwise_and` | `AoiCore`／`vw_aoi_inspect`、`vw_aoi_compare`，AOI 三個分頁 | 8U、8 連通、ROI、像素面積、外接框及質心；比較、亮區、暗區，輸出標記、配方 JSON、CSV | 已離線驗證 | `AoiSelfCheck.Run`。連通標籤、4 連通、ltype 及算法選項另行盤點。 |
 | AOI-002 | `phaseCorrelate`、`matchTemplate`、`findTransformECC`、`warpAffine` | AOI 檢查的配準選項 | 平移及小角度，既有正規化相似度及有效邊界；其他 motion、模板度量與遮罩待接 | 已離線驗證 | `AoiSelfCheck.Run`。補模板比對及配準獨立入口。 |
-| AOI-003 | `findContours`、`findContoursLinkRuns`、`approxPolyDP`、`moments`、`fitEllipse*`、`fitLine`、`minAreaRect` | C# 既有幾何操作；原生輪廓和擬合待接 | 二值圖、輪廓階層、亞像素、孔洞、面積與誤差 | 待實作 | `imgproc_shape`。合成圖驗證輪廓、孔洞、面積與座標。 |
+| AOI-003 | `findContours` 含 hierarchy、`findContoursLinkRuns` 含 hierarchy、`contourArea`、`arcLength`、`boundingRect` 的輪廓量測 | 桌面「AOI 輪廓分析」及 C# `ContourAnalysis.Find` | 8UC1 遮罩、CComp／FloodFill 32SC1 標籤、四種簡化、階層、偏移、絕對面積、封閉周長及矩形外框。LinkRuns 按本版 `contours_link.cpp` 回傳平面階層 | 已離線驗證 | `ContourVerification.Run` 與 `verify-processing-ui.ps1 -CheckContours`。PNG 疊圖、CSV 階層、量測及原圖頂點。 |
 | AOI-004 | `watershed`、`grabCut`、`distanceTransform`、`floodFill`；其餘分割群組 | 待接 | 遮罩、標籤、種子、模型及連通性待細分 | 待盤點 | `imgproc_segmentation`、`imgproc_misc`。 |
+| AOI-005 | `moments`、`fitEllipse*`、`fitLine` | 待接 | 按功能盤點座標型別、退化情況與擬合參數 | 待實作 | `opencv2/geometry/2d.hpp`。使用已知直線、橢圓及退化圖形。 |
+| AOI-006 | `findContours` 與 `findContoursLinkRuns` 不輸出 hierarchy 的重載 | C# `ContourAnalysis.FindWithoutHierarchy`，桌面平面清單及連結列的無階層選項 | 四種點近似、五種擷取模式、四個階層索引固定為 −1。 `RETR_LIST` 走 TRUCO。LinkRuns 支援 8UC1 與 8SC1 | 已離線驗證 | `ContourVerification.VerifyWithoutHierarchy`、`verify-processing-ui.ps1 -CheckContours`。 |
+| AOI-007 | 已廢棄的 `ContourApproximationModes::LINK_RUNS` 及實驗性 `CHAIN_CODE` | LinkRuns 使用同原生演算法的公開重載。CHAIN_CODE 待盤點 | CHAIN_CODE 的輸出是 Freeman 鏈碼，原生表示仍屬實驗性 | 待盤點 | `opencv2/imgproc.hpp`。 |
 | GEOM-001 | `geometry.hpp`、`geometry/*.hpp` | 既有 `GeometryPane`／`GeoEngine` 支援量測及布林；OpenCV 原生幾何逐項比對中 | C# 規則含點、線、封閉圖形、孔洞與多個分離區域 | 待盤點 | `GeoVerification.Run` 證既有相容行為。拆成 OpenCV 2D／3D 入口列。 |
+| GEOM-002 | `approxPolyDP`、`convexHull`、`minAreaRect`、`boxPoints` | C# `ContourGeometry` | 原圖整數點、開放或封閉近似、凸包雙方向與原索引、旋轉矩形中心與四角、點與直線的退化結果。各軸跨度最多 2²⁴ | 已離線驗證 | `ContourGeometryVerification.Run`。桌面疊繪、CSV 及直接浮點頂點入口待接。 |
 | CAL-001 | `findChessboardCorners`、`cornerSubPix`、`drawChessboardCorners`、`calibrateCamera`、`projectPoints`、`undistort` | `CalibrationCore`／`vw_calibration_*`，單相機校正 | 8U 棋盤，內角點及格距，標準針孔、雙精度參數、JSON、重投影、去畸變 | 已離線驗證 | `CalibrationSelfCheck.Run` 用 13 張棋盤樣本與 11 張求解。補重載、旗標及其他模型。 |
 | CAL-002 | `calibrateCamera*`、`solvePnP*`、`findCirclesGrid`、`fisheye::*`、`stereoCalibrate`、`stereoRectify`、`calibrateHandEye` | 待接 | 立體、廣角模型、對應點、姿態及機器手臂資料待細分 | 待盤點 | `calib.hpp`、`stereo.hpp`。建立合成真值及離線照片試驗。 |
 | CAL-003 | 以實際相機取得標靶及物距驗證 | 既有校正分頁可讀相機照片 | 自備相機、固定焦距與實測格距。核對重投影與獨立量測 | 待實機驗證 | 已用 repo 樣本驗證 CAL-001；補實際相機與獨立標定。 |
