@@ -25,18 +25,19 @@ $zip = Get-ChildItem ./dist -Recurse -Filter OpenCV-Vision-Workbench-CSharp-Wind
 
 - 個人 fork 的 `5.x` 包含原交接分支，以及後續的 HSV／HLS、XYZ、YCrCb 與三通道 YUV。此次合併暫停建置與測試。各批進度與實作細節見 [PROGRESS.md](PROGRESS.md)，API 覆蓋與待辦見 [OPEN_CV_COVERAGE.md](OPEN_CV_COVERAGE.md)。
 - 「AOI 輪廓分析」可從檔案設定灰階門檻、擷取各層輪廓與 LinkRuns、檢視量測及匯出 PNG 疊圖和 CSV 頂點。C# 另支援標籤圖和偏移。無階層重載、有號 LinkRuns 及極端整數偏移均有成品回歸。
-- 本機分支已將凸包、封閉簡化與最小旋轉框接入「AOI 輪廓分析」疊圖及 CSV，並保留原輪廓量測。C# `ContourGeometry` 另提供開放簡化及凸包索引。使用者操作方式見 [README.md](README.md)；實測與產物見 [PROGRESS.md](PROGRESS.md)。
+- 本機分支已將凸包、封閉簡化、最小旋轉框、輪廓矩及直線／橢圓擬合接入「AOI 輪廓分析」與 CSV；使用者可繪製擬合結果及輪廓質心。C# `ContourGeometry` 另提供開放簡化及凸包索引，`ContourFeatures` 提供完整矩、Hu 矩與擬合結果。使用者操作方式見 [README.md](README.md)；實測與產物見 [PROGRESS.md](PROGRESS.md)。
+- 此機最新套件為 `dist/20261129-104611-301/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `C5E0B8994B5FBA0C476A1BB1123430045C0AE2964C6DC05DB2610933F611A852`；成品自測 30 項、輪廓專項及完整桌面回歸通過。完整證據及限制見 [PROGRESS.md](PROGRESS.md) 的批次 24。
 - 合併色彩批次前的交接套件為 `dist/20261129-091103-471/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `CE5B7DBF5CB1B53921DFB14A205E9EA2D029DF6DA9239BCCFE8F9920372CDD52`。成品自測 **25 通過，0 失敗**。該交接套件的前一份套件通過 9 組完整桌面測試。[桌面報告](.build/evidence/processing-ui-20261129-090908-798/report.txt) 交接套件的兩次完整重跑分別等候「復原上一步」及「來源另存 PNG」控制項逾時。交接套件另通過乾淨啟動、基本影像處理與輪廓專項。[最新專項報告](.build/evidence/processing-ui-20261129-091229-023/report.txt)
 - `dist`、`.build` 與驗收產物在原電腦本機生成。換機後依上述命令重建。
 
 ## 下一批
 
-接續輪廓矩、直線及橢圓擬合，並依矩陣補其餘可離線功能。PROC-023 的 Lab／Luv 與線性 RGB 可獨立開發。
+依 [OPEN_CV_COVERAGE.md](OPEN_CV_COVERAGE.md) 與使用者目標選擇下一批可離線功能。PROC-023 的 Lab／Luv 與線性 RGB 可獨立開發；輪廓功能尚未接入影像矩、浮點頂點與 3D 直線擬合。
 
 ## 工作規則
 
 - 維持 C# WinForms、P/Invoke、自建 `WorkbenchVision.dll`，禁止使用 OpenCvSharp。影像來源優先用現有檔案與可重現合成樣本。硬體能力另記實機結果。
-- 官方 `opencv/opencv` 上游唯讀。所有變更集中在工作台。使用者自有 fork 是 `jamesliu69/opencv`，本次依使用者指示合併到 fork 的預設 `5.x`。之後依使用者明確指定的 fork 分支發布，禁止強推。依 [AI_POLICY.md](../../AI_POLICY.md) 遵守官方 GitHub 互動規則。
+- 官方 `opencv/opencv` 上游唯讀。所有變更集中在工作台並保留於自己的本機分支或工作樹，不可合併或套用到追蹤上游的本機分支。使用者指定發布到自有 fork 時，先核對實際推送 URL 與目標儲存庫；禁止強推。依 [AI_POLICY.md](../../AI_POLICY.md) 遵守官方 GitHub 互動規則。
 - 能力盤點對照 OpenCV 5.2.0-dev 的 `c685c9a222e3bd17ea374d4733f4139b4bd75bb4`。原本開發工作樹是 `D:/Github/opencv-workbench-csharp`。本次合併工作樹是 `D:/Github/opencv-workbench-fork-main`。換機後以個人 fork 的 `5.x` 為起點。
 - 每批實作後實際建置、重跑自測及正常 UI 操作、更新紀錄並本機提交，然後接下一批。缺相機、模型或後端時，在矩陣記錄阻擋並接續其他可完成項。
 

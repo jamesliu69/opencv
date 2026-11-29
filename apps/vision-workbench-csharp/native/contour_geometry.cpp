@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <vector>
 
@@ -151,5 +152,121 @@ VW_API int vw_contour_box_points(double center_x, double center_y, double width,
             output[index * 2] = center_x + corners.at<float>(index, 0);
             output[index * 2 + 1] = center_y + corners.at<float>(index, 1);
         }
+    });
+}
+
+/// 將以相對座標計算的 moments 平移回原圖，並同時保留平移不變的中心與正規化矩。
+VW_API int vw_contour_moments(const int* xy, int xy_count,
+    double* raw, int raw_capacity, double* central, int central_capacity,
+    double* normalized, int normalized_capacity, double* hu, int hu_capacity) noexcept
+{
+    return vw::guard([&]
+    {
+        check_output(raw, raw_capacity, 10);
+        check_output(central, central_capacity, 7);
+        check_output(normalized, normalized_capacity, 7);
+        check_output(hu, hu_capacity, 7);
+        cv::Point origin;
+        const auto points = read_points(xy, xy_count, origin);
+        cv::Moments value;
+        if (!points.empty())
+            value = cv::moments(points);
+
+        const double ox = origin.x, oy = origin.y;
+        const double ox2 = ox * ox, oy2 = oy * oy;
+        const double m00 = value.m00;
+        const double m10 = value.m10 + ox * m00;
+        const double m01 = value.m01 + oy * m00;
+        const double m20 = value.m20 + 2 * ox * value.m10 + ox2 * m00;
+        const double m11 = value.m11 + ox * value.m01 + oy * value.m10 + ox * oy * m00;
+        const double m02 = value.m02 + 2 * oy * value.m01 + oy2 * m00;
+        const double m30 = value.m30 + 3 * ox * value.m20 + 3 * ox2 * value.m10 + ox2 * ox * m00;
+        const double m21 = value.m21 + oy * value.m20 + 2 * ox * value.m11 + 2 * ox * oy * value.m10
+            + ox2 * value.m01 + ox2 * oy * m00;
+        const double m12 = value.m12 + ox * value.m02 + 2 * oy * value.m11 + 2 * ox * oy * value.m01
+            + oy2 * value.m10 + ox * oy2 * m00;
+        const double m03 = value.m03 + 3 * oy * value.m02 + 3 * oy2 * value.m01 + oy2 * oy * m00;
+        const double raw_values[10] = { m00, m10, m01, m20, m11, m02, m30, m21, m12, m03 };
+        const double central_values[7] = {
+            value.mu20, value.mu11, value.mu02, value.mu30, value.mu21, value.mu12, value.mu03
+        };
+        const double normalized_values[7] = {
+            value.nu20, value.nu11, value.nu02, value.nu30, value.nu21, value.nu12, value.nu03
+        };
+        double hu_values[7]{};
+        cv::HuMoments(value, hu_values);
+        for (double sample : raw_values)
+            if (!std::isfinite(sample)) throw std::overflow_error("輪廓原始矩超出有限數值範圍。");
+        for (double sample : central_values)
+            if (!std::isfinite(sample)) throw std::overflow_error("輪廓中心矩超出有限數值範圍。");
+        for (double sample : normalized_values)
+            if (!std::isfinite(sample)) throw std::overflow_error("輪廓正規化矩超出有限數值範圍。");
+        for (double sample : hu_values)
+            if (!std::isfinite(sample)) throw std::overflow_error("輪廓 Hu 矩超出有限數值範圍。");
+        std::copy(std::begin(raw_values), std::end(raw_values), raw);
+        std::copy(std::begin(central_values), std::end(central_values), central);
+        std::copy(std::begin(normalized_values), std::end(normalized_values), normalized);
+        std::copy(std::begin(hu_values), std::end(hu_values), hu);
+    });
+}
+
+/// 以原生 fitLine 的四個 Float32 係數輸出單位方向與線上點。
+VW_API int vw_contour_fit_line(const int* xy, int xy_count, int distance,
+    double param, double reps, double aeps, double* output, int capacity) noexcept
+{
+    return vw::guard([&]
+    {
+        check_output(output, capacity, 4);
+        if (distance == cv::DIST_C)
+            throw std::invalid_argument("本版 OpenCV fitLine 不支援 DIST_C (3)。");
+        if (distance != cv::DIST_L1 && distance != cv::DIST_L2 && distance != cv::DIST_L12
+            && distance != cv::DIST_FAIR && distance != cv::DIST_WELSCH && distance != cv::DIST_HUBER)
+            throw std::invalid_argument("fitLine 距離型別須為 L1、L2、L12、Fair、Welsch 或 Huber。");
+        const double float_limit = std::numeric_limits<float>::max();
+        if (!std::isfinite(param) || param < 0 || param > float_limit
+            || !std::isfinite(reps) || reps < 0 || reps > float_limit
+            || !std::isfinite(aeps) || aeps < 0 || aeps > float_limit)
+            throw std::invalid_argument("fitLine 的 param、reps 及 aeps 須為可表示的有限非負數值。");
+        cv::Point origin;
+        const auto integer_points = read_points(xy, xy_count, origin);
+        if (integer_points.empty())
+            throw std::invalid_argument("fitLine 至少需要一個頂點。");
+        std::vector<cv::Point2f> points;
+        points.reserve(integer_points.size());
+        for (const auto& point : integer_points)
+            points.emplace_back(static_cast<float>(point.x), static_cast<float>(point.y));
+        std::vector<float> line;
+        cv::fitLine(points, line, distance, param, reps, aeps);
+        if (line.size() != 4)
+            throw std::runtime_error("OpenCV fitLine 未回傳四個平面直線係數。");
+        const double values[4] = { line[0], line[1], static_cast<double>(line[2]) + origin.x,
+            static_cast<double>(line[3]) + origin.y };
+        for (double sample : values)
+            if (!std::isfinite(sample)) throw std::overflow_error("fitLine 回傳非有限座標。");
+        std::copy(std::begin(values), std::end(values), output);
+    });
+}
+
+/// 以相對座標分別呼叫 OpenCV 三種橢圓擬合，中心再加回原圖偏移。
+VW_API int vw_contour_fit_ellipse(const int* xy, int xy_count, int method, double* output, int capacity) noexcept
+{
+    return vw::guard([&]
+    {
+        check_output(output, capacity, 5);
+        if (method < 0 || method > 2)
+            throw std::invalid_argument("橢圓擬合方法須為 fitEllipse、fitEllipseAMS 或 fitEllipseDirect。");
+        cv::Point origin;
+        const auto points = read_points(xy, xy_count, origin);
+        if (points.size() < 5)
+            throw std::invalid_argument("橢圓擬合至少需要五個頂點。");
+        const cv::RotatedRect ellipse = method == 0 ? cv::fitEllipse(points)
+            : method == 1 ? cv::fitEllipseAMS(points) : cv::fitEllipseDirect(points);
+        const double values[5] = { static_cast<double>(ellipse.center.x) + origin.x,
+            static_cast<double>(ellipse.center.y) + origin.y, ellipse.size.width, ellipse.size.height, ellipse.angle };
+        for (double sample : values)
+            if (!std::isfinite(sample)) throw std::overflow_error("橢圓擬合回傳非有限參數。");
+        if (ellipse.size.width < 0 || ellipse.size.height < 0)
+            throw std::runtime_error("橢圓擬合回傳負邊長。");
+        std::copy(std::begin(values), std::end(values), output);
     });
 }

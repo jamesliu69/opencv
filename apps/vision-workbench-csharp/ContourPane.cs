@@ -19,7 +19,8 @@ internal sealed class ContourPane : AoiPaneBase
 
     /// <summary>持有同一次運算的輪廓、量測、衍生頂點及可匯出的原尺寸疊圖。</summary>
     private sealed record Analysis(ContourResult[] Contours, ContourPoint[][] Derived, ContourOverlayMode OverlayMode,
-        Bitmap Overlay) : IDisposable
+        ContourFeatureResult[] Features, ContourFitMode FitMode, ContourFitSettings FitSettings,
+        bool ShowCentroid, Bitmap Overlay) : IDisposable
     {
         /// <summary>釋放已完成運算的疊圖。</summary>
         public void Dispose() => Overlay.Dispose();
@@ -35,9 +36,12 @@ internal sealed class ContourPane : AoiPaneBase
     private readonly Label _imageName;
     /// <summary>指定前景閾值、提取階層及邊界點簡化方式。</summary>
     private readonly TextBox _threshold;
-    private readonly ComboBox _foreground, _retrieval, _approximation, _overlayMode;
+    private readonly ComboBox _foreground, _retrieval, _approximation, _overlayMode, _fitMode, _lineDistance;
     /// <summary>只在封閉簡化模式使用的最大邊界誤差。</summary>
     private readonly TextBox _epsilon;
+    /// <summary>直線穩健距離及其 M-estimator 誤差參數。</summary>
+    private readonly TextBox _lineParam, _lineReps, _lineAeps;
+    private readonly CheckBox _showCentroid;
     /// <summary>以虛擬資料列顯示完整結果，避免同時建立數千個表格控制項。</summary>
     private readonly ListView _table;
     /// <summary>依來源與結果啟用擷取及匯出。</summary>
@@ -62,11 +66,23 @@ internal sealed class ContourPane : AoiPaneBase
         _overlayMode = LabeledChoice(geometry, "輪廓幾何疊繪", "只有原始輪廓", "凸包", "封閉簡化", "最小旋轉框");
         _epsilon = Field(geometry, "封閉簡化 epsilon px", "2", 95);
         _epsilon.Enabled = false;
+        var fitting = Row();
+        _fitMode = LabeledChoice(fitting, "輪廓擬合", "無", "直線擬合", "橢圓（標準）", "橢圓（AMS）", "橢圓（Direct）");
+        _lineDistance = LabeledChoice(fitting, "直線距離", "L1", "L2", "L12", "Fair", "Welsch", "Huber");
+        _lineDistance.SelectedIndex = 1;
+        _showCentroid = new CheckBox { Text = "顯示輪廓質心", AutoSize = true, AccessibleName = "顯示輪廓質心", Margin = new Padding(4, 16, 2, 2) };
+        fitting.Controls.Add(_showCentroid);
+        var lineParameters = Row();
+        _lineParam = Field(lineParameters, "直線距離參數", "0", 62);
+        _lineReps = Field(lineParameters, "直線 r 刻度", "0.01", 62);
+        _lineAeps = Field(lineParameters, "直線角度刻度", "0.01", 62);
+        UpdateFitControls();
         _find = Button(Row(), "擷取輪廓", Find);
         var export = Row();
         _savePng = Button(export, "匯出輪廓 PNG", SavePng);
         _saveCsv = Button(export, "匯出輪廓 CSV", SaveCsv);
-        _table = Table(("編號", 39), ("父輪廓", 59), ("面積 px²", 78), ("周長 px", 79), ("點數", 59));
+        _table = Table(("編號", 39), ("父輪廓", 59), ("面積 px²", 78), ("周長 px", 79), ("點數", 59),
+            ("質心 X", 65), ("質心 Y", 65), ("擬合狀態", 170));
         _table.VirtualMode = true;
         _table.AccessibleName = "輪廓量測結果";
         _table.RetrieveVirtualItem += ReadRow;
@@ -92,11 +108,34 @@ internal sealed class ContourPane : AoiPaneBase
         {
             if (_overlayMode.SelectedIndex == (int)ContourOverlayMode.ClosedApproximation) InvalidateAnalysis();
         };
+        _fitMode.SelectedIndexChanged += (_, _) =>
+        {
+            UpdateFitControls();
+            InvalidateAnalysis();
+        };
+        _lineDistance.SelectedIndexChanged += (_, _) => InvalidateFitAnalysis();
+        _lineParam.TextChanged += (_, _) => InvalidateFitAnalysis();
+        _lineReps.TextChanged += (_, _) => InvalidateFitAnalysis();
+        _lineAeps.TextChanged += (_, _) => InvalidateFitAnalysis();
+        _showCentroid.CheckedChanged += (_, _) => InvalidateAnalysis();
         UpdateButtons();
     }
 
     /// <summary>兩個連結列選項使用 OpenCV 的 LinkRuns，後者只傳回輪廓。</summary>
     private bool UseLinkRuns => _retrieval.SelectedIndex is 4 or 6;
+
+    /// <summary>依擬合選項啟用相關的距離與 M-estimator 參數。</summary>
+    private void UpdateFitControls()
+    {
+        bool line = _fitMode.SelectedIndex == (int)ContourFitMode.Line;
+        _lineDistance.Enabled = _lineParam.Enabled = _lineReps.Enabled = _lineAeps.Enabled = line;
+    }
+
+    /// <summary>直線參數變更時清除使用舊設定的分析結果。</summary>
+    private void InvalidateFitAnalysis()
+    {
+        if (_fitMode.SelectedIndex == (int)ContourFitMode.Line) InvalidateAnalysis();
+    }
 
     /// <summary>為原生下拉選單保留可見及輔助工具可讀的欄名。</summary>
     private ComboBox LabeledChoice(Control row, string label, params string[] items)
@@ -178,8 +217,14 @@ internal sealed class ContourPane : AoiPaneBase
         var approximation = (ContourApproximation)(_approximation.SelectedIndex + 1);
         var overlayMode = (ContourOverlayMode)_overlayMode.SelectedIndex;
         double epsilon = overlayMode == ContourOverlayMode.ClosedApproximation ? ReadEpsilon() : 0;
+        var fitMode = (ContourFitMode)_fitMode.SelectedIndex;
+        ContourDistance distance = ReadDistance();
+        double param = fitMode == ContourFitMode.Line ? ReadLineParameter(_lineParam) : 0;
+        double reps = fitMode == ContourFitMode.Line ? ReadLineParameter(_lineReps) : 0.01;
+        double aeps = fitMode == ContourFitMode.Line ? ReadLineParameter(_lineAeps) : 0.01;
+        bool showCentroid = _showCentroid.Checked;
         Work("正在擷取與量測輪廓…", () => Analyze(source, cutoff, mode, retrieval, approximation, linkRuns, hierarchy,
-            overlayMode, epsilon), value =>
+            overlayMode, epsilon, fitMode, distance, param, reps, aeps, showCentroid), value =>
         {
             _analysis?.Dispose();
             _analysis = value;
@@ -187,9 +232,16 @@ internal sealed class ContourPane : AoiPaneBase
             _table.Invalidate();
             _overlay.SetImage(value.Overlay);
             _previews.SelectedIndex = 1;
-            Status.Text = hierarchy ?
+            string summary = hierarchy ?
                 $"{value.Contours.Length} 個輪廓，{value.Contours.Count(item => item.Parent < 0)} 個無父層。" :
                 $"{value.Contours.Length} 個輪廓（未計算階層）。";
+            if (fitMode != ContourFitMode.None)
+            {
+                int complete = value.Features.Count(item => item.FitStatus == "完成");
+                int unavailable = value.Features.Length - complete;
+                summary += $" {FitModeName(fitMode)}：{complete} 個完成，{unavailable} 個無法擬合。";
+            }
+            Status.Text = summary;
             UpdateButtons();
         });
     }
@@ -197,7 +249,8 @@ internal sealed class ContourPane : AoiPaneBase
     /// <summary>從灰階樣本產生獨立前景遮罩，原圖及來源樣本保持原樣。</summary>
     private static Analysis Analyze(Source source, int cutoff, ThresholdMode mode,
         ContourRetrieval retrieval, ContourApproximation approximation, bool linkRuns, bool hierarchy,
-        ContourOverlayMode overlayMode, double epsilon)
+        ContourOverlayMode overlayMode, double epsilon, ContourFitMode fitMode, ContourDistance distance,
+        double param, double reps, double aeps, bool showCentroid)
     {
         using var mask = NativeVision.ThresholdRaw(source.Gray, cutoff, 255, mode).Image
             ?? throw new InvalidOperationException("無法建立輪廓遮罩。");
@@ -206,6 +259,8 @@ internal sealed class ContourPane : AoiPaneBase
             : ContourAnalysis.FindWithoutHierarchy(mask, retrieval, approximation, linkRuns: linkRuns);
         ContourPoint[][] derived = contours.Select(contour =>
             ContourDerivedGeometry.Create(contour.Points, overlayMode, epsilon)).ToArray();
+        ContourFeatureResult[] features = contours.Select(contour =>
+            ContourFeatureAnalysis.Analyze(contour.Points, fitMode, distance, param, reps, aeps)).ToArray();
         var overlay = (Bitmap)source.Picture.Clone();
         try
         {
@@ -224,6 +279,9 @@ internal sealed class ContourPane : AoiPaneBase
             };
             using var derivedPen = new Pen(derivedColor);
             using var derivedPoint = new SolidBrush(derivedColor);
+            using var fitLinePen = new Pen(Color.LimeGreen);
+            using var fitEllipsePen = new Pen(Color.DodgerBlue);
+            using var centroidPen = new Pen(Color.HotPink);
             for (int index = 0; index < contours.Length; index++)
             {
                 ContourResult contour = contours[index];
@@ -235,8 +293,16 @@ internal sealed class ContourPane : AoiPaneBase
                     graphics.FillRectangle(contour.Parent < 0 ? outerPoint : innerPoint, points[0].X, points[0].Y, 1, 1);
 
                 DrawDerived(graphics, derivedPen, derivedPoint, derived[index]);
+                ContourFeatureResult feature = features[index];
+                if (feature.Line is ContourFittedLine line)
+                    ContourFitDrawing.DrawLine(graphics, line, overlay.Size, fitLinePen);
+                if (feature.Ellipse is ContourRotatedRect ellipse)
+                    ContourFitDrawing.DrawEllipse(graphics, ellipse, fitEllipsePen);
+                if (showCentroid && feature.Centroid is ContourPoint centroid)
+                    ContourFitDrawing.DrawCentroid(graphics, centroid, centroidPen, 4);
             }
-            return new Analysis(contours, derived, overlayMode, overlay);
+            return new Analysis(contours, derived, overlayMode, features, fitMode,
+                new ContourFitSettings(fitMode, distance, param, reps, aeps), showCentroid, overlay);
         }
         catch
         {
@@ -255,12 +321,46 @@ internal sealed class ContourPane : AoiPaneBase
             return;
         }
         ContourResult item = current.Contours[index];
+        ContourFeatureResult feature = current.Features[index];
         args.Item = new ListViewItem([Number(index), item.Parent < 0 ? "—" : Number(item.Parent),
-            Number(item.Area), Number(item.Perimeter), Number(item.Points.Count)]);
+            Number(item.Area), Number(item.Perimeter), Number(item.Points.Count),
+            feature.Centroid is ContourPoint centroid ? Number(centroid.X) : "—",
+            feature.Centroid is ContourPoint center ? Number(center.Y) : "—", feature.FitStatus]);
     }
 
     /// <summary>以固定文化顯示編號及面積，避免地區設定改變數字判讀。</summary>
     private static string Number(double value) => value.ToString("0.####", CultureInfo.InvariantCulture);
+
+    /// <summary>顯示目前所選擬合的使用者可讀名稱。</summary>
+    private static string FitModeName(ContourFitMode mode) => mode switch
+    {
+        ContourFitMode.Line => "直線擬合",
+        ContourFitMode.EllipseStandard => "橢圓標準擬合",
+        ContourFitMode.EllipseAms => "橢圓 AMS 擬合",
+        ContourFitMode.EllipseDirect => "橢圓 Direct 擬合",
+        _ => "無擬合"
+    };
+
+    /// <summary>明確映射 OpenCV 支援的直線距離，略過本版不支援的 DIST_C。</summary>
+    private ContourDistance ReadDistance() => _lineDistance.SelectedItem?.ToString() switch
+    {
+        "L1" => ContourDistance.L1,
+        "L2" => ContourDistance.L2,
+        "L12" => ContourDistance.L12,
+        "Fair" => ContourDistance.Fair,
+        "Welsch" => ContourDistance.Welsch,
+        "Huber" => ContourDistance.Huber,
+        _ => throw new ArgumentException("請選擇有效的直線距離類型。")
+    };
+
+    /// <summary>驗證並讀取非負有限的直線距離或收斂刻度。</summary>
+    private static double ReadLineParameter(TextBox field)
+    {
+        if (!double.TryParse(field.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ||
+            !double.IsFinite(value) || value < 0 || value >= float.MaxValue)
+            throw new ArgumentException($"{field.AccessibleName}須為可由 Float32 表示的有限非負數值。");
+        return value;
+    }
 
     /// <summary>只允許有限且符合 OpenCV epsilon 範圍的封閉輪廓簡化誤差。</summary>
     private double ReadEpsilon()
@@ -282,7 +382,8 @@ internal sealed class ContourPane : AoiPaneBase
     /// <summary>匯出輪廓量測和原始點座標，保留父子及同層索引。</summary>
     private void SaveCsv() => SaveResult("CSV 檔案|*.csv", "輪廓量測.csv",
         (path, source, result) => Csv.Write(path,
-            ContourCsv.Rows(result.Contours, result.Derived, result.OverlayMode), source.Path));
+            ContourCsv.Rows(result.Contours, result.Derived, result.OverlayMode, result.Features,
+                result.FitMode, result.FitSettings), source.Path));
 
     /// <summary>使用共用另存入口，在寫出期間保留當前來源及分析結果。</summary>
     private void SaveResult(string filter, string filename, Action<string, Source, Analysis> write)

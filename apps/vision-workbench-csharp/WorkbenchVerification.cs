@@ -86,6 +86,8 @@ internal static class WorkbenchVerification
         Check(results, "OpenCV XYZ、YCrCb、三通道 YUV 及演算法提示", ComponentColorVerification.Run);
         Check(results, "OpenCV 輪廓近似、凸包索引、旋轉矩形與極端整數", ContourGeometryVerification.Run);
         Check(results, "輪廓疊繪衍生幾何", ContourDerivedGeometryVerification.Run);
+        Check(results, "輪廓矩與直線、橢圓擬合", ContourFeaturesVerification.Run);
+        Check(results, "輪廓質心與擬合圖形", ContourFeatureDrawingVerification.Run);
         Check(results, "點線與封閉幾何、交點、布林運算及標註轉入", GeoVerification.Run);
         if (samples is not null)
         {

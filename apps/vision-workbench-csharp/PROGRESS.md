@@ -193,6 +193,15 @@
 - **桌面驗收**　從乾淨 ZIP 操作三種選項，核對凹輪廓的 PNG 像素、CSV 衍生頂點、原輪廓及來源雜湊。包含編碼、門檻、縮放、旋轉與輪廓的完整桌面回歸通過。[完整報告](.build/evidence/processing-ui-20261129-100949-956/report.txt) [輪廓專項](.build/evidence/processing-ui-20261129-100904-374/report.txt)
 - **免安裝包**　`dist/20261129-100831-389/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 `C748E4FC74E342937B20A51B3BBEDCC2244A5AE6E0E2850E1F1FA054A587291C`。產物僅保存在此電腦。
 
+## 批次 24　輪廓矩與直線、橢圓擬合
+
+- **入口**　「AOI 輪廓分析」提供輪廓矩質心、六種距離的直線擬合與標準／AMS／Direct 橢圓擬合。PNG 可疊繪質心及擬合形狀；CSV 匯出矩、Hu 矩、擬合狀態、結果及當次方法與參數。點數不足和零面積的結果明確標示。C# `ContourFeatures` 提供相同數值，使用相對座標計算並還原原圖位置。
+- **限制**　輸入為 2D Int32 頂點，每軸跨度最多 2²⁴、每次最多 100 萬點；擬合使用 OpenCV Float32。此版本 `fitLine` 不支援 `DIST_C`；影像矩、浮點頂點及 3D 直線未接入。
+- **成品自測**　30 項 PASS，包含平移與極端座標、輪廓方向、非對稱矩、退化狀態、離群直線、旋轉橢圓的軸長及角度、旋轉疊圖像素，以及 CSV 欄位與設定。[成品報告](dist/20261129-104611-301/verification.txt)
+- **輪廓桌面驗收**　乾淨解壓同一 ZIP，操作三種橢圓、Welsch 直線及三個數值設定、質心與單點；回讀 PNG、CSV 與來源雜湊，並重跑原輪廓和衍生幾何操作。[桌面專項報告](.build/evidence/processing-ui-20261129-104723-728/report.txt)
+- **完整桌面回歸**　包含編碼、來源 PNG、門檻、縮放、旋轉與輪廓的 11 組檢查通過。[完整報告](.build/evidence/processing-ui-20261129-104926-886/report.txt) 首次完整嘗試在 UI Automation 查詢時回報 `Could not open the process token`，重跑同一 ZIP 後通過；較早的嘗試也曾發生控制項等待逾時。
+- **免安裝包**　`dist/20261129-104611-301/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 `C5E0B8994B5FBA0C476A1BB1123430045C0AE2964C6DC05DB2610933F611A852`。產物僅保存在此電腦。
+
 ## 重跑
 
 ```powershell
@@ -205,8 +214,7 @@ $zip = Get-ChildItem ./dist -Recurse -Filter OpenCV-Vision-Workbench-CSharp-Wind
 
 沒有靜態庫快取時執行 `./build-windows.ps1`。桌面驗收需同一個 Windows 使用者工作階段。相同成品自測可重跑，不需遠端存取、相機或其他設備。`dist` 及 `.build` 內的驗收檔是產物，每個 checkout 以本節命令重新生成。
 
-## 下一批　輪廓擬合及 CIE Lab／Luv
+## 下一批　CIE Lab／Luv 與能力盤點
 
-- 接續輪廓矩、直線及橢圓擬合。
 - 接續 PROC-023 的 Lab、Luv 與線性 RGB 選項，驗證黑白端點、色度與輸出 alpha。
 - 待細分項包含其他影像基礎和繪圖 API、各媒體後端、模型及硬體依賴。完整待辦見覆蓋矩陣。

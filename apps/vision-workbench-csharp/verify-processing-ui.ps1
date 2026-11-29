@@ -135,7 +135,16 @@ function Wait-For([string]$Description, [scriptblock]$Probe) {
         if ($value) { return $value }
         Start-Sleep -Milliseconds 80
     } while ($limit.Elapsed.TotalSeconds -lt 10)
-    throw "等待逾時：$Description"
+    $detail = ''
+    if ($window) {
+        try {
+            $condition = [Windows.Automation.PropertyCondition]::new(
+                [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text)
+            $labels = foreach ($item in $window.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)) { $item.Current.Name }
+            $detail = "；可見文字：$($labels -join ' | ')"
+        } catch { $detail = "；無法讀取視窗狀態：$($_.Exception.Message)" }
+    }
+    throw "等待逾時：$Description$detail"
 }
 
 # 從指定視窗找具名控制項，以類型排除同名標籤。
@@ -144,6 +153,15 @@ function Find-Control($Root, $Name, $Type) {
         [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Name),
         [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, $Type))
     $Root.FindFirst([Windows.Automation.TreeScope]::Descendants, $conditions)
+}
+
+# 擬合結果會在輪廓數後附加完成及略過數，等待完整運算狀態而非精確比對舊文字。
+function Find-TextPrefix($Root, [string]$Prefix) {
+    $condition = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text)
+    foreach ($item in $Root.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)) {
+        if ($item.Current.Name.StartsWith($Prefix, [StringComparison]::Ordinal)) { return $item }
+    }
 }
 
 # 在原生 ComboBox 依文字選取項目並送出 CBN_SELCHANGE，確認表單收到選取值。
@@ -337,6 +355,32 @@ if ($CheckContours) {
     } finally { $graphics.Dispose(); $concave.Dispose() }
     $concaveHash = (Get-FileHash -LiteralPath $concaveInput).Hash
     $geometryExports = @{}
+    $fitEllipseInput = Join-Path $evidence '橢圓擬合來源.png'
+    $ellipse = [Drawing.Bitmap]::new(61, 61)
+    $graphics = [Drawing.Graphics]::FromImage($ellipse)
+    try {
+        $graphics.Clear([Drawing.Color]::Black)
+        $graphics.FillEllipse([Drawing.Brushes]::White, 10, 20, 41, 21)
+        $ellipse.Save($fitEllipseInput, [Drawing.Imaging.ImageFormat]::Png)
+    } finally { $graphics.Dispose(); $ellipse.Dispose() }
+    $fitEllipseHash = (Get-FileHash -LiteralPath $fitEllipseInput).Hash
+    $fitLineInput = Join-Path $evidence '直線擬合來源.png'
+    $line = [Drawing.Bitmap]::new(61, 61)
+    $graphics = [Drawing.Graphics]::FromImage($line)
+    try {
+        $graphics.Clear([Drawing.Color]::Black)
+        $graphics.FillRectangle([Drawing.Brushes]::White, 8, 30, 45, 1)
+        $line.Save($fitLineInput, [Drawing.Imaging.ImageFormat]::Png)
+    } finally { $graphics.Dispose(); $line.Dispose() }
+    $fitPointInput = Join-Path $evidence '單點輪廓來源.png'
+    $single = [Drawing.Bitmap]::new(61, 61)
+    try {
+        $graphics = [Drawing.Graphics]::FromImage($single)
+        try { $graphics.Clear([Drawing.Color]::Black) } finally { $graphics.Dispose() }
+        $single.SetPixel(30, 30, [Drawing.Color]::White)
+        $single.Save($fitPointInput, [Drawing.Imaging.ImageFormat]::Png)
+    } finally { $single.Dispose() }
+    $fitExports = @{}
     $contourOversize = Join-Path $evidence '超寬輪廓來源.png'
     $oversize = [Drawing.Bitmap]::new(16385, 1)
     try { $oversize.Save($contourOversize, [Drawing.Imaging.ImageFormat]::Png) }
@@ -586,6 +630,58 @@ try {
             }
             $geometryExports[$geometry] = $files
         }
+        Select-Option '輪廓幾何疊繪' '只有原始輪廓'
+        $click = Start-Click '開啟輪廓影像'
+        Submit-FileDialog $fitEllipseInput
+        $click.GetAwaiter().GetResult()
+        Select-Option '輪廓簡化' '全部邊界點'
+        $centroid = Wait-For '顯示輪廓質心' { Find-Control $window '顯示輪廓質心' ([Windows.Automation.ControlType]::CheckBox) }
+        $centroid.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+        foreach ($fit in @('橢圓（標準）', '橢圓（AMS）', '橢圓（Direct）')) {
+            Select-Option '輪廓擬合' $fit
+            (Start-Click '擷取輪廓').GetAwaiter().GetResult()
+            $null = Wait-For "$fit 擷取完成" { Find-TextPrefix $window '1 個輪廓，1 個無父層。' }
+            $files = @{ Png = (Join-Path $evidence "$fit.png"); Csv = (Join-Path $evidence "$fit.csv") }
+            foreach ($export in @{ '匯出輪廓 PNG' = $files.Png; '匯出輪廓 CSV' = $files.Csv }.GetEnumerator()) {
+                $click = Start-Click $export.Key
+                Submit-FileDialog $export.Value
+                $click.GetAwaiter().GetResult()
+                $null = Wait-For "$fit $($export.Key)" { Test-Path -LiteralPath $export.Value }
+            }
+            $fitExports[$fit] = $files
+        }
+        $click = Start-Click '開啟輪廓影像'
+        Submit-FileDialog $fitLineInput
+        $click.GetAwaiter().GetResult()
+        Select-Option '輪廓擬合' '直線擬合'
+        Select-Option '直線距離' 'Welsch'
+        $lineParameter = Wait-For '直線距離參數' { Find-Control $window '直線距離參數' ([Windows.Automation.ControlType]::Edit) }
+        $lineParameter.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('1.4')
+        foreach ($field in @(@('直線 r 刻度', '0.2'), @('直線角度刻度', '0.15'))) {
+            $entry = Wait-For $field[0] { Find-Control $window $field[0] ([Windows.Automation.ControlType]::Edit) }
+            $entry.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($field[1])
+        }
+        (Start-Click '擷取輪廓').GetAwaiter().GetResult()
+        $null = Wait-For '直線擬合完成' { Find-TextPrefix $window '1 個輪廓，1 個無父層。' }
+        $lineFiles = @{ Png = (Join-Path $evidence '直線擬合.png'); Csv = (Join-Path $evidence '直線擬合.csv') }
+        foreach ($export in @{ '匯出輪廓 PNG' = $lineFiles.Png; '匯出輪廓 CSV' = $lineFiles.Csv }.GetEnumerator()) {
+            $click = Start-Click $export.Key
+            Submit-FileDialog $export.Value
+            $click.GetAwaiter().GetResult()
+            $null = Wait-For "直線擬合 $($export.Key)" { Test-Path -LiteralPath $export.Value }
+        }
+        $fitExports['直線擬合'] = $lineFiles
+        $click = Start-Click '開啟輪廓影像'
+        Submit-FileDialog $fitPointInput
+        $click.GetAwaiter().GetResult()
+        Select-Option '輪廓擬合' '橢圓（標準）'
+        (Start-Click '擷取輪廓').GetAwaiter().GetResult()
+        $null = Wait-For '單點輪廓' { Find-TextPrefix $window '1 個輪廓，1 個無父層。' }
+        $pointCsv = Join-Path $evidence '單點輪廓.csv'
+        $click = Start-Click '匯出輪廓 CSV'
+        Submit-FileDialog $pointCsv
+        $click.GetAwaiter().GetResult()
+        $null = Wait-For '單點 CSV' { Test-Path -LiteralPath $pointCsv }
     }
 } finally {
     if (-not $process.HasExited) {
@@ -790,5 +886,57 @@ if ($CheckContours) {
     }
     if ((Get-FileHash -LiteralPath $concaveInput).Hash -ne $concaveHash) { throw '凹輪廓來源影像已改變。' }
     $checks += 'PASS 桌面凸包、封閉簡化及最小旋轉框：核對凹輪廓 CSV、PNG 像素與來源雜湊'
+    function Feature-Value($Rows, [string]$Group, [string]$Name) {
+        $matching = @($Rows | Where-Object { $_.記錄 -eq '輪廓特徵' -and $_.特徵 -eq $Group -and $_.特徵項目 -eq $Name })
+        if ($matching.Count -ne 1) { throw "CSV 缺少或重複 $Group / $Name。" }
+        return $matching[0].特徵值
+    }
+    foreach ($fit in @('橢圓（標準）', '橢圓（AMS）', '橢圓（Direct）')) {
+        $files = $fitExports[$fit]
+        $data = @(Import-Csv -LiteralPath $files.Csv)
+        if ((Feature-Value $data '橢圓擬合' '狀態') -ne '完成') { throw "$fit 未完成。" }
+        $method = switch ($fit) { '橢圓（標準）' { '標準' } '橢圓（AMS）' { 'AMS' } '橢圓（Direct）' { 'Direct' } }
+        if ((Feature-Value $data '橢圓擬合' '方法') -ne $method) { throw "$fit 的 CSV 未保留擬合方法。" }
+        $area = [double](Feature-Value $data '輪廓矩' 'm00')
+        $centroidX = [double](Feature-Value $data '質心' '質心X')
+        $centroidY = [double](Feature-Value $data '質心' '質心Y')
+        $ellipseX = [double](Feature-Value $data '橢圓擬合' '中心X')
+        $ellipseY = [double](Feature-Value $data '橢圓擬合' '中心Y')
+        $width = [double](Feature-Value $data '橢圓擬合' '寬')
+        $height = [double](Feature-Value $data '橢圓擬合' '高')
+        if ($area -lt 500 -or $area -gt 700 -or [Math]::Abs($centroidX - 30) -gt 1 -or
+            [Math]::Abs($centroidY - 30) -gt 1 -or [Math]::Abs($ellipseX - 30) -gt 1.5 -or
+            [Math]::Abs($ellipseY - 30) -gt 1.5 -or [Math]::Abs([Math]::Min($width, $height) - 20) -gt 3 -or
+            [Math]::Abs([Math]::Max($width, $height) - 40) -gt 3) { throw "$fit 矩或橢圓數值不符。" }
+        $image = [Drawing.Bitmap]::new($files.Png)
+        try {
+            $ellipsePixels = 0; $centerPixels = 0
+            for ($y = 0; $y -lt 61; $y++) { for ($x = 0; $x -lt 61; $x++) {
+                $color = $image.GetPixel($x, $y).ToArgb()
+                if ($color -eq [Drawing.Color]::DodgerBlue.ToArgb()) { $ellipsePixels++ }
+                if ($color -eq [Drawing.Color]::HotPink.ToArgb() -and [Math]::Abs($x - 30) -le 3 -and [Math]::Abs($y - 30) -le 3) { $centerPixels++ }
+            } }
+            if ($ellipsePixels -lt 15 -or $centerPixels -lt 1) { throw "$fit PNG 缺少橢圓或質心像素。" }
+        } finally { $image.Dispose() }
+    }
+    $data = @(Import-Csv -LiteralPath $fitExports['直線擬合'].Csv)
+    if ((Feature-Value $data '直線擬合' '狀態') -ne '完成' -or
+        (Feature-Value $data '直線擬合' '距離') -ne 'Welsch' -or
+        [Math]::Abs([double](Feature-Value $data '直線擬合' '距離參數') - 1.4) -gt 1e-10 -or
+        [Math]::Abs([double](Feature-Value $data '直線擬合' 'r 刻度') - 0.2) -gt 1e-10 -or
+        [Math]::Abs([double](Feature-Value $data '直線擬合' '角度刻度') - 0.15) -gt 1e-10 -or
+        [Math]::Abs([double](Feature-Value $data '直線擬合' '方向X')) -lt 0.99 -or
+        [Math]::Abs([double](Feature-Value $data '直線擬合' '方向Y')) -gt 0.01 -or
+        [Math]::Abs([double](Feature-Value $data '直線擬合' '通過點Y') - 30) -gt 0.01 -or
+        [double](Feature-Value $data '輪廓矩' 'm00') -ne 0) { throw '直線擬合或零面積輪廓矩 CSV 不符。' }
+    $image = [Drawing.Bitmap]::new($fitExports['直線擬合'].Png)
+    try {
+        if ($image.GetPixel(20, 30).ToArgb() -ne [Drawing.Color]::LimeGreen.ToArgb()) { throw '直線擬合 PNG 缺少預期的綠線。' }
+    } finally { $image.Dispose() }
+    $data = @(Import-Csv -LiteralPath $pointCsv)
+    if ((Feature-Value $data '橢圓擬合' '狀態') -ne '點數不足：至少 5 點' -or
+        (Feature-Value $data '質心' '質心狀態') -ne '無法計算（m00=0）') { throw '單點輪廓的橢圓及質心狀態不符。' }
+    if ((Get-FileHash -LiteralPath $fitEllipseInput).Hash -ne $fitEllipseHash) { throw '橢圓擬合來源已改變。' }
+    $checks += 'PASS 桌面輪廓矩及質心、直線、三種橢圓擬合、單點退化、CSV 與 PNG'
 }
 $checks | Tee-Object -FilePath (Join-Path $evidence 'report.txt')
