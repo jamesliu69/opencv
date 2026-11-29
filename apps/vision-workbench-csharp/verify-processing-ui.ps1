@@ -35,6 +35,7 @@ public static class WorkbenchUiMessages {
     private static extern nint SendMessageTimeout(nint window, int message, nint argument, string data, uint flags, uint timeout, out nint result);
     [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", SetLastError = true)]
     private static extern nint SendNumber(nint window, int message, nint argument, nint data, uint flags, uint timeout, out nint result);
+    // 以帶輸出緩衝區的同步訊息讀取跨處理序控制項文字。
     [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode)]
     private static extern nint ReadText(nint window, int message, nint argument, StringBuilder data, uint flags, uint timeout, out nint result);
     [DllImport("user32.dll")] internal static extern bool PostMessage(nint window, int message, nint argument, nint data);
@@ -78,6 +79,7 @@ public static class WorkbenchUiMessages {
         Post(dialog, 0x0111, 1, button);
         return true;
     }
+    // 確認下拉選單的選取值，並等父視窗處理選取通知後才返回。
     public static void Select(nint combo, string text) {
         if (SendMessageTimeout(combo, 0x0158, -1, text, 2, 2000, out nint index) == 0 || index < 0)
             throw new System.InvalidOperationException(text);
@@ -149,7 +151,7 @@ function Select-Option($Name, $Option) {
         $combo = Wait-For "${Name}（$Option）" {
             $element = Find-Control $window $Name ([Windows.Automation.ControlType]::ComboBox)
             if ($element -and $element.Current.IsEnabled) { return $element }
-            # 視窗的 UIA 子樹偶爾漏列下拉選單，改從同一視窗的原生控制項檢查其可存取名稱。
+            # UIA 找不到啟用的選單時，以同一視窗的原生控制項查找其可存取名稱。
             foreach ($handle in [WorkbenchUiMessages]::VisibleHandles($window.Current.NativeWindowHandle, 'COMBOBOX')) {
                 try {
                     $candidate = [Windows.Automation.AutomationElement]::FromHandle($handle)

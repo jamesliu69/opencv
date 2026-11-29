@@ -2,7 +2,7 @@
 
 工作樹為 `D:\Github\opencv-workbench-csharp`，分支為 `codex/vision-workbench-csharp`。v2 基線是 `9ad5df34b8766edea41d95119c58999d7fc50ef1`。OpenCV 來源提交及逐項狀態見 [OPEN_CV_COVERAGE.md](OPEN_CV_COVERAGE.md)。
 
-從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 至 06 分別為 `7c09c0a0ed`、`950f93c154`、`654537f87a`、`30f7cf8396`、`44182f65d9`、`6438799f47`。批次 05 的驗收補強為 `5d37962001`，批次 06 的遮罩修正為 `da04e4aa90`。批次 07 為 `cbece392de`，批次 08 為 `6a0f88d2bb`，批次 09 為 `1fded291ce`，批次 10 為 `b514abd7b3`，批次 11 為 `e88407ea32`，批次 12 為 `596efa93bf`，批次 13 為 `49b5db02ad`，批次 14 為 `1f817a0a1f`，批次 15 為 `165df5eebf`。盤點重跑修正為 `062586aa5f`。批次 16 提交主旨為 `feat(vision-workbench): 接入原生色序與透明通道轉換`。
+從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 至 06 分別為 `7c09c0a0ed`、`950f93c154`、`654537f87a`、`30f7cf8396`、`44182f65d9`、`6438799f47`。批次 05 的驗收補強為 `5d37962001`，批次 06 的遮罩修正為 `da04e4aa90`。批次 07 為 `cbece392de`，批次 08 為 `6a0f88d2bb`，批次 09 為 `1fded291ce`，批次 10 為 `b514abd7b3`，批次 11 為 `e88407ea32`，批次 12 為 `596efa93bf`，批次 13 為 `49b5db02ad`，批次 14 為 `1f817a0a1f`，批次 15 為 `165df5eebf`。盤點重跑修正為 `062586aa5f`，批次 16 為 `d356f7928b`。批次 17 提交主旨為 `feat(vision-workbench): 接入 BGR565 與 BGR555 色彩`。
 
 ## 批次 01　門檻與形態學
 
@@ -147,6 +147,15 @@
 - **免安裝包**　`dist/20261129-085741-562/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `2B99B555EA04182997BDBA80E075DD2F2FA5F40D18129EC26AD70DBDD24C0DF5`。
 - **盤點**　矩陣 61 列，含 29 列已離線驗證、2 列已實作待驗證、9 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
 
+## 批次 17　BGR565 與 BGR555
+
+- **OpenCV 對照**　同一靜態庫將 BGRA [31,135,213,1] 分別打包成 `23 D4` 與 `03 EA`。展開後的綠色分量分別為 132 與 128。BGR555 的非零 α 對應最高位元。[原生探針](.build/evidence/packed-color/probe.txt)
+- **入口**　C# `PackColor` 打包 8U 灰階或彩色影像。`UnpackColor` 以指定格式讀入兩通道位元組，輸出可交給既有預覽與編碼入口。呼叫端需保存位元格式。
+- **Release 與離線驗收**　23 項成品自測通過。比對兩種格式的五種來源排列與五種展開目的、固定原始位元、黑白端點、量化、α 閾值、無效輸入及展開後的 PNG 往返。[Release 驗收](dist/20261129-090226-205/verification.txt)
+- **桌面回歸**　同一 ZIP 兩次乾淨解壓，各通過八組。先前數次重跑在控制項、復原或讀檔完成訊號上逾時。驗收腳本等待檔案作業完成及選單通知，加入原生控制項和狀態讀取，保留每個輸出與像素驗收。[首次通過](.build/evidence/processing-ui-20261129-090749-259/report.txt) [再次通過](.build/evidence/processing-ui-20261129-090842-099/report.txt)
+- **免安裝包**　`dist/20261129-090226-205/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `4058096B023E77102480D7F3549480414911AF3BB13F797EB529FE2078DA7BE5`。
+- **盤點**　矩陣 62 列，含 30 列已離線驗證、2 列已實作待驗證、9 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
+
 ## 重跑
 
 ```powershell
@@ -159,7 +168,7 @@ $zip = Get-ChildItem ./dist -Recurse -Filter OpenCV-Vision-Workbench-CSharp-Wind
 
 沒有靜態庫快取時執行 `./build-windows.ps1`。桌面驗收需同一個 Windows 使用者工作階段。相同成品自測可重跑，不需遠端存取、相機或其他設備。`dist` 及 `.build` 內的驗收檔是產物，每個 checkout 以本節命令重新生成。
 
-## 下一批　BGR565 與 BGR555
+## 下一批　HSV 與 HLS
 
-- 接入 PROC-020 的打包與展開。先以已知 BGRA [31,135,213,1] 核對 BGR565 位元組 `23 D4` 及 BGR555 `03 EA`，展開後驗證色彩量化與 1 位元 α，再覆蓋灰階與反向色序。[原生探針](.build/evidence/packed-color/probe.txt)
+- 接入 PROC-021 的 HSV、HLS 及各自 `_FULL` 轉換。先讓 C# 原始矩陣保留色彩空間標記並驗證回轉、8U 量化與 32F 容差。[原生探針](.build/evidence/hue-color/probe.txt)
 - 待細分項包含其他影像基礎和繪圖 API、各媒體後端、模型及硬體依賴。完整待辦見覆蓋矩陣。
