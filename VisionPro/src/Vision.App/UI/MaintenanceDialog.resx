@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="$this.Text" xml:space="preserve"><value>VisionPro 稽核維護</value></data>
+  <data name="_hint.Text" xml:space="preserve"><value>管理員專用。稽核鏈經驗證後才可壓縮超過 365 天的紀錄；備份、容量、Log 與影像封存使用主畫面各自入口。</value></data>
+  <data name="_auditProtectionLabel.Text" xml:space="preserve"><value>稽核檔保護狀態</value></data>
+  <data name="_status.Text" xml:space="preserve"><value>待命。</value></data>
+  <data name="_refresh.Text" xml:space="preserve"><value>重新讀取狀態</value></data>
+  <data name="_compact.Text" xml:space="preserve"><value>壓縮稽核紀錄（365 天）</value></data>
+  <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
+</root>

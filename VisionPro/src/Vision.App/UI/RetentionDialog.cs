@@ -26,6 +26,7 @@ internal sealed partial class RetentionDialog : Form
         _saved = store.Load();
         _protected = _saved.ProtectedRequests.ToHashSet();
         InitializeComponent();
+        DialogSizing.FitToWorkingArea(this);
         _okEnabled.Checked = _saved.OkDays != 0;
         _ngEnabled.Checked = _saved.NgDays != 0;
         _okDays.Value = _saved.OkDays == 0 ? 365 : _saved.OkDays;

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
   <xs:annotation>
-    <xs:documentation>VisionPro recipe XML v1. SHA-256 covers the canonical UTF-8 Payload element, without an XML declaration, with fixed element order and no indentation. GoldenSample contains the original encoded image bytes as Base64. Application validation additionally enforces per-kind parameters, relationships, finite values, unique IDs and production readiness.</xs:documentation>
+    <xs:documentation>VisionPro recipe XML v1/v2. SHA-256 covers the canonical UTF-8 Payload element, without an XML declaration, with fixed element order and no indentation. Schema v1 retains Region; schema v2 uses Regions for a tool with multiple ROIs. GoldenSample contains the original encoded image bytes as Base64. Application validation additionally enforces per-kind parameters, ROI limits, relationships, finite values, unique IDs and production readiness.</xs:documentation>
   </xs:annotation>
   <xs:simpleType name="Guid">
     <xs:restriction base="xs:string">
@@ -105,6 +105,12 @@
     <xs:restriction base="xs:string">
       <xs:enumeration value="Rising"/>
       <xs:enumeration value="Falling"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="RecipeSchemaVersion">
+    <xs:restriction base="xs:int">
+      <xs:enumeration value="1"/>
+      <xs:enumeration value="2"/>
     </xs:restriction>
   </xs:simpleType>
   <xs:simpleType name="KernelSize">
@@ -246,6 +252,11 @@
       <xs:element name="Y" type="NonNegativeInt"/>
       <xs:element name="Width" type="PositiveInt"/>
       <xs:element name="Height" type="PositiveInt"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="Regions">
+    <xs:sequence>
+      <xs:element name="Region" type="Roi" minOccurs="2" maxOccurs="64"/>
     </xs:sequence>
   </xs:complexType>
   <xs:simpleType name="RoiShapeKind">
@@ -396,12 +407,15 @@
       <xs:element name="Name" type="ToolName"/>
       <xs:element name="Kind" type="ToolKind"/>
       <xs:element name="Enabled" type="xs:boolean"/>
-      <xs:element name="Region" type="Roi" minOccurs="0"/>
-      <xs:element name="Shapes" minOccurs="0">
-        <xs:complexType><xs:sequence>
-          <xs:element name="Shape" type="RoiShape" minOccurs="1" maxOccurs="64"/>
-        </xs:sequence></xs:complexType>
-      </xs:element>
+      <xs:choice minOccurs="0">
+        <xs:element name="Region" type="Roi"/>
+        <xs:element name="Regions" type="Regions"/>
+        <xs:element name="Shapes">
+          <xs:complexType><xs:sequence>
+            <xs:element name="Shape" type="RoiShape" minOccurs="1" maxOccurs="64"/>
+          </xs:sequence></xs:complexType>
+        </xs:element>
+      </xs:choice>
       <xs:element name="Threshold" type="Threshold"/>
       <xs:element name="MinArea" type="PositiveInt"/>
       <xs:element name="MinCount" type="NonNegativeInt"/>
@@ -541,7 +555,7 @@
   </xs:complexType>
   <xs:complexType name="Calibration">
     <xs:sequence>
-      <xs:element name="Payload">
+      <xs:element name="Payload" minOccurs="0">
         <xs:complexType>
           <xs:sequence>
             <xs:element name="Id" type="xs:string"/>
@@ -580,11 +594,29 @@
                 </xs:sequence>
               </xs:complexType>
             </xs:element>
+            <xs:element name="MetricScale" minOccurs="0">
+              <xs:complexType><xs:sequence>
+                <xs:element name="MillimetersPerPixel" type="xs:double"/>
+                <xs:element name="KnownLengthMillimeters" type="xs:double"/>
+                <xs:element name="MeasuredLengthPixels" type="xs:double"/>
+                <xs:element name="Note" type="xs:string" minOccurs="0"/>
+              </xs:sequence></xs:complexType>
+            </xs:element>
+            <xs:element name="FixtureFrame" minOccurs="0">
+              <xs:complexType><xs:sequence>
+                <xs:element name="OriginXPixels" type="xs:double"/>
+                <xs:element name="OriginYPixels" type="xs:double"/>
+                <xs:element name="Note" type="xs:string" minOccurs="0"/>
+              </xs:sequence></xs:complexType>
+            </xs:element>
           </xs:sequence>
           <xs:attribute name="format" type="xs:int" use="required" fixed="1"/>
         </xs:complexType>
       </xs:element>
     </xs:sequence>
+    <!-- The application requires an entire reference (id + version), a payload, or both matching. -->
+    <xs:attribute name="id" type="Guid" use="optional"/>
+    <xs:attribute name="version" type="PositiveInt" use="optional"/>
   </xs:complexType>
   <xs:complexType name="Recipe">
     <xs:sequence>
@@ -592,13 +624,57 @@
       <xs:element name="Version" type="PositiveInt"/>
       <xs:element name="Product" type="ProductName"/>
       <xs:element name="PartNumber" type="PartNumber"/>
-      <xs:element name="CreatedBy" type="Actor" minOccurs="0"/>
-      <xs:element name="CreatedAt" type="xs:dateTime" minOccurs="0"/>
-      <xs:element name="ModifiedBy" type="Actor" minOccurs="0"/>
-      <xs:element name="ModifiedAt" type="xs:dateTime" minOccurs="0"/>
-      <xs:element name="PublishedBy" type="Actor" minOccurs="0"/>
-      <xs:element name="PublishedAt" type="xs:dateTime" minOccurs="0"/>
-      <xs:element name="Calibration" type="Calibration" minOccurs="0"/>
+      <!-- Retain both original canonical positions: reference before metadata, embedded after. -->
+      <xs:choice minOccurs="0">
+        <xs:sequence>
+          <xs:element name="Calibration" type="Calibration"/>
+          <xs:element name="CreatedBy" type="Actor" minOccurs="0"/>
+          <xs:element name="CreatedAt" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="ModifiedBy" type="Actor" minOccurs="0"/>
+          <xs:element name="ModifiedAt" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="PublishedBy" type="Actor" minOccurs="0"/>
+          <xs:element name="PublishedAt" type="xs:dateTime" minOccurs="0"/>
+        </xs:sequence>
+        <xs:sequence>
+          <xs:element name="CreatedBy" type="Actor"/>
+          <xs:element name="CreatedAt" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="ModifiedBy" type="Actor" minOccurs="0"/>
+          <xs:element name="ModifiedAt" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="PublishedBy" type="Actor" minOccurs="0"/>
+          <xs:element name="PublishedAt" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="Calibration" type="Calibration" minOccurs="0"/>
+        </xs:sequence>
+        <xs:sequence>
+          <xs:element name="CreatedAt" type="xs:dateTime"/>
+          <xs:element name="ModifiedBy" type="Actor" minOccurs="0"/>
+          <xs:element name="ModifiedAt" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="PublishedBy" type="Actor" minOccurs="0"/>
+          <xs:element name="PublishedAt" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="Calibration" type="Calibration" minOccurs="0"/>
+        </xs:sequence>
+        <xs:sequence>
+          <xs:element name="ModifiedBy" type="Actor"/>
+          <xs:element name="ModifiedAt" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="PublishedBy" type="Actor" minOccurs="0"/>
+          <xs:element name="PublishedAt" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="Calibration" type="Calibration" minOccurs="0"/>
+        </xs:sequence>
+        <xs:sequence>
+          <xs:element name="ModifiedAt" type="xs:dateTime"/>
+          <xs:element name="PublishedBy" type="Actor" minOccurs="0"/>
+          <xs:element name="PublishedAt" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="Calibration" type="Calibration" minOccurs="0"/>
+        </xs:sequence>
+        <xs:sequence>
+          <xs:element name="PublishedBy" type="Actor"/>
+          <xs:element name="PublishedAt" type="xs:dateTime" minOccurs="0"/>
+          <xs:element name="Calibration" type="Calibration" minOccurs="0"/>
+        </xs:sequence>
+        <xs:sequence>
+          <xs:element name="PublishedAt" type="xs:dateTime"/>
+          <xs:element name="Calibration" type="Calibration" minOccurs="0"/>
+        </xs:sequence>
+      </xs:choice>
       <xs:element name="PlanarCalibration" minOccurs="0">
         <xs:complexType><xs:sequence>
           <xs:element name="Payload" type="xs:anyType"/>
@@ -627,7 +703,7 @@
       <xs:element name="Recipe" type="Recipe"/>
       <xs:element name="GoldenSample" type="GoldenSample" minOccurs="0"/>
     </xs:sequence>
-    <xs:attribute name="schemaVersion" type="xs:int" use="required" fixed="1"/>
+    <xs:attribute name="schemaVersion" type="RecipeSchemaVersion" use="required"/>
   </xs:complexType>
   <xs:complexType name="Envelope">
     <xs:sequence>

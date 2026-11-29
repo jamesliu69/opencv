@@ -2,18 +2,19 @@
 
 依 todo.md §29、§32 及使用者最新短回歸優先決策。各 gate 獨立，實際結果見 [TEST_MATRIX](TEST_MATRIX.md)，不得由較早版本推定。
 
-| Gate | 可接受條件 |
-|---|---|
-| G1 建置 | 對應 C#/C++ Release、ABI、依賴鎖定、Native CTest、Managed 無未處理建置錯誤、相符版本證據 |
-| G2 UI | 所有固定 Form 實際 Designer 可開啟及保存；所有操作、兩解析度、DPI/多螢幕、F11/Esc、人工操作 |
-| G3 離線檢測 | 已知獨立真值、OK/NG/ERROR/TIMEOUT、正確 ROI/配準及校正域、測量公差、唯一識別、完整追溯、故障停止 |
-| G4 資料 | XML/CSV/hash、鎖、中斷、磁碟、權限、恢復、完整備份/還原、受保護資料、無聲遺失為零；百萬筆/真實 OS 異常另驗 |
-| G5 通訊 | 真實 localhost 封包、ACK/去重/逾時/重啟及持久 outbox；實際客戶設備交握另驗 |
-| G6 安全 | 角色、授權、鎖定、逾時、稽核、篡改拒絕、正式金鑰安全及簽發；獨立安全設備 |
-| G7 品質 | 良率/Pareto/量測真值、明確 SPC 規格/分組、能力適用條件；獨立 MSA 與現場統計 |
-| G8 穩定 | 功能批次短回歸、零未處理例外/錯配/遺失；長期與實際容量需獨立證據，不自行開固定 8h/24h 測試 |
-| G9 實機 | 客戶樣本、真實光學/相機/PLC/MES、FAR/FRR/Precision/Recall、MSA/Gauge R&R、實際節拍 |
-| G10 發行 | 實際同版本 self-contained payload、manifest/SBOM/notices、乾淨 Windows 安裝/升級/卸載、授權/簽章/商標、私有散布 |
-| G11 使用者 | 真實新手獨立 10 分鐘建立基本 AOI 並驗收 |
+| Gate | 可接受條件 | 現況（2026-11-29，HEAD b48fa91e 與其後之本輪續作） |
+|---|---|---|
+| G1 建置 | Release C#/C++、ABI、依賴、鎖定版本、0 未處理建置錯誤 | **PASS**：build.ps1 0 warning/0 error、CTest 3/3、pin 全核對；self-contained publish PASS。本輪基線 `dist/build-20261129-160600-261-dca71fee`（CTest 3/3、29/0） |
+| G2 UI | 所有固定 Form Designer 開啟及固定控件可編輯、所有操作、1366×768/1920×1080 等、DPI/多螢幕/F11/Esc、保存截圖 | **部分 PASS**：本輪自動化 UI 183 PASS（11 個對話框於 1366×768 工作區完整顯示、截圖含控制項內容；`.build/evidence/ui-20261129-191724-721-e9babdf5`）；實際 VS Designer、多螢幕 DPI、全部人工操作 NOT_RUN |
+| G3 離線檢測 | 已知真值 OK/NG、錯誤/取消/逾時不假 OK、正確 ROI/配準、唯一 RequestId、結果/影像/Recipe 追溯 | **PASS（離線）**：本輪 self-test 37/0（`.build/evidence/test-20261129-191039-793-c75ff8ed`）；實機 BLOCKED |
+| G4 資料 | XML/CSV 邊界與損壞、鎖、磁碟、權限、中斷、Recovery、備份還原；無重複或無聲遺失 | **PASS（離線）**：本輪全資料根備份/新目錄還原、保留清理、稽核雜湊鏈與僅附加權限、儲存容量不足不回 OK 回歸 PASS；百萬筆已量測（功能 PASS、無預算）；Windows 強制重啟 NOT_RUN |
+| G5 通訊 | TCP/Modbus localhost 真實封包、ACK/去重、重啟/逾時、結果一對一及不重複檢測 | **PASS（localhost 模擬）**：含間歇失敗修正；實機 BLOCKED |
+| G6 安全 | 首次設定無預設密碼、角色拒絕、鎖定/閒置、稽核、授權篡改/日期/綁定/feature、未授權不能操作 | **PASS（離線開發版）**：稽核雜湊鏈、僅附加 DACL 與 v1→v2 遷移回歸 PASS；正式簽發、可信時間、撤銷及產品 gate PENDING |
+| G7 品質 | 日良率及 NG Pareto 可追溯、數值真值與分組、Cp/Cpk/Pp/Ppk 明確限制、缺條件回傳理由 | **PASS（離線）**：SPC 規格 XML、主從式輸入 UI 與能力計算回歸 PASS；單邊規格不計算能力值；圖形化即時管制 PENDING |
+| G8 穩定 | ≥10000 離線循環、8h、正式發行前 ≥24h；零未處理例外、錯配、必要資料遺失；趨勢無無界成長，受控停止/復原 | **部分 PASS**：ABI2 10k × 2 輪（10000 persisted、0 mismatch、RSS 平穩）；續作 10k 再跑一輪（37/0、10000 persisted、0 mismatch、168.8 s、每 1000 筆 RSS 117.6–123.7 MB）；8h/24h NOT_RUN（續作依指示略過） |
+| G9 實機 | 真實相機、光學、PLC/MES；客戶獨立樣本；FAR/FRR、Precision/Recall、MSA/Gauge R&R、客戶精度及節拍門檻 | BLOCKED（設備、客戶資料、授權） |
+| G10 發行 | 乾淨 Windows、自含式依賴、安裝及移除、商標、SBOM/授權、簽章、備份維護、私有發行通道 | **部分 PASS**：self-contained ZIP + SBOM（CycloneDX 1.5）+ 完整產品 installer 編譯 PASS（unsigned）；乾淨 Windows 安裝 NOT_RUN；Inno 商用授權 BLOCKED |
 
-商用 gate 未放行。外部設備、客戶標準件、乾淨 OS、百萬筆、實際 Designer/新手、正式商用授權均未取得完整證據。禁止用短測數值宣稱產線精度或長期性能。
+新增獨立 gate：真實新手 10 分鐘操作、實際 VS Designer、8h/24h（本輪依指示略過）均 NOT_RUN；百萬筆已量測（功能 PASS 18/0、無明文預算，詳 [BENCHMARK](BENCHMARK.md)）。棋盤校正與 Recipe 綁定已整合離線驗收，不能替代實際 MSA/精度。
+
+客戶驗收數值不得任意設定。工程樣本與驗收樣本獨立，依實際光學條件與節拍確認 FAR/FRR、Confusion Matrix、Measurement Error、Repeatability。未建立對應規格的 SPC 不應顯示能力值。任何 ERROR/TIMEOUT/NOT_INSPECTED 均不得作 OK。

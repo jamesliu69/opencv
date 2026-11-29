@@ -1,3 +1,5 @@
+using VisionPro.Security;
+
 namespace VisionPro;
 
 internal static class MultiCameraGroupVerification
@@ -6,16 +8,19 @@ internal static class MultiCameraGroupVerification
     {
         string fixture = Path.Combine(root, "multi-camera-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(fixture);
-        Task.Run(() => RunAsync(fixture)).GetAwaiter().GetResult();
+        Task.Run(() => RunAsync(Path.Combine(fixture, "Data"))).GetAwaiter().GetResult();
     }
 
     private static async Task RunAsync(string root)
     {
-        string files = Path.Combine(root, "fixtures");
+        string files = Path.Combine(Path.GetDirectoryName(root)!, "fixtures");
         Directory.CreateDirectory(files);
+        Directory.CreateDirectory(root);
+        var security = new SecurityStore(Path.Combine(root, "Config", "Users.xml"));
+        security.CreateFirstAdministrator("fixture-admin", "Fixture-Only-Password-123");
         string top = Path.Combine(files, "top.pgm"), bottom = Path.Combine(files, "bottom.pgm"),
             defect = Path.Combine(files, "bottom-ng.pgm"), corrupt = Path.Combine(files, "bad.png");
-        byte[] topBytes = [.. "P5\n4 2\n255\n"u8, 0, 0, 0, 0, 0, 0, 0, 0];
+        byte[] topBytes = [.. "P5\n64 48\n255\n"u8, .. new byte[64 * 48]];
         byte[] bottomBytes = [.. "P5\n2 2\n65535\n"u8, 0x04, 0, 0x04, 0, 0x04, 0, 0x04, 0];
         byte[] defectBytes = [.. "P5\n2 2\n65535\n"u8, 0x04, 0, 0x04, 0, 0x09, 0, 0x09, 0];
         byte[] corruptBytes = [0x41, 0x42, 0x43];
@@ -23,11 +28,20 @@ internal static class MultiCameraGroupVerification
         File.WriteAllBytes(bottom, bottomBytes);
         File.WriteAllBytes(defect, defectBytes);
         File.WriteAllBytes(corrupt, corruptBytes);
-        var recipes = new RecipeRepository(Path.Combine(root, "Recipes"));
+        var calibrations = new CalibrationRepository(Path.Combine(root, "Calibration"));
+        var now = DateTimeOffset.UtcNow;
+        var calibration = calibrations.Publish(Guid.NewGuid(), "top fixture", "fixture",
+            now.AddMinutes(-1), now.AddDays(1),
+            new CalibrationModel(64, 48, 9, 6, 1, [100, 0, 32, 0, 100, 24, 0, 0, 1],
+                new double[5], 0, new double[5]),
+            Enumerable.Range(0, 5).Select(i => new CalibrationSample($"board{i}.png",
+                ResultFileCodec.Hash([(byte)i]), 0)).ToArray());
+        var recipes = new RecipeRepository(Path.Combine(root, "Recipes"), calibrations: calibrations);
         var tool = new InspectionTool(Guid.NewGuid(), "亮區", ToolKind.Bright, true, null, 128, 1, 0, 0, -1,
             AlignmentMode.Fixed, Morphology.None, 3);
         var first = recipes.Publish(new Recipe(Guid.NewGuid(), 1, "上相機", "P", [tool])
-            { Acquisition = new("top", 4, 2, FramePixelFormat.Mono8) }, null, "fixture");
+            { Acquisition = new("top", 64, 48, FramePixelFormat.Mono8),
+              CalibrationReference = new(calibration.Id, calibration.Version) }, null, "fixture");
         var second = recipes.Publish(new Recipe(Guid.NewGuid(), 1, "下相機", "P",
             [tool with { Id = Guid.NewGuid(), Threshold = 1500 }])
             { Acquisition = new("bottom", 2, 2, FramePixelFormat.Mono16) }, null, "fixture");
@@ -42,7 +56,7 @@ internal static class MultiCameraGroupVerification
         Require(ok.Status == InspectionStatus.OK && ok.Cameras.Count == 2, "group OK with independent views");
         var a = ok.Cameras[0]; var b = ok.Cameras[1];
         Require(a.RequestId != b.RequestId && a.Frame?.FrameId != b.Frame?.FrameId &&
-            a.Frame is { PixelFormat: FramePixelFormat.Mono8, Width: 4, Height: 2 } &&
+            a.Frame is { PixelFormat: FramePixelFormat.Mono8, Width: 64, Height: 48 } &&
             b.Frame is { PixelFormat: FramePixelFormat.Mono16, Width: 2, Height: 2 } &&
             a.TriggerId == ok.GroupId && b.TriggerId == ok.GroupId &&
             a.Frame.TriggerId == ok.GroupId && b.Frame.TriggerId == ok.GroupId &&
@@ -57,6 +71,8 @@ internal static class MultiCameraGroupVerification
         Require(reopened.ReadImage(ok.GroupId, a.RequestId, false)!.SequenceEqual(topBytes) &&
             reopened.ReadImage(ok.GroupId, b.RequestId, false)!.SequenceEqual(bottomBytes) &&
             reopened.ReadImage(ok.GroupId, a.RequestId, true) is { Length: > 0 }, "individual raw and overlay evidence");
+        Require(File.Exists(Path.Combine(groups, "Committed", ok.GroupId.ToString("N"),
+            a.RequestId.ToString("N") + ".calibration.xml")), "resolved calibration evidence archived with group");
         await Reject(() => Inspect(ok.GroupId, bottom), "repeated group id");
         var ng = await Inspect(Guid.NewGuid(), defect);
         Require(ng.Status == InspectionStatus.NG && ng.Cameras[0].Status == InspectionStatus.OK &&
@@ -100,6 +116,7 @@ internal static class MultiCameraGroupVerification
         Require(FirstChildCommitted() && service.History().Any(x => x.GroupId == partialId && x.State == GroupHistoryState.Pending) &&
             !Directory.Exists(Path.Combine(groups, "Committed", partialId.ToString("N"))),
             "partial result exists only in pending");
+        RejectSync(() => MultiCameraGroupService.ValidateArchive(root), "pending archive is not a complete backup");
         await Reject(() => Inspect(Guid.NewGuid(), bottom), "pending blocks admission");
         RejectSync(() => service.Read(partialId), "pending has no completed verdict");
         RejectSync(() => service.Quarantine(partialId, "fixture", () => false, true), "unauthorized quarantine");
@@ -114,10 +131,27 @@ internal static class MultiCameraGroupVerification
         Require(service.History().Count(x => x.State == GroupHistoryState.Committed) == 6,
             "one history item per workpiece, not per camera");
 
+        MultiCameraGroupService.ValidateArchive(root);
+        string backup = Path.Combine(Path.GetDirectoryName(root)!, "groups.zip");
+        string restored = Path.Combine(Path.GetDirectoryName(root)!, "Restored");
+        var archived = DataRootBackup.Create(root, backup, () => true, () => true);
+        Require(archived.Items.Any(x => x.Path.StartsWith("MultiCameraGroups/Committed/", StringComparison.Ordinal)) &&
+            archived.Items.Any(x => x.Path.StartsWith("MultiCameraGroups/Aborted/", StringComparison.Ordinal)),
+            "complete backup includes committed and aborted group evidence");
+        DataRootBackup.Restore(backup, restored, () => true, () => true);
+        MultiCameraGroupService.ValidateArchive(restored);
+        var restoredGroups = new MultiCameraGroupService(restored);
+        Require(restoredGroups.History().Select(x => (x.GroupId, x.State)).ToHashSet()
+                .SetEquals(service.History().Select(x => (x.GroupId, x.State))) &&
+            restoredGroups.Read(ok.GroupId).Status == InspectionStatus.OK &&
+            restoredGroups.ReadImage(ok.GroupId, b.RequestId, false)!.SequenceEqual(bottomBytes),
+            "restored group history, state and raw evidence are identical");
+
         string tamperRoot = Path.Combine(groups, "Committed", ok.GroupId.ToString("N"));
         string original = Directory.EnumerateFiles(tamperRoot, "Source.*", SearchOption.AllDirectories).First();
         File.AppendAllText(original, "tamper");
         RejectSync(() => reopened.Read(ok.GroupId), "tampered source rejected");
+        RejectSync(() => MultiCameraGroupService.ValidateArchive(root), "tampered committed group prevents complete backup");
         RejectSync(() => reopened.ReadImage(ok.GroupId, b.RequestId, false), "tampered sibling blocks image read");
         string another = Path.Combine(groups, "Committed", ng.GroupId.ToString("N"));
         File.WriteAllText(Path.Combine(another, "unexpected.txt"), "extra");

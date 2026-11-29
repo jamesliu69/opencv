@@ -26,6 +26,7 @@
   <data name="_wizardButton.Text" xml:space="preserve"><value>新手精靈</value></data>
   <data name="_productLabel.Text" xml:space="preserve"><value>產品</value></data>
   <data name="_partLabel.Text" xml:space="preserve"><value>料號</value></data>
+  <data name="_calibrationLabel.Text" xml:space="preserve"><value>校正綁定</value></data>
   <data name="_saveDraftButton.Text" xml:space="preserve"><value>儲存草稿</value></data>
   <data name="_publishButton.Text" xml:space="preserve"><value>發佈版本</value></data>
   <data name="_loadPreviewButton.Text" xml:space="preserve"><value>載入測試影像</value></data>
@@ -75,6 +76,7 @@
   <data name="_systemStatus.Text" xml:space="preserve"><value>離線影像來源 · 系統初始化</value></data>
   <data name="_qualityReportButton.Text" xml:space="preserve"><value>品質報表</value></data>
   <data name="_auditExportButton.Text" xml:space="preserve"><value>稽核 CSV</value></data>
+  <data name="_maintenanceButton.Text" xml:space="preserve"><value>稽核維護</value></data>
   <data name="_logViewerButton.Text" xml:space="preserve"><value>Log 查詢</value></data>
   <data name="_resultImageButton.Text" xml:space="preserve"><value>結果影像</value></data>
   <data name="_originalImageButton.Text" xml:space="preserve"><value>原始影像</value></data>
@@ -104,6 +106,8 @@
   <data name="_dataRootBackupButton.Text" xml:space="preserve"><value>完整資料備份</value></data>
   <data name="_geometricRoiButton.Text" xml:space="preserve"><value>多形狀 ROI</value></data>
   <data name="_serialPortButton.Text" xml:space="preserve"><value>Serial 通訊</value></data>
+  <data name="_opcUaButton.Text" xml:space="preserve"><value>OPC UA 離線模擬</value></data>
+  <data name="_multiCameraButton.Text" xml:space="preserve"><value>多相機群組／History</value></data>
   <data name="_historyTimelineButton.Text" xml:space="preserve"><value>事件時間軸</value></data>
   <data name="_copyRecipeButton.Text" xml:space="preserve"><value>複製配方</value></data>
   <data name="_compareRecipeButton.Text" xml:space="preserve"><value>版本比較</value></data>

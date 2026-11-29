@@ -53,7 +53,11 @@ internal sealed partial class ResultRepository
             if (path is null) return null;
             var s = LoadCommitted(path);
             var manifest = ReadArtifactHashes(path);
-            return new(s.SourceFile is { } name ? RetainedArtifact.Inspect(Path.Combine(path, name), s.Record.SourceHash).State : null,
+            return new(s.SourceFile is { } name
+                ? IsHistoricalPruned(path, name) && !RetainedArtifact.Exists(Path.Combine(path, name))
+                    ? RetainedArtifact.State.Pruned
+                    : RetainedArtifact.Inspect(Path.Combine(path, name), s.Record.SourceHash).State
+                : null,
                 RetainedArtifact.Inspect(Path.Combine(path, "Inspection.csv"), manifest["Inspection.csv"]).State,
                 RetainedArtifact.Inspect(Path.Combine(path, "Measurements.csv"), manifest["Measurements.csv"]).State);
         }
@@ -112,6 +116,12 @@ internal sealed partial class ResultRepository
             try
             {
                 string name = Path.GetFileName(path);
+                string directory = Path.GetDirectoryName(path)!;
+                if (id.HasValue && IsHistoricalPruned(directory, name) && !RetainedArtifact.Exists(path))
+                {
+                    items.Add(new(relative, id, status, timestamp, null, false, "歷史影像已修剪，原始位元組不存在"));
+                    return;
+                }
                 var snapshot = RetainedArtifact.Inspect(path, expectedHash);
                 int days = policy.Days(name, status);
                 var cutoff = new DateTimeOffset(new DateTime(Math.Max(0, today.Ticks - (long)days * TimeSpan.TicksPerDay),

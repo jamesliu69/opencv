@@ -11,7 +11,8 @@ internal static class RetainedArtifact
 {
     internal const string Suffix = ".retained.zip";
     internal const string StagePrefix = "ArtifactStage-";
-    internal enum State { Hot, Retained, RetainedWithHotCopy }
+    // Pruned is historical metadata only: no verified original bytes remain.
+    internal enum State { Hot, Retained, RetainedWithHotCopy, Pruned }
     internal sealed record Snapshot(State State, long Bytes, string Sha256, string? ArchiveSha256);
 
     internal static bool IsArchivable(string name) => name is "Inspection.csv" or "Measurements.csv" ||

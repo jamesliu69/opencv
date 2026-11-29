@@ -170,7 +170,7 @@ internal sealed class SubflowTemplateService
     {
         var context=new Recipe(ContextId,1,"SubflowContext","",[])
         {
-            Calibration=source.Calibration,PlanarCalibration=source.PlanarCalibration,
+            Calibration=source.Calibration,CalibrationReference=source.CalibrationReference,PlanarCalibration=source.PlanarCalibration,
             Acquisition=source.Acquisition,Lighting=source.Lighting
         };
         return ResultFileCodec.Hash(RecipeXml.Serialize(RecipeXml.CreatePayload(context,null)));
@@ -257,7 +257,7 @@ internal sealed class SubflowTemplateService
             var definition=parsed.Recipe;
             if(parsed.GoldenSample is not null||definition.Id!=id||definition.Version!=1||definition.Product!=name||
                 definition.PartNumber!=""||definition.FlowParallelism is null||definition.Tools.Length==0||
-                !definition.Tools.Any(t=>t.Enabled)||definition.Calibration is not null||definition.PlanarCalibration is not null||
+                !definition.Tools.Any(t=>t.Enabled)||definition.Calibration is not null||definition.CalibrationReference is not null||definition.PlanarCalibration is not null||
                 definition.Acquisition is not null||definition.Lighting is not null||definition.CreatedBy is not null||
                 definition.CreatedAt is not null||definition.ModifiedBy is not null||definition.ModifiedAt is not null||
                 definition.PublishedBy is not null||definition.PublishedAt is not null||

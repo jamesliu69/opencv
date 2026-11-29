@@ -28,10 +28,7 @@ internal sealed class SerialInspectionAdapter
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _settings.Validate();
         ArgumentNullException.ThrowIfNull(selectedRecipe);
-        RecipeRepository.VerifySnapshot(selectedRecipe, true);
-        _recipe = RecipeRepository.CreatePreview(selectedRecipe.Recipe, selectedRecipe.GoldenSample) with { IsPublished = true };
-        if (_recipe.Hash != selectedRecipe.Hash)
-            throw new InvalidDataException("Serial 配方快照已變更。");
+        _recipe = RecipeRepository.CopyPublishedSnapshot(selectedRecipe);
         _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
     }
 

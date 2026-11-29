@@ -76,7 +76,7 @@ internal sealed class HistoryReviewService
         if (records.Count != 1 || records[0].RequestId != requestId)
             throw new FileNotFoundException("找不到已提交的歷史檢測紀錄：" + requestId.ToString("D"));
         var record = records[0];
-        var recipe = _recipes.LoadPublished(record.RecipeId, record.RecipeVersion);
+        var recipe = _recipes.LoadPublishedForArchive(record.RecipeId, record.RecipeVersion);
         RecipeRepository.VerifySnapshot(recipe, true);
         if (recipe.Recipe.Id != record.RecipeId || recipe.Recipe.Version != record.RecipeVersion ||
             !string.Equals(recipe.Hash, record.RecipeHash, StringComparison.Ordinal))
@@ -84,9 +84,10 @@ internal sealed class HistoryReviewService
 
         token.ThrowIfCancellationRequested();
         byte[]? source = _results.ReadSource(requestId);
+        bool pruned = source is null && _results.GetArtifactRetentionStates(requestId)?.Source == RetainedArtifact.State.Pruned;
         if (source is null)
         {
-            if (!string.IsNullOrEmpty(record.SourceHash))
+            if (!string.IsNullOrEmpty(record.SourceHash) && !pruned)
                 throw new InvalidDataException("歷史原圖遺失或已無法讀取。");
         }
         else if (source.Length is <= 0 or > RecipeRepository.MaxEncodedBytes ||
@@ -102,9 +103,10 @@ internal sealed class HistoryReviewService
         if (_results.Query(new ResultRepository.Filter(RequestId: requestId), limit: 1, token: token).Count != 1)
             throw new FileNotFoundException("歷史紀錄於讀取期間已不存在，請重新查詢。");
 
-        string? blocked = source is null ? "原始檢測沒有保存影像，無法離線重檢。" :
+        string? blocked = pruned ? "歷史原圖曾被清除，沒有可驗證的原始位元組，禁止重檢。" :
+            source is null ? "原始檢測沒有保存影像，無法離線重檢。" :
             AcquisitionRules.HistoryBlockReason(recipe.Recipe.Acquisition, record.CameraId, record.Frame) ??
-            CalibrationBlockReason(recipe.Recipe, DateTimeOffset.UtcNow);
+            CalibrationBlockReason(recipe, DateTimeOffset.UtcNow);
         return new(record, recipe, source, overlay, blocked);
     }
 
@@ -116,7 +118,7 @@ internal sealed class HistoryReviewService
         var details = await Task.Run(() => Load(originalRequestId, includeOverlay: false, token), token)
             .ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
-        string? blocked = details.ReplayBlockedReason ?? CalibrationBlockReason(details.Recipe.Recipe, DateTimeOffset.UtcNow);
+        string? blocked = details.ReplayBlockedReason ?? CalibrationBlockReason(details.Recipe, DateTimeOffset.UtcNow);
         if (blocked is not null) throw new InvalidOperationException(blocked);
         var original = details.Record;
         var source = new HistoryReplayImageSource(original, details.SourceBytes!);
@@ -142,9 +144,12 @@ internal sealed class HistoryReviewService
 
     // Current-time validation matches Runtime's unchanged semantics. Viewing the original
     // record and its historical settings remains possible after calibration expiry.
-    internal static string? CalibrationBlockReason(Recipe recipe, DateTimeOffset now)
+    internal static string? CalibrationBlockReason(PublishedRecipe snapshot, DateTimeOffset now)
     {
-        if (recipe.Calibration is { } intrinsics && (now < intrinsics.CreatedUtc || now >= intrinsics.ExpiresUtc))
+        var recipe = snapshot.Recipe;
+        if (recipe.CalibrationReference is not null && snapshot.Calibration is null)
+            return "原始配方綁定校正尚未解析，禁止重檢。";
+        if ((snapshot.Calibration ?? recipe.Calibration) is { } intrinsics && (now < intrinsics.CreatedUtc || now >= intrinsics.ExpiresUtc))
             return "原始配方內參校正目前未生效或已過期；可回顧原紀錄，但禁止使用此校正重檢。";
         if (recipe.PlanarCalibration is { } planar && (now < planar.CreatedUtc || now >= planar.ExpiresUtc))
             return "原始配方平面校正目前未生效或已過期；可回顧原紀錄，但禁止使用此校正重檢。";

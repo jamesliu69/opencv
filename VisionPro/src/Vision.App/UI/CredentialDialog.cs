@@ -7,6 +7,7 @@ internal sealed partial class CredentialDialog : Form
     private readonly bool _confirmPassword;
     internal Func<string, string, SecurityRole, bool>? Submit;
 
+    /// <summary>建立帳號憑證對話框；依旗標顯示帳號、確認密碼與角色欄位並調整高度，提交時驗證密碼一致再轉交呼叫端的 Submit。</summary>
     internal CredentialDialog(string title, string description, bool showUser, bool confirmPassword, bool showRole = false)
     {
         _confirmPassword = confirmPassword;
@@ -26,6 +27,7 @@ internal sealed partial class CredentialDialog : Form
             _role.SelectedIndex = (int)SecurityRole.Viewer;
         }
         ActiveControl = showUser ? _user : _password;
+        DialogSizing.FitToWorkingArea(this);
         _ok.Click += (_, _) =>
         {
             try

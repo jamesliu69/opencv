@@ -4,6 +4,7 @@ using System.Windows.Forms;
 
 namespace VisionPro;
 
+/// <summary>編輯工具參數及有序 ROI 清單，並回傳已驗證的工具快照。</summary>
 internal sealed partial class ToolEditor : Form
 {
 
@@ -18,117 +19,145 @@ internal sealed partial class ToolEditor : Form
     {
         public override string ToString() => $"{Index}: {Label}";
     }
+    /// <summary>依目前清單順序保存編輯中的 ROI，未保存前不修改來源工具。</summary>
+    private readonly List<Roi> _regions = [];
+    /// <summary>指出清單中目前與座標欄位同步的 ROI 索引。</summary>
+    private int _activeRegionIndex = -1;
+    /// <summary>載入或重建清單時抑制事件對編輯資料的回寫。</summary>
+    private bool _updatingRegions;
+    /// <summary>保存編輯期間最近一次接受的工具類型，以便使用者拒絕單 ROI 限制時還原選項。</summary>
+    private ToolKind _previousKind;
+    /// <summary>提供多 ROI 切換至單 ROI 工具類型時的確認回應；未注入時使用 Warning Yes/No 對話框。</summary>
+    private readonly Func<bool>? _confirmSingleRegion;
+    /// <summary>避免拒絕切換時還原 ComboBox 觸發第二次確認。</summary>
+    private bool _restoringKind;
 
     public InspectionTool Value { get; private set; }
+    /// <summary>回傳目前選取 ROI 的索引；尚無 ROI 時為 -1。</summary>
+    internal int SelectedRegionIndex => _activeRegionIndex;
 
-    public ToolEditor(InspectionTool tool, string? dataRoot = null, string? actor = null, Func<bool>? authorized = null)
+    /// <summary>載入工具 ROI 清單及選取索引，並依工具種類顯示欄位與處理單 ROI 類型轉換。</summary>
+    public ToolEditor(InspectionTool tool, string? dataRoot = null, string? actor = null, Func<bool>? authorized = null,
+        int selectedRegionIndex = 0, Func<bool>? confirmSingleRegion = null)
     {
         Value = tool;
         _dataRoot = dataRoot;
         _actor = actor;
         _authorized = authorized;
+        _previousKind = tool.Kind;
+        _confirmSingleRegion = confirmSingleRegion;
         InitializeComponent();
+        _regionList.AccessibleName = _regionsLabel.Text;
+        _x.AccessibleName = _xLabel.Text;
+        _y.AccessibleName = _yLabel.Text;
+        _width.AccessibleName = _widthLabel.Text;
+        _height.AccessibleName = _heightLabel.Text;
+        _addRegionButton.AccessibleName = _addRegionButton.Text;
+        _removeRegionButton.AccessibleName = _removeRegionButton.Text;
+        _moveRegionUpButton.AccessibleName = _moveRegionUpButton.Text;
+        _moveRegionDownButton.AccessibleName = _moveRegionDownButton.Text;
+        DialogSizing.FitToWorkingArea(this);
         _rows.Add(_name, (_nameLabel, 0));
         _rows.Add(_kind, (_kindLabel, 1));
         _rows.Add(_enabled, (_enabledLabel, 2));
-        _rows.Add(_alignment, (_alignmentLabel, 3));
-        _rows.Add(_threshold, (_thresholdLabel, 4));
-        _rows.Add(_minArea, (_minAreaLabel, 5));
-        _rows.Add(_minCount, (_minCountLabel, 6));
-        _rows.Add(_maxCount, (_maxCountLabel, 7));
-        _rows.Add(_maxArea, (_maxAreaLabel, 8));
-        _rows.Add(_morphology, (_morphologyLabel, 9));
-        _rows.Add(_kernel, (_kernelLabel, 10));
-        _rows.Add(_qualityDepth, (_qualityDepthLabel, 11));
-        _rows.Add(_minMean, (_minMeanLabel, 12));
-        _rows.Add(_maxMean, (_maxMeanLabel, 13));
-        _rows.Add(_minContrast, (_minContrastLabel, 14));
-        _rows.Add(_minFocus, (_minFocusLabel, 15));
-        _rows.Add(_minDecoded, (_minDecodedLabel, 16));
-        _rows.Add(_maxDecoded, (_maxDecodedLabel, 17));
-        _rows.Add(_expectedText, (_expectedTextLabel, 18));
-        _rows.Add(_referenceX, (_referenceXLabel, 19));
-        _rows.Add(_referenceY, (_referenceYLabel, 20));
-        _rows.Add(_referenceWidth, (_referenceWidthLabel, 21));
-        _rows.Add(_referenceHeight, (_referenceHeightLabel, 22));
-        _rows.Add(_matchScore, (_matchScoreLabel, 23));
-        _rows.Add(_peakGap, (_peakGapLabel, 24));
-        _rows.Add(_caliperAxis, (_caliperAxisLabel, 25));
-        _rows.Add(_edgePolarity, (_edgePolarityLabel, 26));
-        _rows.Add(_minimumGradient, (_minimumGradientLabel, 27));
-        _rows.Add(_measurePair, (_measurePairLabel, 28));
-        _rows.Add(_minimumPx, (_minimumPxLabel, 29));
-        _rows.Add(_maximumPx, (_maximumPxLabel, 30));
-        _rows.Add(_wholeImage, (_wholeImageLabel, 31));
-        _rows.Add(_x, (_xLabel, 32));
-        _rows.Add(_y, (_yLabel, 33));
-        _rows.Add(_width, (_widthLabel, 34));
-        _rows.Add(_height, (_heightLabel, 35));
-        _rows.Add(_establishFixture, (_establishFixtureLabel, 36));
-        _rows.Add(_useFixture, (_useFixtureLabel, 37));
-        _rows.Add(_advancedMetric, (_advancedMetricLabel, 38));
-        _rows.Add(_advancedDark, (_advancedDarkLabel, 39));
-        _rows.Add(_advancedNominal, (_advancedNominalLabel, 40));
-        _rows.Add(_advancedMinimum, (_advancedMinimumLabel, 41));
-        _rows.Add(_advancedMaximum, (_advancedMaximumLabel, 42));
-        _rows.Add(_preprocessKind, (_preprocessKindLabel, 43));
-        _rows.Add(_preprocessP1, (_preprocessP1Label, 44));
-        _rows.Add(_preprocessP2, (_preprocessP2Label, 45));
-        _rows.Add(_preprocessKernel, (_preprocessKernelLabel, 46));
-        _rows.Add(_preprocessGolden, (_preprocessGoldenLabel, 47));
-        _rows.Add(_aiModel, (_aiModelLabel, 48));
-        _rows.Add(_aiClass, (_aiClassLabel, 49));
-        _rows.Add(_aiConfidence, (_aiConfidenceLabel, 50));
-        _rows.Add(_aiMinCount, (_aiMinCountLabel, 51));
-        _rows.Add(_aiMaxCount, (_aiMaxCountLabel, 52));
-        _rows.Add(_aiNms, (_aiNmsLabel, 53));
-        _rows.Add(_aiMinCoverage, (_aiMinCoverageLabel, 54));
-        _rows.Add(_aiMaxCoverage, (_aiMaxCoverageLabel, 55));
-        _rows.Add(_worldLength, (_worldLengthLabel, 56));
-        _rows.Add(_worldNominal, (_worldNominalLabel, 57));
-        _rows.Add(_worldMinimum, (_worldMinimumLabel, 58));
-        _rows.Add(_worldMaximum, (_worldMaximumLabel, 59));
-        _rows.Add(_barcodeKind, (_barcodeKindLabel, 60));
-        _rows.Add(_barcodeMatch, (_barcodeMatchLabel, 61));
-        _rows.Add(_barcodeText, (_barcodeTextLabel, 62));
-        _rows.Add(_ocrData, (_ocrDataLabel, 63));
-        _rows.Add(_ocrLayout, (_ocrLayoutLabel, 64));
-        _rows.Add(_ocrConfidence, (_ocrConfidenceLabel, 65));
-        _rows.Add(_ocrExact, (_ocrExactLabel, 66));
-        _rows.Add(_ocrText, (_ocrTextLabel, 67));
-        _rows.Add(_patternEnabled, (_patternEnabledLabel, 68));
-        _rows.Add(_patternMinAngle, (_patternMinAngleLabel, 69));
-        _rows.Add(_patternMaxAngle, (_patternMaxAngleLabel, 70));
-        _rows.Add(_patternAngleStep, (_patternAngleStepLabel, 71));
-        _rows.Add(_patternMinScale, (_patternMinScaleLabel, 72));
-        _rows.Add(_patternMaxScale, (_patternMaxScaleLabel, 73));
-        _rows.Add(_patternScaleStep, (_patternScaleStepLabel, 74));
-        _rows.Add(_patternAcceptMinAngle, (_patternAcceptMinAngleLabel, 75));
-        _rows.Add(_patternAcceptMaxAngle, (_patternAcceptMaxAngleLabel, 76));
-        _rows.Add(_patternAcceptMinScale, (_patternAcceptMinScaleLabel, 77));
-        _rows.Add(_patternAcceptMaxScale, (_patternAcceptMaxScaleLabel, 78));
-        _rows.Add(_featureDetector, (_featureDetectorLabel, 79));
-        _rows.Add(_featureMatcher, (_featureMatcherLabel, 80));
-        _rows.Add(_featureCount, (_featureCountLabel, 81));
-        _rows.Add(_featureRatio, (_featureRatioLabel, 82));
-        _rows.Add(_featureInliers, (_featureInliersLabel, 83));
-        _rows.Add(_featureInlierRatio, (_featureInlierRatioLabel, 84));
-        _rows.Add(_featureRms, (_featureRmsLabel, 85));
-        _rows.Add(_compositeRms, (_compositeRmsLabel, 86));
-        _rows.Add(_edgeSamples, (_edgeSamplesLabel, 87));
-        _rows.Add(_secondAxis, (_secondAxisLabel, 88));
-        _rows.Add(_secondPolarity, (_secondPolarityLabel, 89));
-        _rows.Add(_positionEnabled, (_positionEnabledLabel, 90));
-        _rows.Add(_positionNominalX, (_positionNominalXLabel, 91));
-        _rows.Add(_positionNominalY, (_positionNominalYLabel, 92));
-        _rows.Add(_positionToleranceX, (_positionToleranceXLabel, 93));
-        _rows.Add(_positionToleranceY, (_positionToleranceYLabel, 94));
-        _rows.Add(_registrationMode, (_registrationModeLabel, 95));
-        _rows.Add(_registrationShift, (_registrationShiftLabel, 96));
-        _rows.Add(_registrationCorrelation, (_registrationCorrelationLabel, 97));
-        _rows.Add(_registrationPeakGap, (_registrationPeakGapLabel, 98));
-        _rows.Add(_registrationResponse, (_registrationResponseLabel, 99));
-        _rows.Add(_registrationAccept, (_registrationAcceptLabel, 100));
+        _rows.Add(_alignment, (_alignmentLabel, 10));
+        _rows.Add(_threshold, (_thresholdLabel, 11));
+        _rows.Add(_minArea, (_minAreaLabel, 12));
+        _rows.Add(_minCount, (_minCountLabel, 13));
+        _rows.Add(_maxCount, (_maxCountLabel, 14));
+        _rows.Add(_maxArea, (_maxAreaLabel, 15));
+        _rows.Add(_morphology, (_morphologyLabel, 16));
+        _rows.Add(_kernel, (_kernelLabel, 17));
+        _rows.Add(_qualityDepth, (_qualityDepthLabel, 18));
+        _rows.Add(_minMean, (_minMeanLabel, 19));
+        _rows.Add(_maxMean, (_maxMeanLabel, 20));
+        _rows.Add(_minContrast, (_minContrastLabel, 21));
+        _rows.Add(_minFocus, (_minFocusLabel, 22));
+        _rows.Add(_minDecoded, (_minDecodedLabel, 23));
+        _rows.Add(_maxDecoded, (_maxDecodedLabel, 24));
+        _rows.Add(_expectedText, (_expectedTextLabel, 25));
+        _rows.Add(_referenceX, (_referenceXLabel, 26));
+        _rows.Add(_referenceY, (_referenceYLabel, 27));
+        _rows.Add(_referenceWidth, (_referenceWidthLabel, 28));
+        _rows.Add(_referenceHeight, (_referenceHeightLabel, 29));
+        _rows.Add(_matchScore, (_matchScoreLabel, 30));
+        _rows.Add(_peakGap, (_peakGapLabel, 31));
+        _rows.Add(_caliperAxis, (_caliperAxisLabel, 32));
+        _rows.Add(_edgePolarity, (_edgePolarityLabel, 33));
+        _rows.Add(_minimumGradient, (_minimumGradientLabel, 34));
+        _rows.Add(_measurePair, (_measurePairLabel, 35));
+        _rows.Add(_minimumPx, (_minimumPxLabel, 36));
+        _rows.Add(_maximumPx, (_maximumPxLabel, 37));
+        _rows.Add(_wholeImage, (_wholeImageLabel, 3));
+        _rows.Add(_x, (_xLabel, 5));
+        _rows.Add(_y, (_yLabel, 6));
+        _rows.Add(_width, (_widthLabel, 7));
+        _rows.Add(_height, (_heightLabel, 8));
+        _rows.Add(_establishFixture, (_establishFixtureLabel, 38));
+        _rows.Add(_useFixture, (_useFixtureLabel, 39));
+        _rows.Add(_advancedMetric, (_advancedMetricLabel, 40));
+        _rows.Add(_advancedDark, (_advancedDarkLabel, 41));
+        _rows.Add(_advancedNominal, (_advancedNominalLabel, 42));
+        _rows.Add(_advancedMinimum, (_advancedMinimumLabel, 43));
+        _rows.Add(_advancedMaximum, (_advancedMaximumLabel, 44));
+        _rows.Add(_preprocessKind, (_preprocessKindLabel, 45));
+        _rows.Add(_preprocessP1, (_preprocessP1Label, 46));
+        _rows.Add(_preprocessP2, (_preprocessP2Label, 47));
+        _rows.Add(_preprocessKernel, (_preprocessKernelLabel, 48));
+        _rows.Add(_preprocessGolden, (_preprocessGoldenLabel, 49));
+        _rows.Add(_aiModel, (_aiModelLabel, 50));
+        _rows.Add(_aiClass, (_aiClassLabel, 51));
+        _rows.Add(_aiConfidence, (_aiConfidenceLabel, 52));
+        _rows.Add(_aiMinCount, (_aiMinCountLabel, 53));
+        _rows.Add(_aiMaxCount, (_aiMaxCountLabel, 54));
+        _rows.Add(_aiNms, (_aiNmsLabel, 55));
+        _rows.Add(_aiMinCoverage, (_aiMinCoverageLabel, 56));
+        _rows.Add(_aiMaxCoverage, (_aiMaxCoverageLabel, 57));
+        _rows.Add(_worldLength, (_worldLengthLabel, 58));
+        _rows.Add(_worldNominal, (_worldNominalLabel, 59));
+        _rows.Add(_worldMinimum, (_worldMinimumLabel, 60));
+        _rows.Add(_worldMaximum, (_worldMaximumLabel, 61));
+        _rows.Add(_barcodeKind, (_barcodeKindLabel, 62));
+        _rows.Add(_barcodeMatch, (_barcodeMatchLabel, 63));
+        _rows.Add(_barcodeText, (_barcodeTextLabel, 64));
+        _rows.Add(_ocrData, (_ocrDataLabel, 65));
+        _rows.Add(_ocrLayout, (_ocrLayoutLabel, 66));
+        _rows.Add(_ocrConfidence, (_ocrConfidenceLabel, 67));
+        _rows.Add(_ocrExact, (_ocrExactLabel, 68));
+        _rows.Add(_ocrText, (_ocrTextLabel, 69));
+        _rows.Add(_patternEnabled, (_patternEnabledLabel, 70));
+        _rows.Add(_patternMinAngle, (_patternMinAngleLabel, 71));
+        _rows.Add(_patternMaxAngle, (_patternMaxAngleLabel, 72));
+        _rows.Add(_patternAngleStep, (_patternAngleStepLabel, 73));
+        _rows.Add(_patternMinScale, (_patternMinScaleLabel, 74));
+        _rows.Add(_patternMaxScale, (_patternMaxScaleLabel, 75));
+        _rows.Add(_patternScaleStep, (_patternScaleStepLabel, 76));
+        _rows.Add(_patternAcceptMinAngle, (_patternAcceptMinAngleLabel, 77));
+        _rows.Add(_patternAcceptMaxAngle, (_patternAcceptMaxAngleLabel, 78));
+        _rows.Add(_patternAcceptMinScale, (_patternAcceptMinScaleLabel, 79));
+        _rows.Add(_patternAcceptMaxScale, (_patternAcceptMaxScaleLabel, 80));
+        _rows.Add(_featureDetector, (_featureDetectorLabel, 81));
+        _rows.Add(_featureMatcher, (_featureMatcherLabel, 82));
+        _rows.Add(_featureCount, (_featureCountLabel, 83));
+        _rows.Add(_featureRatio, (_featureRatioLabel, 84));
+        _rows.Add(_featureInliers, (_featureInliersLabel, 85));
+        _rows.Add(_featureInlierRatio, (_featureInlierRatioLabel, 86));
+        _rows.Add(_featureRms, (_featureRmsLabel, 87));
+        _rows.Add(_compositeRms, (_compositeRmsLabel, 88));
+        _rows.Add(_edgeSamples, (_edgeSamplesLabel, 89));
+        _rows.Add(_secondAxis, (_secondAxisLabel, 90));
+        _rows.Add(_secondPolarity, (_secondPolarityLabel, 91));
+        _rows.Add(_positionEnabled, (_positionEnabledLabel, 92));
+        _rows.Add(_positionNominalX, (_positionNominalXLabel, 93));
+        _rows.Add(_positionNominalY, (_positionNominalYLabel, 94));
+        _rows.Add(_positionToleranceX, (_positionToleranceXLabel, 95));
+        _rows.Add(_positionToleranceY, (_positionToleranceYLabel, 96));
+        _rows.Add(_registrationMode, (_registrationModeLabel, 97));
+        _rows.Add(_registrationShift, (_registrationShiftLabel, 98));
+        _rows.Add(_registrationCorrelation, (_registrationCorrelationLabel, 99));
+        _rows.Add(_registrationPeakGap, (_registrationPeakGapLabel, 100));
+        _rows.Add(_registrationResponse, (_registrationResponseLabel, 101));
+        _rows.Add(_registrationAccept, (_registrationAcceptLabel, 102));
         FillChoice<RegistrationMode>(_registrationMode);
         var registration = tool.Registration ?? new RegistrationLimits(RegistrationMode.PhaseCorrelation, 16, .8, .04, .3, 2);
         _registrationMode.SelectedItem = registration.Mode;
@@ -207,9 +236,14 @@ internal sealed partial class ToolEditor : Form
             }
         };
         _ok.Click += (_, _) => Accept();
-        _wholeImage.CheckedChanged += (_, _) => UpdateRegion();
-        _kind.SelectedIndexChanged += (_, _) => UpdateKind();
+        _wholeImage.CheckedChanged += (_, _) => WholeImageChanged();
+        _kind.SelectedIndexChanged += (_, _) => KindSelectionChanged();
         _morphology.SelectedIndexChanged += (_, _) => _kernel.Enabled = _morphology.SelectedItem is not Morphology.None;
+        _regionList.SelectedIndexChanged += (_, _) => RegionSelectionChanged();
+        _addRegionButton.Click += (_, _) => AddRegion();
+        _removeRegionButton.Click += (_, _) => RemoveRegion();
+        _moveRegionUpButton.Click += (_, _) => MoveRegion(-1);
+        _moveRegionDownButton.Click += (_, _) => MoveRegion(1);
         _qualityDepth.Items.AddRange([8, 16]);
         _qualityDepth.SelectedIndexChanged += (_, _) =>
         {
@@ -316,15 +350,64 @@ internal sealed partial class ToolEditor : Form
             UpdateAdvancedUnits();
         };
         _advancedMetric.SelectedIndexChanged += (_, _) => UpdateAdvancedUnits();
-        _wholeImage.Checked = tool.Region is null;
-        if (tool.Region is { } region)
+        _regions.AddRange(tool.Regions ?? (tool.Region is { } region ? [region] : []));
+        int initialRegionIndex = _regions.Count == 0 ? -1 :
+            selectedRegionIndex >= 0 && selectedRegionIndex < _regions.Count ? selectedRegionIndex : 0;
+        _updatingRegions = true;
+        try
         {
-            _x.Value = region.X; _y.Value = region.Y;
-            _width.Value = region.Width; _height.Value = region.Height;
+            _wholeImage.Checked = _regions.Count == 0;
+            RefreshRegionList(initialRegionIndex);
+            if (initialRegionIndex >= 0) LoadRegionFields(_regions[initialRegionIndex]);
         }
+        finally { _updatingRegions = false; }
         UpdateRegion();
         _useFixture.Checked = tool.UseFixture && !_wholeImage.Checked && !RecipeRepository.RequiresGolden(tool.Kind);
         UpdateKind();
+    }
+
+    /// <summary>切換工具種類時，對不支援多 ROI 的類型確認是否只保留目前選取項。</summary>
+    private void KindSelectionChanged()
+    {
+        if (_kind.SelectedItem is not ToolKind kind) return;
+        if (_restoringKind)
+        {
+            UpdateKind();
+            UpdateRegion();
+            return;
+        }
+        if (!RecipeRepository.SupportsOrderedRegions(kind) && _regions.Count > 1)
+        {
+            bool keepSelectedRegion = _confirmSingleRegion?.Invoke() ??
+                MessageBox.Show(this,
+                    "此工具類型僅支援單一 ROI。要保留目前選取的 ROI 並移除其餘 ROI 嗎？",
+                    Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1)
+                == DialogResult.Yes;
+            if (!keepSelectedRegion)
+            {
+                _restoringKind = true;
+                try { _kind.SelectedItem = _previousKind; }
+                finally { _restoringKind = false; }
+                UpdateKind();
+                UpdateRegion();
+                return;
+            }
+
+            CommitActiveRegion();
+            int selectedIndex = _activeRegionIndex >= 0 && _activeRegionIndex < _regions.Count
+                ? _activeRegionIndex : 0;
+            Roi selectedRegion = _regions[selectedIndex];
+            _regions.Clear();
+            _regions.Add(selectedRegion);
+            _updatingRegions = true;
+            try { _wholeImage.Checked = false; }
+            finally { _updatingRegions = false; }
+            RefreshRegionList(0);
+            LoadRegionFields(selectedRegion);
+        }
+        _previousKind = kind;
+        UpdateKind();
+        UpdateRegion();
     }
 
     private static void FillChoice<T>(ComboBox box) where T : struct, Enum
@@ -390,7 +473,7 @@ internal sealed partial class ToolEditor : Form
         {
             var row = _rows[control];
             row.Label.Visible = control.Visible = visible;
-            _table.RowStyles[row.Row].Height = visible ? 34 : 0;
+            _table.RowStyles[row.Row].Height = visible ? 30 : 0;
         }
     }
 
@@ -541,6 +624,7 @@ internal sealed partial class ToolEditor : Form
         _ocrData.Text = $"{version.Language} / {version.DataSha256[..12]}";
     }
 
+    /// <summary>依全圖模式與清單選取狀態更新 ROI 欄位及清單操作按鈕。</summary>
     private void UpdateRegion()
     {
         if (Value.Shapes is { } shapes)
@@ -552,6 +636,8 @@ internal sealed partial class ToolEditor : Form
             _useFixture.Checked = false;
             _kind.Enabled = _alignment.Enabled = false;
             _alignment.SelectedItem = AlignmentMode.Fixed;
+            _regionList.Enabled = false;
+            _addRegionButton.Enabled = _removeRegionButton.Enabled = _moveRegionUpButton.Enabled = _moveRegionDownButton.Enabled = false;
             return;
         }
         bool wholeOnly = _kind.SelectedItem is ToolKind.Preprocess &&
@@ -560,7 +646,18 @@ internal sealed partial class ToolEditor : Form
         _wholeImage.Enabled = !wholeOnly && !edgePair;
         if (edgePair) _wholeImage.Checked = false;
         if (wholeOnly) _wholeImage.Checked = true;
-        _x.Enabled = _y.Enabled = _width.Enabled = _height.Enabled = !_wholeImage.Checked;
+        bool selected = !_wholeImage.Checked && _activeRegionIndex >= 0;
+        _x.Enabled = _y.Enabled = _width.Enabled = _height.Enabled = selected;
+        _regionList.Enabled = !_wholeImage.Checked;
+        bool supportsMultipleRegions = _kind.SelectedItem is ToolKind kind &&
+            RecipeRepository.SupportsOrderedRegions(kind);
+        _addRegionButton.Enabled = supportsMultipleRegions && _regions.Count < 64;
+        _removeRegionButton.Enabled = _moveRegionUpButton.Enabled = _moveRegionDownButton.Enabled = selected;
+        if (selected)
+        {
+            _moveRegionUpButton.Enabled &= _activeRegionIndex > 0;
+            _moveRegionDownButton.Enabled &= _activeRegionIndex < _regions.Count - 1;
+        }
         _useFixture.Enabled = !_wholeImage.Checked;
         if (_wholeImage.Checked) _useFixture.Checked = false;
     }
@@ -625,6 +722,148 @@ internal sealed partial class ToolEditor : Form
         _aiClass.SelectedIndex = index;
     }
 
+    /// <summary>切換全圖範圍時清空 ROI，或建立一個可編輯的新區域。</summary>
+    private void WholeImageChanged()
+    {
+        if (_updatingRegions) return;
+        if (_wholeImage.Checked)
+        {
+            _regions.Clear();
+            _activeRegionIndex = -1;
+            RefreshRegionList(-1);
+        }
+        else if (_regions.Count == 0)
+        {
+            _regions.Add(ReadRegionFields());
+            RefreshRegionList(0);
+        }
+        UpdateRegion();
+    }
+
+    /// <summary>提交目前欄位後切換清單選取，並載入新選取 ROI 的座標。</summary>
+    private void RegionSelectionChanged()
+    {
+        if (_updatingRegions) return;
+        CommitActiveRegion();
+        int selected = _regionList.SelectedIndex;
+        _activeRegionIndex = selected;
+        if (selected >= 0)
+        {
+            _updatingRegions = true;
+            try
+            {
+                _wholeImage.Checked = false;
+                LoadRegionFields(_regions[selected]);
+            }
+            finally { _updatingRegions = false; }
+        }
+        UpdateRegion();
+    }
+
+    /// <summary>依目前 ROI 清單更新可讀索引文字，並選取指定項目。</summary>
+    private void RefreshRegionList(int selection)
+    {
+        _updatingRegions = true;
+        _regionList.BeginUpdate();
+        try
+        {
+            _regionList.Items.Clear();
+            for (int i = 0; i < _regions.Count; i++)
+                _regionList.Items.Add(FormatRegion(i, _regions[i]));
+            _regionList.SelectedIndex = selection >= 0 && selection < _regions.Count ? selection : -1;
+            _activeRegionIndex = _regionList.SelectedIndex;
+        }
+        finally
+        {
+            _regionList.EndUpdate();
+            _updatingRegions = false;
+        }
+    }
+
+    /// <summary>將 ROI 座標欄位載入指定區域。</summary>
+    private void LoadRegionFields(Roi region)
+    {
+        _x.Value = region.X;
+        _y.Value = region.Y;
+        _width.Value = region.Width;
+        _height.Value = region.Height;
+    }
+
+    /// <summary>建立目前座標欄位表示的 ROI。</summary>
+    private Roi ReadRegionFields() =>
+        new((int)_x.Value, (int)_y.Value, (int)_width.Value, (int)_height.Value);
+
+    /// <summary>將目前欄位寫回選取 ROI，並同步清單項目文字。</summary>
+    private void CommitActiveRegion()
+    {
+        if (_wholeImage.Checked || _activeRegionIndex < 0 || _activeRegionIndex >= _regions.Count) return;
+        var region = ReadRegionFields();
+        _regions[_activeRegionIndex] = region;
+        bool wasUpdating = _updatingRegions;
+        _updatingRegions = true;
+        try { _regionList.Items[_activeRegionIndex] = FormatRegion(_activeRegionIndex, region); }
+        finally { _updatingRegions = wasUpdating; }
+    }
+
+    /// <summary>格式化含 1 起算索引及像素範圍的 ROI 清單項目。</summary>
+    private static string FormatRegion(int index, Roi region) =>
+        $"ROI {index + 1}：X={region.X}, Y={region.Y}, {region.Width}×{region.Height}";
+
+    /// <summary>新增預設或複製目前 ROI，並將新增項目設為編輯目標。</summary>
+    private void AddRegion()
+    {
+        if (_regions.Count >= 64)
+        {
+            MessageBox.Show(this, "每個工具最多可設定 64 個 ROI。", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        CommitActiveRegion();
+        var region = _activeRegionIndex >= 0 ? _regions[_activeRegionIndex] : ReadRegionFields();
+        _regions.Add(region);
+        _updatingRegions = true;
+        try { _wholeImage.Checked = false; }
+        finally { _updatingRegions = false; }
+        RefreshRegionList(_regions.Count - 1);
+        LoadRegionFields(region);
+        UpdateRegion();
+    }
+
+    /// <summary>刪除目前選取 ROI，並選取相鄰區域或切換為全圖。</summary>
+    private void RemoveRegion()
+    {
+        if (_activeRegionIndex < 0 || _activeRegionIndex >= _regions.Count) return;
+        CommitActiveRegion();
+        int selection = _activeRegionIndex;
+        _regions.RemoveAt(selection);
+        if (_regions.Count == 0)
+        {
+            _updatingRegions = true;
+            try { _wholeImage.Checked = true; }
+            finally { _updatingRegions = false; }
+            RefreshRegionList(-1);
+        }
+        else
+        {
+            selection = Math.Min(selection, _regions.Count - 1);
+            RefreshRegionList(selection);
+            LoadRegionFields(_regions[selection]);
+        }
+        UpdateRegion();
+    }
+
+    /// <summary>調整目前 ROI 在執行清單中的順序。</summary>
+    private void MoveRegion(int delta)
+    {
+        CommitActiveRegion();
+        int target = _activeRegionIndex + delta;
+        if (_activeRegionIndex < 0 || target < 0 || target >= _regions.Count) return;
+        (_regions[_activeRegionIndex], _regions[target]) = (_regions[target], _regions[_activeRegionIndex]);
+        RefreshRegionList(target);
+        LoadRegionFields(_regions[target]);
+        UpdateRegion();
+    }
+
+    /// <summary>驗證工具欄位及 ROI 清單，並回傳符合模型規則的工具。</summary>
     private void Accept()
     {
         var kind = (ToolKind)_kind.SelectedItem!;
@@ -646,7 +885,8 @@ internal sealed partial class ToolEditor : Form
             MessageBox.Show(this, "ROI 座標超出有效範圍。", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
-        var region = _wholeImage.Checked ? (Roi?)null : new Roi((int)_x.Value, (int)_y.Value, (int)_width.Value, (int)_height.Value);
+        CommitActiveRegion();
+        var region = _wholeImage.Checked || _regions.Count == 0 ? (Roi?)null : _regions[0];
         var updated = new InspectionTool(Value.Id, _name.Text.Trim(), kind,
             _enabled.Checked, region, blob || segmented ? (int)_threshold.Value : 0, blob || segmented ? (int)_minArea.Value : 1,
             blob ? (int)_minCount.Value : 0, blob ? (int)_maxCount.Value : -1, blob ? (int)_maxArea.Value : -1,
@@ -662,6 +902,7 @@ internal sealed partial class ToolEditor : Form
             Position = kind is ToolKind.TemplateLocation or ToolKind.FeatureLocation && _positionEnabled.Checked
                 ? new PositionAcceptance((double)_positionNominalX.Value, (double)_positionNominalY.Value,
                     (double)_positionToleranceX.Value, (double)_positionToleranceY.Value) : null,
+            Regions = _regions.Count > 1 ? _regions.ToArray() : null,
             Registration = kind == ToolKind.Registration ? new RegistrationLimits((RegistrationMode)_registrationMode.SelectedItem!,
                 (int)_registrationShift.Value, (double)_registrationCorrelation.Value, (double)_registrationPeakGap.Value,
                 (double)_registrationResponse.Value, (double)_registrationAccept.Value) : null,

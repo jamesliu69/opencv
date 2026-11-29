@@ -5,9 +5,14 @@
 ```text
 VisionPro/
   Config/Users.xml
+  Config/Users.xml.lock.txt
+  Config/Users.audit.log
+  Config/Specifications/<recipeId:N>.xml
+  Config/Maintenance.xml
   Recipes/drafts/<recipeId:N>.xml
   Recipes/published/<recipeId:N>/<version:D8>.xml
   Calibration/<calibrationId:N>/<version>.xml
+  Backup/VisionPro-data-<yyyyMMdd>.zip
   Results/Layout.txt
   Results/Storage.lock
   Results/_index/<id前兩碼>/<requestId:N>.txt
@@ -32,7 +37,9 @@ VisionPro/
 
 **Recipe**：RecipeXml XML envelope 含配方 payload、工具參數、可選 Base64 GoldenSample、SHA-256；以 `recipe-schema.xsd` 驗證結構。保存草稿使用暫存、Flush、替換並留 .bak；發布單調版本、不可覆寫，匯出 .vrecipe 為 XML，匯入建立新 Recipe/Tool GUID。舊 JSON 格式不作正式相容路徑。
 
-**校正**：Calibration XML envelope 內含模型、每張樣本檔名/SHA-256/重投影誤差、建立及到期時間、版本；原圖不內嵌。不可變版本以雜湊驗證。只允許同尺寸 8-bit 去畸變預覽，未綁定正式 Recipe。
+**校正**：Calibration XML envelope 內含模型、每張樣本檔名/SHA-256/重投影誤差、建立及到期時間、版本；原圖不內嵌。不可變版本以雜湊驗證；payload `format` 維持 1，另含兩個選擇性元素：`<MetricScale>`（`MillimetersPerPixel`、`KnownLengthMillimeters`、`MeasuredLengthPixels`、選擇性 `Note`）與 `<FixtureFrame>`（`OriginXPixels`、`OriginYPixels`、選擇性 `Note`）。SHA-256 涵蓋這些元素。
+
+Recipe payload 在所有工具皆為單一 ROI 時維持 SchemaVersion 1（XML 位元組與 hash 不變）；任一工具含 2 個以上 ROI 時整份 payload 寫成 SchemaVersion 2，該工具以 `<Regions><Region/>…</Regions>`（依序 2–64 個）取代 `<Region>`，兩者不得並存；讀取器接受 1/2，v2 必須至少含一個多 ROI 工具，且不得默默只取第一個 ROI。payload 另以選擇性 `<Calibration id="N 格式 GUID" version="整數"/>` 參照校正版本；草稿可帶參照，發布時必須解析成功且版本於效期內，否則拒絕；載入已發布配方時同樣 fail-closed。綁定後 Runtime 對候選影像與 GoldenSample 皆先去畸變再執行全部工具（只允許同尺寸 8-bit）；過期、未生效、尺寸或位元深度不符時該次檢測為 ERROR，不回 OK。TemplateLocation 與 Caliper 的量測在 px 之外並陳 mm 與夾具座標（=(像素−原點)×尺度，Y 向下），OK/NG 門檻仍以 px 判定。持久化的 Source 為原始影格、Overlay 為去畸變後幾何，對齊顯示需以配方綁定的校正重建。mm 值只是尺度換算，不代表微米級實際量測精度。
 
 **結果**：ResultRepository 以檔案鎖及程序內 gate 序列化交易。先在 _pending 內寫 Journal、Record/影像/CSV 及 SHA-256 manifest；發布索引及目錄、日 CSV；中斷啟動依 journal 回復或隔離。Record.xml 及逐工件檔案為真值，日 CSV 可重建，不可人工修改 CSV 取代結果。重複 RequestId 被拒絕。空間不足（影像估算加 64 MiB 保留量）拒絕寫入；不可據此推論已驗收實際磁碟耗盡。
 
@@ -42,10 +49,32 @@ RecordId,Timestamp,SerialNumber,LotNumber,CameraId,FrameId,RequestId,RecipeId,Re
 ```csv
 RecordId,ToolId,ToolName,ToolVersion,Measurement,Value,Unit,LowerLimit,UpperLimit,Result
 ```
-CSV 以 UTF-8、InvariantCulture 數值及 ISO 8601 時間、正確引號轉義；缺少明確規格不可假造上下限。Results/Layout.txt 識別 `VisionPro.Results/2`，Record.xml format=2。舊 layout 1 不相容且拒絕載入，不自動遷移或刪除；保留舊資料及獨立備份。檔案驗證可用 ResultRepository.CheckHealth；備份 ZIP 含 BackupManifest.xml 並重新 SHA-256 驗證；Restore 僅輸出獨立新目錄並檢查健康；History 已提供管理員入口，不直接覆蓋生產根，也不等於完整資料根還原。
+CSV 以 UTF-8、InvariantCulture 數值及 ISO 8601 時間、正確引號轉義；缺少明確規格不可假造上下限。Results/Layout.txt 識別 `VisionPro.Results/2`，Record.xml format=2。舊 layout 1 不相容且拒絕載入，不自動遷移或刪除；保留舊資料及獨立備份。檔案驗證可用 ResultRepository.CheckHealth；備份 ZIP 含 BackupManifest.xml 並重新 SHA-256 驗證；Restore 僅輸出獨立新目錄並檢查健康；History 已提供管理員入口，不直接覆蓋生產根，也不等於完整資料根還原；全資料根備份見下方「維護設定」與「全資料根 ZIP 備份清單」。
+
+### 原圖／CSV 無損封存與歷史影像狀態
+
+每筆結果 Manifest 保留來源影像及疊圖原始 SHA-256。現行保留政策由 `Config/ArtifactRetention.xml` 保存；管理員確認預覽後使用無損 ZIP 封存，先驗證封存內容再處理重複實體副本，回讀仍驗證原始 SHA-256。不提供直接裁切或到期刪除歷史影像的入口。未確認 MES、受保護紀錄及已封存日期的禁止回填／整筆清除限制仍有效。
+
+歷史 `pruned="true"` / `prunedAt` 僅表示既有 OK/NG 影像曾遭裁切；不得用來略過仍存在原圖的 hash 驗證。實際無原圖或封存才呈現 Pruned、回傳 null 並禁止重檢。未標記缺失、非法欄位或內容雜湊不符一律視為完整性錯誤；Record.xml、CSV 與原始雜湊不得改寫。
+
+### 維護設定
+
+`Config/StorageMaintenance.xml` 為唯一容量與自動備份設定（StorageMaintenance version=1），包含 WarningMiB、MinimumMiB、AutoBackupEnabled、DestinationDirectory、IntervalHours、RetryMinutes。預設 5120/1024 MiB、停用、24 小時／15 分鐘重試。目的地需為資料根外的獨立普通目錄。`Config/AutoBackupStatus.xml` 保存設定 fingerprint、嘗試、成功時間及備份路徑。AutoBackupCoordinator 在維護就緒邊界執行完整備份；不自動刪除舊備份。分類 Log 期限另存 `Config/LogRetention.xml`。
+
+### 完整資料根 ZIP
+
+`DataRootBackup` 使用 `DataRootManifest.xml` 清單與 `Data/` 相對路徑。限定 Config、Recipes、Subflows、Calibration、PlanarCalibration、AI、OCR、Camera、Communication、Recovery、Results、Logs、Licenses、MultiCameraGroups。逐項長度、SHA-256、路徑與普通檔案型態驗證；來源須靜止、權限有效且無未完成交易，鎖定、變動或不完整資料不產生成功備份。不略過必要資料、不接受部分備份。重新解開暫存 ZIP、逐項驗證與各儲存庫健康驗證後才原子發布；還原先在隔離目錄驗證，再原子移入全新目錄，不覆寫生產根。多相機完整校驗涵蓋所有 committed 群組，不使用 History 顯示上限。
+
+### SPC 規格
+
+每個 Recipe 的規格保存於 `Config/Specifications/<recipeId:N>.xml`。根節點為 `<CapabilitySpecifications schemaVersion="1" recipeId="<Recipe GUID 的 N 格式>">`。每個 `<Specification>` 子元素依序為 `RecipeVersion`、`RecipeHash`、`ToolId`、`ToolName`、`Measurement`、`Unit`、`LowerLimit`、`UpperLimit`、`MeasurementConditions`、`ConditionsConfirmed`、`ProcessStable`、`DistributionSuitable`、`SubgroupMode`、`SubgroupWindowMinutes`、`SubgroupAnchorUtc`。`LowerLimit` 與 `UpperLimit` 可各自省略，但至少須有一項；`SubgroupWindowMinutes` 與 `SubgroupAnchorUtc` 僅在 `SubgroupMode=ByTimeWindow` 時寫入，其他模式省略。XML 禁止 DTD，單檔大小上限為 4 MiB；每個 Recipe 檔案以原子寫入更新。`QualityStatisticsCsv` 的 `Capability.csv` 最後一欄為 `UnassignedSubgroupCount`。
 
 **通訊**：JSON 只用於 TCP wire（8 KiB 上限、newline 分隔）；Recovery/Requests 的 XML journal 保存原始 wire 識別/內容、結果及 ACK，重啟時未完成請求標記中斷，不假定已成功。Modbus localhost 使用 MBAP 二進位封包（0x03/0x06/0x10）、序號與 ACK，獨立 journal scope；無外部 PLC/MES。
 
-**安全**：Users.xml 存帳號、加鹽雜湊及 audit；鎖與原子替換；XML parser 禁 DTD/外部實體。License.xml 為嚴格 canonical UTF-8 XML、P-256 簽章，編譯內建公鑰；不應編輯。權限資料應依 OS ACL 保護。XML 稽核長期成長與輪替仍須驗收。
+**安全帳號與稽核（Users.xml version 2）**：根節點為 `<security version="2" initialized="true|false" auditHead="<64 位大寫 SHA-256 十六進位>" auditCount="<稽核鏈總行數>" auditAclStatus="...">`，含 `<users>`，以及中斷交易時可選的 `<auditPending occurred_at="..." actor="..." action="..." target="..." outcome="..."/>` 或 `<auditCompactionPending head="..." count="..."/>`。`auditAclStatus` 成功值為 `已保護`；套用失敗時使用 `未能套用＋原因：...`，替換後 ACL 還原失敗時使用 `ACL 還原失敗：...`。非成功狀態的 `Load` 會先重套正式 DACL 並讀回驗證；驗證失敗會保留狀態並拒絕後續交易。`auditHead`、`auditCount` 對應 sidecar 最後一行及總行數。舊版 version 1（稽核內嵌於 `<audit>`）在首次載入時自動遷移：先重建並驗證 sidecar，再原子寫入 version 2；既有 sidecar 與內嵌稽核不一致時拒絕而不覆寫。
 
-**Log**：Application/Inspection/Communication/Alarm/Camera/Audit 分類，20 MiB 滾動、30 天/120 檔限制、4096 buffer 且滿時阻塞、記錄寫入失敗計數。結果與診斷保留策略不同，尚無完整結果自動保留/刪除服務。build-lock.json、global.json、SBOM/bom.json、build-manifest.json 為開發/發行中繼資料，不是產品參數。
+**Users.audit.log**：同目錄 UTF-8 無 BOM、每行 LF 結尾。每行為 `VPA1<TAB>prevHash<TAB>hash<TAB>Base64URL(occurred_at)<TAB>Base64URL(actor)<TAB>Base64URL(action)<TAB>Base64URL(target)<TAB>Base64URL(outcome)`（實際各欄位依固定順序編碼）。`hash = SHA-256(prevHash 的 32-byte 二進位值 || 各欄位依序的 little-endian 32-bit UTF-8 位元組長度 || 該欄位 UTF-8 位元組)`。鏈以零雜湊前置的 genesis、migration 或 compaction marker 開始。正式 DACL 僅含 SYSTEM 與 BUILTIN\Administrators 的 FullControl，以及 Authenticated Users 的 Read、AppendData、Synchronize。`File.Move` 首次建立時只暫授暫存檔 Delete；`File.Replace` 僅對暫存檔與目標檔暫授實測所需的 `Delete | WriteData | WriteExtendedAttributes | WriteAttributes`，完成後立即重套正式 DACL。雜湊鏈可偵測竄改與截斷，但不代表資料目錄管理者無法替換或重算檔案。一般附加只寫一行並落盤，成本不隨稽核筆數成長；`VerifyAuditIntegrity` 串流重算整條鏈；`CompactAudit` 僅 Administrator 可呼叫，移除期限外的一般記錄並以 compaction marker 記錄（維護視窗以 365 天呼叫）；稽核匯出 `Users-audit.csv` 欄位順序為 `occurred_at,actor,action,target,outcome`。
+
+**授權**：License.xml 為嚴格 canonical UTF-8 XML、P-256 簽章，編譯內建公鑰；不應編輯。權限資料應依 OS ACL 保護。
+
+**Log**：Application/Inspection/Communication/Alarm/Camera/Audit 分類，20 MiB 滾動、30 天/120 檔限制、4096 buffer 且滿時阻塞、記錄寫入失敗計數。結果與診斷保留策略不同：資料維護提供滾動 Log 依 `RetentionPolicy` 清理、原圖與 CSV 無損封存（見「原圖／CSV 無損封存與歷史影像狀態」）與全資料根 ZIP 備份；Log 清理逐層拒絕資料根、`Logs`、類別目錄或檔案的 reparse point，套用後寫入 Application Log 摘要；稽核檔、Record.xml、逐筆與每日 CSV 及 Recipes/published 歷史不因一般清理刪除。build-lock.json、global.json、SBOM/bom.json、build-manifest.json 為開發/發行中繼資料，不是產品參數。

@@ -20,22 +20,46 @@ internal static class ToolExecutor
         tool.Kind == ToolKind.TemplateLocation && tool.Template?.Pattern is not null
             ? "ABI2/TemplateLocation/3" : Version(tool.Kind);
 
+    /// <summary>依序執行工具的各 ROI，彙總結果並可附加已發布校正的公制量測。</summary>
     internal static NativeToolResult Execute(VisionImage candidate, VisionImage? reference,
         InspectionTool tool, bool render, AiModelRepository? models = null, CancellationToken token = default,
-        PlanarCalibrationVersion? planar = null, OcrDataRepository? ocr = null, string serial = "", string lot = "")
+        PlanarCalibrationVersion? planar = null, OcrDataRepository? ocr = null, string serial = "", string lot = "",
+        CalibrationVersion? calibration = null)
     {
+        ArgumentNullException.ThrowIfNull(candidate);
+        ArgumentNullException.ThrowIfNull(tool);
         if (tool.Shapes is { } shapes)
+        {
+            if (tool.Regions is not null)
+                throw new InvalidDataException("幾何遮罩與有序矩形 ROI 不可並用。");
             return NativeRoiMask.Inspect(candidate, reference, tool, shapes, render);
+        }
+        if (tool.Regions is not { } regions)
+            return ExecuteSingle(candidate, reference, tool, render, models, token, planar, ocr, serial, lot, calibration);
+        if (regions.Count is < 2 or > 64 || regions.Any(region =>
+                region is null || !region.Fits(int.MaxValue, int.MaxValue)) || tool.Region != regions[0])
+            throw new InvalidDataException("工具 ROI 清單必須包含 2 至 64 個區域，且首項須與 Region 相同。");
+        if (!RecipeRepository.SupportsOrderedRegions(tool.Kind))
+            throw new InvalidDataException("此工具類型不支援多 ROI。");
+        return ExecuteMultiple(candidate, reference, tool, regions, render, models, token, planar, ocr, serial, lot, calibration);
+    }
+
+    /// <summary>依單一 ROI 保留各工具既有的原生呼叫與量測路徑。</summary>
+    private static NativeToolResult ExecuteSingle(VisionImage candidate, VisionImage? reference,
+        InspectionTool tool, bool render, AiModelRepository? models, CancellationToken token,
+        PlanarCalibrationVersion? planar, OcrDataRepository? ocr, string serial, string lot,
+        CalibrationVersion? calibration)
+    {
         return tool.Kind switch
         {
             ToolKind.Bright or ToolKind.Dark or ToolKind.GoldenDifference =>
                 NativeInspector.Inspect(candidate, reference, tool, render),
             ToolKind.ImageQuality => Quality(candidate, tool, render),
             ToolKind.QrCode => Qr(candidate, tool, render),
-            ToolKind.TemplateLocation => Locate(candidate, reference, tool, render),
+            ToolKind.TemplateLocation => Locate(candidate, reference, tool, render, calibration),
             ToolKind.FeatureLocation => LocateFeature(candidate, reference, tool, render),
             ToolKind.Registration => RegistrationRules.Execute(candidate, reference, tool, render),
-            ToolKind.Caliper => Caliper(candidate, tool, render, planar),
+            ToolKind.Caliper => Caliper(candidate, tool, render, planar, calibration),
             ToolKind.RingMeasurement or ToolKind.EdgePairMeasurement or ToolKind.ContourArea =>
                 CompositeToolRules.Execute(candidate, tool, render, planar),
             ToolKind.BlobAnalysis or ToolKind.LineFit or ToolKind.CircleFit or ToolKind.EllipseFit or ToolKind.ColorDifference =>
@@ -47,6 +71,97 @@ internal static class ToolExecutor
             _ => throw new InvalidDataException("不支援的檢測工具。")
         };
     }
+
+    /// <summary>逐區執行既有單 ROI 工具，彙整執行錯誤並釋放已建立的疊圖。</summary>
+    private static NativeToolResult ExecuteMultiple(VisionImage candidate, VisionImage? reference,
+        InspectionTool tool, IReadOnlyList<Roi> regions, bool render, AiModelRepository? models, CancellationToken token,
+        PlanarCalibrationVersion? planar, OcrDataRepository? ocr, string serial, string lot,
+        CalibrationVersion? calibration)
+    {
+        var results = new List<NativeToolResult>(regions.Count);
+        try
+        {
+            for (int i = 0; i < regions.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    results.Add(ExecuteSingle(candidate, reference,
+                        tool with { Region = regions[i], Regions = null }, render, models, token, planar, ocr, serial, lot, calibration));
+                }
+                catch (Exception error) when (error is not (OutOfMemoryException or
+                    OperationCanceledException or TimeoutException))
+                {
+                    results.Add(new NativeToolResult(false, error.Message, [], null)
+                        { StatusOverride = InspectionStatus.ERROR });
+                }
+            }
+            var measurements = results.SelectMany((result, index) => (result.Measurements ?? [])
+                .Select(measurement => measurement with { Name = $"{measurement.Name} [ROI {index + 1}]" }))
+                .ToArray();
+            var codes = results.Any(result => result.Codes is not null)
+                ? results.SelectMany(result => result.Codes ?? []).ToArray() : null;
+            string detail = string.Join("；", results.Select((result, index) =>
+                $"ROI {index + 1} {(result.StatusOverride ?? (result.Passed ? InspectionStatus.OK : InspectionStatus.NG))}：{result.Note}"));
+            return new NativeToolResult(results.All(result => result.Passed) &&
+                results.All(result => result.StatusOverride is null), detail,
+                results.SelectMany(result => result.Findings).ToArray(),
+                render ? RenderMultipleOverlay(candidate, regions, results) : null)
+            {
+                StatusOverride = results.Any(result => result.StatusOverride == InspectionStatus.ERROR)
+                    ? InspectionStatus.ERROR : null,
+                Measurements = measurements.Length == 0 ? null : measurements,
+                Codes = codes
+            };
+        }
+        finally
+        {
+            foreach (var result in results) result.Overlay?.Dispose();
+        }
+    }
+
+    /// <summary>以完整影像為底圖標示所有 ROI、缺陷與 QR 角點。</summary>
+    private static Bitmap RenderMultipleOverlay(VisionImage candidate, IReadOnlyList<Roi> regions,
+        IReadOnlyList<NativeToolResult> results)
+    {
+        Bitmap bitmap = results.FirstOrDefault(result => result.Overlay is not null)?.Overlay is { } first
+            ? new Bitmap(first) : NativeInspector.Preview(candidate);
+        try
+        {
+            using var graphics = Graphics.FromImage(bitmap);
+            using var regionPen = new Pen(Color.Gold, 2);
+            using var findingPen = new Pen(Color.OrangeRed, 2);
+            using var decodedPen = new Pen(Color.LimeGreen, 2);
+            foreach (var region in regions)
+            {
+                int x = Math.Clamp(region.X, 0, candidate.Width);
+                int y = Math.Clamp(region.Y, 0, candidate.Height);
+                int right = (int)Math.Clamp((long)region.X + region.Width, 0, candidate.Width);
+                int bottom = (int)Math.Clamp((long)region.Y + region.Height, 0, candidate.Height);
+                if (right > x && bottom > y)
+                    graphics.DrawRectangle(regionPen, x, y, right - x - 1, bottom - y - 1);
+            }
+            foreach (var finding in results.SelectMany(result => result.Findings))
+                graphics.DrawRectangle(findingPen, finding.X, finding.Y,
+                    finding.Width - 1, finding.Height - 1);
+            foreach (var code in results.SelectMany(result => result.Codes ?? []))
+            {
+                if (code.Corners.Length != 4) continue;
+                var points = code.Corners.Select(point => new PointF(point.X, point.Y)).ToArray();
+                graphics.DrawPolygon(code.Text is null ? findingPen : decodedPen, points);
+            }
+            return bitmap;
+        }
+        catch
+        {
+            bitmap.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>拒絕非有限的校正衍生公制量測，讓 Runtime 將工具記為 ERROR。</summary>
+    private static double RequireFiniteMillimeters(double value) =>
+        double.IsFinite(value) ? value : throw new InvalidDataException("公制換算結果非有限值。");
 
     private static NativeToolResult Quality(VisionImage candidate, InspectionTool tool, bool render)
     {
@@ -140,7 +255,9 @@ internal static class ToolExecutor
             { Measurements = measurements.ToArray() };
     }
 
-    private static NativeToolResult Locate(VisionImage candidate, VisionImage? reference, InspectionTool tool, bool render)
+    /// <summary>輸出模板像素定位、位置允收、可用的 mm 座標與相似度。</summary>
+    private static NativeToolResult Locate(VisionImage candidate, VisionImage? reference, InspectionTool tool,
+        bool render, CalibrationVersion? calibration)
     {
         var settings = tool.Template ?? throw new InvalidDataException("缺少模板定位設定。");
         if (reference is null) throw new InvalidDataException("模板定位需要標準影像。");
@@ -168,6 +285,16 @@ internal static class ToolExecutor
         };
         if (found.RunnerUpScore.HasValue) metrics.Add(new("次佳相似度", found.RunnerUpScore.Value, "ratio"));
         if (tool.Position is not null) metrics.AddRange(centers);
+        if (calibration?.MetricScale is { } scale)
+        {
+            // 世界座標沿用影像軸向（X 向右、Y 向下）；未設定治具原點時僅以影像原點表示。
+            var fixture = calibration.FixtureFrame;
+            double originX = fixture?.OriginXPixels ?? 0;
+            double originY = fixture?.OriginYPixels ?? 0;
+            string frameName = fixture is null ? "影像原點" : "治具座標";
+            metrics.Add(new($"定位 X ({frameName})", RequireFiniteMillimeters((found.X - originX) * scale.MillimetersPerPixel), "mm"));
+            metrics.Add(new($"定位 Y ({frameName})", RequireFiniteMillimeters((found.Y - originY) * scale.MillimetersPerPixel), "mm"));
+        }
         Point offset = new(found.X - settings.ReferenceRegion.X, found.Y - settings.ReferenceRegion.Y);
         if (settings.EstablishFixture)
         {
@@ -247,8 +374,9 @@ internal static class ToolExecutor
         return new NativeToolResult(passed, note, [], overlay) { Measurements = metrics.ToArray(), FixtureOffset = offset };
     }
 
+    /// <summary>維持像素／世界座標允收判定，並在有綁定校正尺度時附加配對邊緣的 mm 距離。</summary>
     private static NativeToolResult Caliper(VisionImage candidate, InspectionTool tool, bool render,
-        PlanarCalibrationVersion? planar)
+        PlanarCalibrationVersion? planar, CalibrationVersion? calibration)
     {
         var settings = tool.Caliper ?? throw new InvalidDataException("缺少 Caliper 允收設定。");
         var result = NativeMeasurementTools.MeasureCaliper(candidate, tool.Region, settings.Axis,
@@ -300,6 +428,9 @@ internal static class ToolExecutor
                 Nominal = worldLimits.Nominal, LowerLimit = worldLimits.Minimum, UpperLimit = worldLimits.Maximum,
                 Result = passed ? InspectionStatus.OK : InspectionStatus.NG
             });
+        // 綁定校正的公制尺度僅附加換算值，不改變像素允收判定。
+        if (settings.World is null && settings.MeasurePair && calibration?.MetricScale is { } metricScale)
+            metrics.Add(new("邊緣間距", RequireFiniteMillimeters(value * metricScale.MillimetersPerPixel), "mm"));
         Bitmap? overlay = null;
         if (render)
         {

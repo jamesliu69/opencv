@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <iomanip>
 #include <memory>
 #include <random>
 #include <stdexcept>
@@ -129,10 +130,111 @@ void fitting() {
     const VpPoint invalid[]={{0,0},{1,1},{NAN,2}};
     expect(vp_fit_circle(invalid,3,&circle)!=0, "Nonfinite points accepted.");
 }
+
+template<typename T>
+std::vector<T> antialiased_circle(int width, int height, double center_x, double center_y,
+    double radius, T low, T high) {
+    std::vector<T> pixels(static_cast<size_t>(width) * height);
+    for (int y=0;y<height;++y) for(int x=0;x<width;++x) {
+        const double distance = std::hypot(x-center_x,y-center_y)-radius;
+        const double coverage = .5 + .5*std::tanh(distance/.7);
+        pixels[static_cast<size_t>(y)*width+x] = static_cast<T>(std::lround(low+(high-low)*coverage));
+    }
+    return pixels;
+}
+
+template<typename T>
+std::vector<T> antialiased_line(int width, int height, double center_x, double center_y,
+    double angle_degrees, T low, T high) {
+    const double angle=angle_degrees*std::acos(-1.0)/180.0;
+    std::vector<T> pixels(static_cast<size_t>(width)*height);
+    for(int y=0;y<height;++y) for(int x=0;x<width;++x) {
+        const double distance=-(x-center_x)*std::sin(angle)+(y-center_y)*std::cos(angle);
+        const double coverage=.5+.5*std::tanh(distance/.7);
+        pixels[static_cast<size_t>(y)*width+x]=static_cast<T>(std::lround(low+(high-low)*coverage));
+    }
+    return pixels;
+}
+
+void geometry_sampling() {
+    constexpr int width=256,height=256,rays=360;
+    const double offsets[][3]={{127.2,128.35,27.15},{129.65,126.8,34.6},{126.45,129.25,41.3}};
+    double max_diameter_error=0,max_center_error=0;
+    std::vector<VpPoint> points(rays);
+    int count=0;
+    for(int bit_depth=0;bit_depth<2;++bit_depth) {
+        for(const auto& truth:offsets) {
+            Image image = bit_depth == 0
+                ? mono(antialiased_circle<uint8_t>(width,height,truth[0],truth[1],truth[2],20,220),width,height)
+                : mono(antialiased_circle<uint16_t>(width,height,truth[0],truth[1],truth[2],1000,51000),width,height);
+            const double threshold=bit_depth == 0 ? 15 : 1500;
+            check(vp_sample_radial_edges(image.get(),128,128,8,55,rays,0,threshold,
+                points.data(),static_cast<int>(points.size()),&count));
+            if(count<rays-2) std::cerr<<"Radial circle bit-depth "<<(bit_depth==0?8:16)
+                <<" produced "<<count<<" of "<<rays<<" points\n";
+            expect(count>=rays-2,"Radial sampler missed a known circle edge.");
+            VpCircleFit fit{};
+            check(vp_fit_circle(points.data(),count,&fit));
+            const double diameter_error=std::abs(2*fit.radius-2*truth[2]);
+            const double center_error=std::hypot(fit.x-truth[0],fit.y-truth[1]);
+            max_diameter_error=std::max(max_diameter_error,diameter_error);
+            max_center_error=std::max(max_center_error,center_error);
+            expect(diameter_error<.2 && center_error<.2,"Radial sample circle fit exceeded the synthetic threshold.");
+        }
+    }
+
+    double max_angle_error=0,max_position_error=0;
+    for(double angle_degrees : {0.0,30.0,45.0,80.0}) {
+        auto pixels=antialiased_line<uint8_t>(width,height,128.25,127.65,angle_degrees,20,220);
+        Image image=mono(pixels,width,height);
+        const int axis=angle_degrees==0 ? 1 : 0;
+        const int polarity=angle_degrees==0 ? 0 : 1;
+        VpRect band{24,24,208,208};
+        check(vp_sample_band_edges(image.get(),&band,axis,polarity,15,1,
+            points.data(),static_cast<int>(points.size()),&count));
+        if(count<100) std::cerr<<"Band line angle "<<angle_degrees<<" produced "<<count<<" points\n";
+        expect(count>=100,"Band sampler returned too few known line edges.");
+        VpLineFit fit{};
+        check(vp_fit_line(points.data(),count,&fit));
+        const double fitted_angle=std::atan2(fit.dy,fit.dx)*180/std::acos(-1.0);
+        const double angle_error=std::abs(fitted_angle-angle_degrees);
+        const double angle=angle_degrees*std::acos(-1.0)/180.0;
+        const double position_error=std::abs(-std::sin(angle)*(fit.x-128.25)+
+            std::cos(angle)*(fit.y-127.65));
+        max_angle_error=std::max(max_angle_error,angle_error);
+        max_position_error=std::max(max_position_error,position_error);
+        expect(angle_error<.3 && position_error<.2,"Band sample line fit exceeded the synthetic threshold.");
+    }
+
+    Image flat=mono(std::vector<uint8_t>(width*height,100),width,height);
+    check(vp_sample_radial_edges(flat.get(),128,128,8,55,rays,0,15,
+        points.data(),static_cast<int>(points.size()),&count));
+    expect(count==0,"Radial sampler reported an edge in a flat image.");
+    VpRect band{24,24,208,208};
+    check(vp_sample_band_edges(flat.get(),&band,0,0,15,2,
+        points.data(),static_cast<int>(points.size()),&count));
+    expect(count==0,"Band sampler reported an edge in a flat image.");
+    expect(vp_sample_radial_edges(flat.get(),128,128,8,55,3,0,15,
+        points.data(),static_cast<int>(points.size()),&count)!=0,"Insufficient radial ray count accepted.");
+    expect(count==0,"Invalid radial request did not clear its output count.");
+    expect(vp_sample_radial_edges(flat.get(),128,128,8,55,rays,0,15,
+        points.data(),rays-1,&count)!=0,"Insufficient radial output capacity accepted.");
+    expect(vp_sample_band_edges(flat.get(),&band,0,0,15,1,
+        points.data(),63,&count)!=0,"Insufficient band output capacity accepted.");
+    expect(vp_sample_radial_edges(flat.get(),128,128,8,55,rays,2,15,
+        points.data(),static_cast<int>(points.size()),&count)!=0,"Invalid radial polarity accepted.");
+    VpRect outside{250,24,20,40};
+    expect(vp_sample_band_edges(flat.get(),&outside,0,0,15,1,
+        points.data(),static_cast<int>(points.size()),&count)!=0,"Out-of-image band ROI accepted.");
+
+    std::cout<<std::setprecision(8)<<"Native geometry synthetic: circle_diameter_err_px="
+        <<max_diameter_error<<" circle_center_err_px="<<max_center_error
+        <<" line_angle_err_deg="<<max_angle_error<<" line_pos_err_px="<<max_position_error<<'\n';
+}
 }
 int main() {
     try {
-        template_matching(); caliper(); fitting();
+        template_matching(); caliper(); fitting(); geometry_sampling();
         std::cout << "Native measurement truth checks passed\n";
         return 0;
     } catch(const std::exception& error) {

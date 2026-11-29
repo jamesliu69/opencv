@@ -10,12 +10,17 @@ internal sealed class RecipeRepository
     private readonly string _root;
     private readonly AiModelRepository? _models;
     private readonly OcrDataRepository? _ocr;
+    /// <summary>提供發布與已發布載入時解析配方校正參照的存放區。</summary>
+    private readonly CalibrationRepository? _calibrations;
 
-    internal RecipeRepository(string root, AiModelRepository? models = null, OcrDataRepository? ocr = null)
+    /// <summary>建立配方存放區；可選擇提供 AI 模型、OCR 資料及供發布／載入解析的校正存放區。</summary>
+    internal RecipeRepository(string root, AiModelRepository? models = null, OcrDataRepository? ocr = null,
+        CalibrationRepository? calibrations = null)
     {
         _root = Path.GetFullPath(root);
         _models = models;
         _ocr = ocr;
+        _calibrations = calibrations;
         Directory.CreateDirectory(_root);
     }
 
@@ -58,6 +63,7 @@ internal sealed class RecipeRepository
             .OrderBy(x => x.Product, StringComparer.CurrentCulture).ToArray()
         : [];
 
+    /// <summary>驗證所有 ROI 與綁定校正，再以不可覆寫版本發布配方與基準圖。</summary>
     internal PublishedRecipe Publish(Recipe recipe, byte[]? golden, string? actor = null)
     {
         Validate(recipe, golden, true);
@@ -65,16 +71,18 @@ internal sealed class RecipeRepository
             _ = AiToolRules.Resolve(_models, tool);
         foreach (var tool in recipe.Tools.Where(t => t.Enabled && t.Kind == ToolKind.OcrText))
             _ = IndustrialTextRules.Resolve(_ocr, tool.Ocr!);
-        if (recipe.Calibration is { } calibration &&
-            (DateTimeOffset.UtcNow < calibration.CreatedUtc || DateTimeOffset.UtcNow >= calibration.ExpiresUtc))
-            throw new InvalidOperationException("校正尚未生效或已過期，不能發布。");
+        DateTimeOffset preparationTime = DateTimeOffset.UtcNow;
+        // Resolve the binding before checking golden dimensions/bit depth and planar identity.
+        var preparation = ResolveCalibration(new PublishedRecipe(recipe, "", golden), preparationTime);
+        var effectiveCalibration = preparation.Calibration ?? recipe.Calibration;
+        effectiveCalibration?.RequireEffective(preparationTime);
         if (recipe.PlanarCalibration is { } planar &&
             (DateTimeOffset.UtcNow < planar.CreatedUtc || DateTimeOffset.UtcNow >= planar.ExpiresUtc))
             throw new InvalidOperationException("平面校正尚未生效或已過期，不能發布。");
         if (golden is not null)
         {
             using var original = NativeInspector.Open(golden);
-            using var corrected = recipe.Calibration?.Undistort(original, DateTimeOffset.UtcNow);
+            using var corrected = effectiveCalibration?.Undistort(original, preparationTime);
             var image = corrected ?? original;
             foreach (var tool in recipe.Tools.Where(x => x.Enabled && RequiresGolden(x.Kind)))
             {
@@ -86,6 +94,10 @@ internal sealed class RecipeRepository
                 };
                 if (region is not null && !region.Fits(image.Width, image.Height))
                     throw new ArgumentException($"工具「{tool.Name}」檢區超出基準圖。");
+                if (tool.Kind == ToolKind.GoldenDifference)
+                    foreach (var multi in tool.Regions ?? [])
+                        if (!multi.Fits(image.Width, image.Height))
+                            throw new ArgumentException($"工具「{tool.Name}」檢區超出基準圖。");
                 if (tool.Kind == ToolKind.FeatureLocation && image.BitDepth != 8)
                     throw new ArgumentException($"工具「{tool.Name}」需要 8-bit 基準圖。");
                 if (tool.Kind == ToolKind.Registration)
@@ -110,14 +122,28 @@ internal sealed class RecipeRepository
             PublishedAt = DateTimeOffset.UtcNow };
         Validate(next, golden, true);
         string path = PublishedPath(next.Id, next.Version);
+        XElement payload = RecipeXml.CreatePayload(next, golden);
+        var candidate = new PublishedRecipe(next, Hash(RecipeXml.Serialize(payload)), golden?.ToArray())
+            { IsPublished = true };
+        candidate = ResolveCalibration(candidate, DateTimeOffset.UtcNow);
         WriteAtomic(path, Encode(next, golden), false);
-        return Read(path, true, next.Id, next.Version);
+        // 回讀驗證寫出的檔案為標準化快照（LoadPublished 日後才讀得回來），再附上已解析的校正。
+        return Read(path, true, next.Id, next.Version) with { Calibration = candidate.Calibration };
     }
 
+    /// <summary>載入已發布配方，並在有參照時解析有效的校正快照。</summary>
     internal PublishedRecipe LoadPublished(Guid id, int version)
     {
         if (version < 1) throw new ArgumentOutOfRangeException(nameof(version));
-        return Read(PublishedPath(id, version), true, id, version);
+        return ResolveCalibration(Read(PublishedPath(id, version), true, id, version), DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>Verify immutable recipe and calibration reference contents without requiring current validity.
+    /// Archive/backup only; Runtime still requires the calibration to be effective before inspection.</summary>
+    internal PublishedRecipe LoadPublishedForArchive(Guid id, int version)
+    {
+        if (version < 1) throw new ArgumentOutOfRangeException(nameof(version));
+        return ResolveCalibration(Read(PublishedPath(id, version), true, id, version), null);
     }
 
     internal IReadOnlyList<RecipeSummary> ListPublished()
@@ -149,10 +175,28 @@ internal sealed class RecipeRepository
             .OrderByDescending(x => x.Version).ToArray() : [];
     }
 
-    internal PublishedRecipe ImportSnapshotAsDraft(PublishedRecipe snapshot, string actor)
+    /// <summary>Preflight all calibration identity conflicts before importing any package resource.
+    /// The new draft is self-contained; neither external repository nor original published recipe changes.</summary>
+    internal Recipe PreparePortableDraft(PublishedRecipe snapshot)
     {
         VerifySnapshot(snapshot, true);
-        return CopyDraft(snapshot.Recipe, snapshot.GoldenSample, actor, snapshot.Recipe.Product);
+        if (snapshot.Recipe.CalibrationReference is not { } reference)
+        {
+            if (snapshot.Calibration is not null)
+                throw new InvalidDataException("未綁定配方不可攜帶外部校正資源。");
+            return snapshot.Recipe;
+        }
+        var resolved = snapshot.Calibration ??
+            throw new InvalidDataException("套件缺少配方參照的校正資源。");
+        if (resolved.Id != reference.Id || resolved.Version != reference.Version)
+            throw new InvalidDataException("套件校正識別碼或版本與參照不符。");
+        CalibrationRepository.Validate(resolved);
+        ValidateCalibrationIdentity(snapshot.Recipe, resolved);
+        _calibrations?.CheckSnapshotConflict(resolved);
+        var embedded = CalibrationRepository.Parse(CalibrationRepository.Payload(resolved));
+        var portable = snapshot.Recipe with { CalibrationReference = null, Calibration = embedded };
+        Validate(portable, snapshot.GoldenSample, true);
+        return portable;
     }
 
     internal PublishedRecipe CopyDraft(Recipe source, byte[]? golden, string actor, string product)
@@ -188,7 +232,7 @@ internal sealed class RecipeRepository
 
     internal PublishedRecipe RestoreDraft(Guid id, int version, string actor, bool overwriteDraft = false)
     {
-        var published = LoadPublished(id, version);
+        var published = LoadPublishedForArchive(id, version);
         var recipe = published.Recipe with { ModifiedBy = actor, ModifiedAt = DateTimeOffset.UtcNow,
             PublishedBy = null, PublishedAt = null };
         Validate(recipe, published.GoldenSample, false);
@@ -216,6 +260,32 @@ internal sealed class RecipeRepository
         return new(copy.Recipe, Hash(RecipeXml.Serialize(payload)), copy.GoldenSample);
     }
 
+    /// <summary>Copy an already verified published snapshot, including the exact resolved calibration.
+    /// No lookup of a newer version or implicit uncalibrated fallback is permitted.</summary>
+    internal static PublishedRecipe CopyPublishedSnapshot(PublishedRecipe snapshot)
+    {
+        VerifySnapshot(snapshot, true);
+        var copy = CreatePreview(snapshot.Recipe, snapshot.GoldenSample);
+        if (!string.Equals(copy.Hash, snapshot.Hash, StringComparison.Ordinal))
+            throw new InvalidDataException("配方快照於複製時變更。");
+        CalibrationVersion? calibration = snapshot.Calibration is { } resolved
+            ? CalibrationRepository.Parse(CalibrationRepository.Payload(resolved)) : null;
+        if (copy.Recipe.CalibrationReference is { } reference)
+        {
+            if (calibration is null)
+                throw new InvalidOperationException("配方已綁定校正，但校正版本尚未解析，禁止執行。");
+            if (calibration.Id != reference.Id || calibration.Version != reference.Version)
+                throw new InvalidOperationException("配方參照與已解析的校正版本不一致。");
+            CalibrationRepository.Validate(calibration);
+            calibration.RequireEffective(DateTimeOffset.UtcNow);
+            ValidateCalibrationIdentity(copy.Recipe, calibration);
+        }
+        else if (calibration is not null)
+            throw new InvalidOperationException("未綁定校正的配方不可攜帶校正快照。");
+        return copy with { IsPublished = true, Calibration = calibration };
+    }
+
+    /// <summary>驗證配方、各工具 ROI 清單與範圍、工具參數及選擇性校正參照。</summary>
     internal static void Validate(Recipe recipe, byte[]? golden, bool ready, bool requireJudgment = true)
     {
         ArgumentNullException.ThrowIfNull(recipe);
@@ -230,6 +300,12 @@ internal sealed class RecipeRepository
             (recipe.PublishedBy is not null && recipe.PublishedAt is null) ||
             (recipe.CreatedAt.HasValue && recipe.ModifiedAt.HasValue && recipe.CreatedAt > recipe.ModifiedAt))
             throw new ArgumentException("配方作者或時間欄位無效。");
+        if (recipe.CalibrationReference is { } reference &&
+            (reference.Id == Guid.Empty || reference.Version <= 0))
+            throw new ArgumentException("配方綁定的校正識別碼或版本無效。");
+        if (recipe.CalibrationReference is { } binding && recipe.Calibration is { } embedded &&
+            (embedded.Id != binding.Id || embedded.Version != binding.Version))
+            throw new ArgumentException("內嵌校正與指定校正參照不一致。");
         if (ready && !recipe.Tools.Any(t => t is { Enabled: true }))
             throw new ArgumentException("至少啟用一個工具。");
         if (ready && requireJudgment && !recipe.Tools.Any(t => t is { Enabled: true } && t.Kind != ToolKind.Preprocess))
@@ -241,7 +317,8 @@ internal sealed class RecipeRepository
         if (recipe.PlanarCalibration is { } planar)
         {
             PlanarCalibrationRepository.Validate(planar);
-            if (planar.Plane != (recipe.Calibration is null ? PlanarImagePlane.Raw : PlanarImagePlane.Undistorted) ||
+            if (planar.Plane != (recipe.Calibration is null && recipe.CalibrationReference is null
+                    ? PlanarImagePlane.Raw : PlanarImagePlane.Undistorted) ||
                 (recipe.Calibration is { } intrinsics &&
                     (planar.PlaneIdentity != PlanarCalibrationRepository.Hash(CalibrationRepository.Payload(intrinsics)) ||
                      planar.Model.Width != intrinsics.Model.Width || planar.Model.Height != intrinsics.Model.Height)))
@@ -262,6 +339,14 @@ internal sealed class RecipeRepository
                 (t.Region is { } r && !r.Fits(int.MaxValue, int.MaxValue)) ||
                 (t.Kind != ToolKind.GoldenDifference && t.Alignment != AlignmentMode.Fixed))
                 throw new ArgumentException($"工具「{t?.Name}」的設定無效。請檢查 ROI、門檻、面積、件數與配準。");
+            if (t.Regions is { } regions)
+            {
+                if (regions.Count is < 2 or > 64 || t.Region != regions[0] ||
+                    regions.Any(region => region is null || !region.Fits(int.MaxValue, int.MaxValue)))
+                    throw new ArgumentException($"工具「{t.Name}」的 ROI 清單須有 2 至 64 個有效區域，且首項須與 Region 相同。");
+                if (!SupportsOrderedRegions(t.Kind))
+                    throw new ArgumentException($"工具「{t.Name}」的類型目前不支援多 ROI。");
+            }
             if (ready && t.Enabled && RequiresGolden(t.Kind) && golden is null)
                 throw new ArgumentException($"工具「{t.Name}」需要基準圖。");
             if (t.Kind == ToolKind.ImageQuality)
@@ -283,7 +368,8 @@ internal sealed class RecipeRepository
                 if (q is null || q.MinDecoded is < 1 or > 1024 || q.MaxDecoded > 1024 ||
                     (q.MaxDecoded != -1 && q.MaxDecoded < q.MinDecoded) ||
                     q.ExpectedText is null || q.ExpectedText.Length > 4096 ||
-                    (t.Region is { } qrRegion && (qrRegion.Width <= 20 || qrRegion.Height <= 20)))
+                    (t.Regions ?? (t.Region is { } singleQrRegion ? [singleQrRegion] : []))
+                        .Any(qrRegion => qrRegion.Width <= 20 || qrRegion.Height <= 20))
                     throw new ArgumentException($"工具「{t.Name}」的 QR 數量、文字或 ROI 設定無效。");
             }
             else if (t.Qr is not null) throw new ArgumentException("QR 設定與工具類型不符。");
@@ -345,7 +431,7 @@ internal sealed class RecipeRepository
             IndustrialTextRules.Validate(t);
             if (t.Shapes is { } shapes)
             {
-                if (t.Region is not null || !SupportsGeometricRoi(t.Kind) || t.Alignment != AlignmentMode.Fixed || t.UseFixture)
+                if (t.Region is not null || t.Regions is not null || !SupportsGeometricRoi(t.Kind) || t.Alignment != AlignmentMode.Fixed || t.UseFixture)
                     throw new ArgumentException($"工具「{t.Name}」的幾何 ROI 僅可用於固定座標亮區、暗區或基準差異，不可與矩形 ROI、配準、Fixture 並用。");
                 NativeRoiMask.ValidateShapes(shapes);
             }
@@ -404,6 +490,38 @@ internal sealed class RecipeRepository
     private string PublishedDirectory(Guid id) => Path.Combine(_root, "published", id.ToString("N"));
     private string PublishedPath(Guid id, int version) => Path.Combine(PublishedDirectory(id), $"{version:D8}.xml");
     private static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
+
+    /// <summary>為已發布配方載入其指定校正版本，或拒絕缺少校正存放區的綁定配方。</summary>
+    private PublishedRecipe ResolveCalibration(PublishedRecipe snapshot, DateTimeOffset? now)
+    {
+        if (snapshot.Recipe.CalibrationReference is not { } reference) return snapshot;
+        if (_calibrations is null)
+            throw new InvalidOperationException("配方綁定校正尚未解析；請設定校正存放區後再發布或載入。");
+        // Historical reads verify the same referenced immutable file, but don't
+        // pretend that an expired version is eligible for a new inspection.
+        var resolved = now is { } timestamp
+            ? CalibrationBinding.Resolve(reference, _calibrations, timestamp)
+            : _calibrations.Load(reference.Id, reference.Version);
+        ValidateCalibrationIdentity(snapshot.Recipe, resolved);
+        return snapshot with { Calibration = resolved };
+    }
+
+    internal static void ValidateCalibrationIdentity(Recipe recipe, CalibrationVersion calibration)
+    {
+        if (recipe.Calibration is { } embedded &&
+            !XNode.DeepEquals(CalibrationRepository.Payload(embedded), CalibrationRepository.Payload(calibration)))
+            throw new InvalidDataException("內嵌校正與解析的校正版本內容不一致。");
+        if (recipe.PlanarCalibration is { } planar &&
+            (planar.Plane != PlanarImagePlane.Undistorted ||
+             planar.PlaneIdentity != PlanarCalibrationRepository.Hash(CalibrationRepository.Payload(calibration)) ||
+             planar.Model.Width != calibration.Model.Width || planar.Model.Height != calibration.Model.Height))
+            throw new InvalidDataException("平面校正與解析的校正版本不一致。");
+    }
+
+    // Ordered rectangles are independent inspections, not a union mask.
+    // Only the original multi-ROI tools have complete aggregation and overlay semantics.
+    internal static bool SupportsOrderedRegions(ToolKind kind) => kind is ToolKind.Bright or ToolKind.Dark or
+        ToolKind.GoldenDifference or ToolKind.ImageQuality or ToolKind.QrCode;
 
     private static byte[] Encode(Recipe recipe, byte[]? golden)
     {

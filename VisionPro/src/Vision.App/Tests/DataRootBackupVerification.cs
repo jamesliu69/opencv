@@ -119,6 +119,7 @@ internal static class DataRootBackupVerification
         Require(!File.Exists(Path.Combine(restored, "Application.lock")) &&
             File.Exists(applicationLock), "還原包含 runtime lock 或修改來源鎖");
         Reject(() => DataRootBackup.Restore(archive, restored, () => true, () => true), "覆蓋既有目錄");
+        VerifyJunctionIsolation(directory, root, archive);
         var restoredResults = new ResultRepository(Path.Combine(restored, "Results"));
         restoredResults.CheckHealth();
         Require(restoredResults.Query(new ResultRepository.Filter(RequestId: request)).Single().RecipeHash == recipe.Hash &&
@@ -169,6 +170,41 @@ internal static class DataRootBackupVerification
         Reject(() => DataRootBackup.Create(root, Path.Combine(directory, "unfinished.zip"), () => true, () => true), "未完成通訊日誌可備份");
         Require(ReferenceEquals(originalLogger, Serilog.Log.Logger), "備份測試不得替換或關閉全域 Log");
         Console.WriteLine("PASS DataRootBackup: complete ZIP, repository validation, accounts, license bytes, before/after, locks, tamper, traversal, no overwrite");
+    }
+
+    private static void VerifyJunctionIsolation(string fixture, string root, string archive)
+    {
+        string outside = Path.Combine(fixture, "junction-target");
+        Directory.CreateDirectory(outside);
+        string sentinel = Path.Combine(outside, "sentinel.txt");
+        File.WriteAllText(sentinel, "fixture");
+        void Check(string name, string target, Action<string> action)
+        {
+            string link = Path.Combine(fixture, name);
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "cmd.exe", Arguments = $"/d /c mklink /J \"{link}\" \"{target}\"",
+                UseShellExecute = false, CreateNoWindow = true
+            }) ?? throw new InvalidOperationException("無法建立隔離 junction fixture");
+            process.WaitForExit();
+            Require(process.ExitCode == 0 &&
+                (File.GetAttributes(link) & FileAttributes.ReparsePoint) != 0, "junction fixture 建立失敗");
+            try
+            {
+                try { action(link); }
+                catch (InvalidDataException ex) when (ex.Message.Contains("重新解析點", StringComparison.Ordinal)) { return; }
+                throw new InvalidOperationException("完整備份／還原未拒絕 junction：" + name);
+            }
+            finally { Directory.Delete(link); }
+        }
+        string blockedArchive = Path.Combine(fixture, "junction-source.zip");
+        Check("junction-source", root, link => DataRootBackup.Create(link, blockedArchive, () => true, () => true));
+        Check("junction-destination", outside, link => DataRootBackup.Restore(archive,
+            Path.Combine(link, "restored"), () => true, () => true));
+        Check("junction-backup-parent", outside, link => DataRootBackup.Create(root,
+            Path.Combine(link, "backup.zip"), () => true, () => true));
+        Require(!File.Exists(blockedArchive) && File.ReadAllText(sentinel) == "fixture" &&
+            Directory.EnumerateFileSystemEntries(outside).SequenceEqual(new[] { sentinel }), "junction 拒絕後仍寫入外部目錄");
     }
 
     internal static void VerifyUi(string testRoot)

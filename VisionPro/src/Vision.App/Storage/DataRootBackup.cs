@@ -13,7 +13,7 @@ internal static class DataRootBackup
     private const string ManifestName = "DataRootManifest.xml";
     private const string Prefix = "Data/";
     private static readonly HashSet<string> Areas = new(StringComparer.Ordinal)
-        { "Config", "Recipes", "Subflows", "Calibration", "PlanarCalibration", "AI", "OCR", "Camera", "Communication", "Recovery", "Results", "Logs", "Licenses" };
+        { "Config", "Recipes", "Subflows", "Calibration", "PlanarCalibration", "AI", "OCR", "Camera", "Communication", "Recovery", "Results", "Logs", "Licenses", "MultiCameraGroups" };
     internal sealed record Item(string Path, bool Directory, long Bytes, string Sha256);
     internal sealed record Inventory(DateTimeOffset CreatedUtc, IReadOnlyList<Item> Items)
     {
@@ -355,6 +355,8 @@ internal static class DataRootBackup
             if (!File.Exists(Path.Combine(Area("Results"), "Layout.txt"))) throw new InvalidDataException("Results 缺少格式識別。");
             new ResultRepository(Area("Results")).CheckHealth();
         }
+        if (Directory.Exists(Area("MultiCameraGroups")))
+            MultiCameraGroupService.ValidateArchive(stage, token);
         // 封存解壓路徑可能遠長於實際資料根。以 .NET 驗證原始 XML/資料 hash，
         // 再於獨立短路徑初始化原生 OCR；實際來源／還原目的地仍須符合引擎限制。
         var ocrVersions = new OcrDataRepository(Area("OCR")).ListArchiveVersions()
@@ -383,7 +385,9 @@ internal static class DataRootBackup
         if (Directory.Exists(Area("Recipes")))
         {
             var models = new AiModelRepository(Area("AI"));
-            var recipes = new RecipeRepository(Area("Recipes"), models);
+            var calibrations = Directory.Exists(Area("Calibration"))
+                ? new CalibrationRepository(Area("Calibration")) : null;
+            var recipes = new RecipeRepository(Area("Recipes"), models, calibrations: calibrations);
             foreach (var draft in recipes.ListDrafts())
             {
                 var recipe = recipes.LoadDraft(draft.Id);
@@ -392,7 +396,7 @@ internal static class DataRootBackup
             }
             foreach (var summary in recipes.ListPublished())
             {
-                var recipe = recipes.LoadPublished(summary.Id, summary.Version);
+                var recipe = recipes.LoadPublishedForArchive(summary.Id, summary.Version);
                 foreach (var tool in recipe.Recipe.Tools.Where(t => t.Enabled && AiToolRules.IsAi(t.Kind)))
                     _ = AiToolRules.Resolve(models, tool);
                 foreach (var tool in recipe.Recipe.Tools.Where(t => t.Kind == ToolKind.OcrText))
@@ -406,8 +410,12 @@ internal static class DataRootBackup
         string config = Area("Config");
         if (File.Exists(Path.Combine(config, "Users.xml")))
         {
-            if (new SecurityStore(Path.Combine(config, "Users.xml")).NeedsSetup)
+            var security = new SecurityStore(Path.Combine(config, "Users.xml"));
+            if (security.NeedsSetup)
                 throw new InvalidDataException("帳號設定尚未初始化。");
+            var audit = security.VerifyAuditIntegrity();
+            if (!audit.IsComplete || !audit.MetadataMatches || !audit.ChainValid)
+                throw new InvalidDataException("正式稽核鏈或 Users.xml 中繼資料不一致。");
         }
         else if (File.Exists(Path.Combine(config, "Users.xml.lock.txt"))) throw new InvalidDataException("安全設定遺失。");
         if (File.Exists(Path.Combine(config, "Retention.xml"))) _ = new RetentionPolicyStore(config).Load();
@@ -417,6 +425,23 @@ internal static class DataRootBackup
         var storageMaintenance = new StorageMaintenanceStore(stage);
         _ = storageMaintenance.Load();
         _ = storageMaintenance.LoadStatus();
+        string specifications = Path.Combine(config, "Specifications");
+        if (Directory.Exists(specifications))
+        {
+            var store = new CapabilitySpecificationStore(stage);
+            foreach (string path in Directory.EnumerateFileSystemEntries(specifications))
+            {
+                token.ThrowIfCancellationRequested();
+                string name = Path.GetFileName(path);
+                if (name == "Specifications.lock") { Plain(path, false); continue; }
+                if (Path.GetExtension(name) != ".xml" ||
+                    !Guid.TryParseExact(Path.GetFileNameWithoutExtension(name), "N", out Guid id) ||
+                    id == Guid.Empty || name != id.ToString("N") + ".xml")
+                    throw new InvalidDataException("SPC 規格備份含未知檔案：" + name);
+                Plain(path, false);
+                _ = store.Load(id);
+            }
+        }
         string spc = Path.Combine(config, "Spc");
         if (Directory.Exists(spc))
         {
@@ -460,7 +485,9 @@ internal static class DataRootBackup
             using var journal = new InspectionRequestJournal(Path.GetDirectoryName(Resolve(stage, item.Path))!);
         }
         foreach (var item in inventory.Items.Where(x => !x.Directory && x.Path.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) &&
-            (x.Path.StartsWith("Recovery/Requests/", StringComparison.Ordinal) || x.Path.StartsWith("Recovery/Modbus/", StringComparison.Ordinal))))
+            (x.Path.StartsWith("Recovery/Requests/", StringComparison.Ordinal) ||
+             x.Path.StartsWith("Recovery/Modbus/", StringComparison.Ordinal) ||
+             x.Path.StartsWith("Recovery/OpcUa/", StringComparison.Ordinal))))
             if (!File.Exists(Path.Combine(Path.GetDirectoryName(Resolve(stage, item.Path))!, "ownership.lock")))
                 throw new InvalidDataException("通訊復原日誌缺少所有權標記：" + item.Path);
         // Repository 驗證若修復了中斷狀態或新增遺失索引，代表原備份並非一致快照，拒絕發布。

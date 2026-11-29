@@ -9,6 +9,7 @@ namespace VisionPro;
 /// <summary>在隔離目錄使用具已知真值的影像與正式檔案儲存，驗證公開執行路徑。</summary>
 internal static class Verification
 {
+    /// <summary>依序執行隔離檔案、原生影像、Runtime 與安全回歸並輸出證據。</summary>
     internal static int Run(string reportPath, int cycles, string? fixtures = null)
     {
         if (cycles is < 1 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(cycles));
@@ -18,8 +19,23 @@ internal static class Verification
         Directory.CreateDirectory(root);
         using var report = new StreamWriter(fullReport, false, new System.Text.UTF8Encoding(false)) { AutoFlush = true };
         int passed = 0, failed = 0;
+        string current = "（尚未開始）";
+        TimeSpan limit = TimeSpan.FromMinutes(20) + TimeSpan.FromMilliseconds(5L * cycles);
+        // 檢查若在主執行緒建立 WinForms 控件，會安裝沒有訊息迴圈的 SynchronizationContext，讓後續 await 的續體永不執行；
+        // 看門狗讓卡死的自我測試仍留下 FAIL 行與退出碼，而不是無限期等待。
+        var watchdog = new Thread(() =>
+        {
+            try { Thread.Sleep(limit); }
+            catch (ThreadInterruptedException) { return; }
+            report.WriteLine($"FAIL 看門狗：檢查「{current}」超過 {limit.TotalMinutes:F0} 分鐘未完成，已終止自我測試。");
+            report.WriteLine($"TOTAL PASS={passed}; FAIL={failed + 1}");
+            Environment.Exit(2);
+        }) { IsBackground = true, Name = "VisionPro self-test watchdog" };
+        watchdog.Start();
         void Check(string name, Action action)
         {
+            SynchronizationContext.SetSynchronizationContext(null);
+            current = name;
             try { action(); report.WriteLine("PASS " + name); passed++; }
             catch (Exception ex) { report.WriteLine("FAIL " + name + ": " + ex); failed++; }
         }
@@ -116,14 +132,18 @@ internal static class Verification
             finally { File.WriteAllBytes(tampered, original); }
         });
         Check("Recipe XML 完整驗證", () => RecipeXmlVerification.Run(root, okBytes, Path.Combine(AppContext.BaseDirectory, "recipe-schema.xsd")));
+        Check("多 ROI 配方與執行", () => MultiRoiVerification.Run(root, fixtures));
         Check("影像來源 ABI 2、有限重播、識別與取消", () => Require(ImageSourceVerification.Run() == 0, "取像來源測試失敗"));
         Check("Runtime 影像識別、重播、逾時及 CSV/XML 完整往返", () => FrameRuntimeVerification.Run(root));
+        Check("儲存容量：空間不足不取像、不回報 OK、等級變化警示", () => StorageSpaceVerification.Run(root));
         Check("棋盤校正、版本完整性、有效性與去畸變", () => CalibrationVerification.Run(root));
         Check("對稱／非對稱圓點及 ChArUco 原生校正、配方及真值", () => CalibrationBoardsVerification.Run(root));
         Check("進階原生 ABI2 與真值", AdvancedToolsVerification.Run);
         Check("前處理原生 ABI2 真值", PreprocessingNativeVerification.Run);
         Check("HSV/HLS/Lab/Luv 通道及原始 8/16-bit 直方圖真值", ColorHistogramVerification.Run);
         Check("平面校正、獨立標準件及世界座標", () => PlanarCalibrationVerification.Run(root));
+        Check("校正綁定：Recipe 參照、解析驗證、去畸變強制與公制量測", () => CalibrationBindingVerification.Run(Path.Combine(root, "calibration-binding")));
+        Check("幾何量測原語：放射與線帶邊緣取樣、圓/線擬合與離群值拒絕", () => GeometryPrimitiveVerification.Run(Path.Combine(root, "geometry-primitive")));
         Check("ONNX 模型版本、真實分類、偵測與語意分割", AiVerification.Run);
         Check("ONNX 獨立空間標註真值、AP50/mAP50、mIoU 及未知格", () => AiSpatialEvaluationVerification.Run(root));
         Check("AI 獨立資料集真值標註、驗證及原子建立", () => AiSpatialAnnotationVerification.Run(root));
@@ -348,6 +368,7 @@ internal static class Verification
             ExpectFailure(() => package.ImportDraft(damaged, "test-engineer", _ => true), "損壞匯入檔被接受");
         });
         Check("自含 AI 配方 ZIP、版本鎖定、真實推論及資源衝突防護", RecipePackageVerification.Run);
+        Check("綁定校正自含配方 ZIP、資源雜湊與匯入衝突防護", () => BoundCalibrationPackageVerification.Run(root));
         Check("配方複製、草稿衝突、發佈者、版本差異與還原", () => RecipeManagementVerification.Run(root));
         Check("工業條碼八碼制、真實解碼、ROI、Mono8/16", IndustrialCodesVerification.RunBarcode);
         Check("條碼 Runtime、精確序號批號比對、XML/CSV 往返、OCR 缺資源拒絕", () => IndustrialTextPipelineVerification.Run(root));
@@ -367,13 +388,18 @@ internal static class Verification
             Require(HistoryReviewVerification.Run() == 0, "歷史重檢驗證失敗"));
         Check("歷史精確識別事件時間軸、MES ACK、通訊證據及權限", () => HistoryTimelineVerification.Run(root));
         Check("Serial 本機雙向模擬、分包、工件與持久化 ACK", () => SerialVerification.Run(root));
+        Check("OPC UA localhost 真實交握、持久化去重、ACK 與復原", () => OpcUaVerification.Run(root));
+        Check("多相機離線同工件群組、原子提交與完整備份", () => MultiCameraGroupVerification.Run(root));
         Check("完整資料根 ZIP 備份、授權、還原及原子驗證", () => DataRootBackupVerification.Run(root));
         Check("容量警告、提交前檢查、自動備份 ZIP 與重啟重試", () => StorageMaintenanceVerification.Run(root));
         Check("Runtime 容量不足拒絕新工件、Faulted 與受控復原", () => RecipeManagementVerification.RunCapacity(root));
 
         Check("檔案交易、CSV 邊界、Recovery Journal 與完整性", () => StorageVerification.Run(root));
+        Check("歷史已裁切影像的完整性、無損保護及重檢拒絕", () => HistoricalPrunedVerification.Run(root));
+        Check("歷史分頁：批次快照、串流分頁、匯出取消與範圍篩選", () => HistoryPagingVerification.Run(Path.Combine(root, "history-paging")));
         Check("品質統計、Pareto、量測、能力指標前提及 CSV", () => QualityStatisticsVerification.Run(root));
         Check("SPC 規格、樣本分組及持久化", () => SpcSettingsVerification.Run(root));
+        Check("SPC 規格：XML 往返、非法輸入拒絕、Cpk 可用性與子組對應", () => CapabilitySpecificationVerification.Run(Path.Combine(root, "capability-specs")));
         Check("相機模擬、設定、影像關聯與 Windows 影像讀取", () => Require(CameraVerification.Run() == 0, "相機驗證失敗"));
         Check("MES 本機 HTTP、持久 Outbox、ACK、重送與復原", () => Require(MesVerification.Run() == 0, "MES 驗證失敗"));
         Check("MES 未確認資料及 Opt-in 缺口保留、完整清除前檢查", () => Require(MesVerification.RunRetention() == 0, "MES retention 驗證失敗"));
@@ -388,6 +414,10 @@ internal static class Verification
             var quality = results.AnalyzeQuality(filter, TimeZoneInfo.Local);
             Require(quality.Totals.Total == count.Total && quality.Totals.NG == count.NG && quality.Totals.Yield == count.Yield,
                 "品質報表與歷史篩選資料不一致");
+            var snapshot = results.ReadQualitySnapshot(filter);
+            Require(snapshot.Count == count.Total &&
+                QualityStatistics.Analyze(snapshot, TimeZoneInfo.Local).Totals.Total == count.Total,
+                "品質報表讀取的鎖定快照與篩選計數不一致");
             var empty = results.Count(new ResultRepository.Filter(Serial: "NO-SUCH-SERIAL"));
             Require(empty.Total == 0 && empty.Yield is null, "無樣本仍產出良率");
             string csv = Path.Combine(root, "filtered.csv");
@@ -423,6 +453,7 @@ internal static class Verification
             using var output = Execute(runtime, published!, okPath, "RESUMED");
             Require(output.Record.Status == InspectionStatus.OK, "繼續後檢測失敗");
         });
+        Check("安全性存放區：稽核雜湊鏈完整性、僅附加權限、遷移與長期增長", () => SecurityScaleVerification.Run(Path.Combine(root, "security-scale")));
         Check("本機帳號、角色、鎖定、逾時、稽核與復原", () =>
             Require(SecurityVerification.Run() == 0, "安全驗證失敗"));
         Check("離線 P-256 簽章授權、篡改、期限、裝置綁定及功能權限", () =>
@@ -469,6 +500,7 @@ internal static class Verification
             });
         else report.WriteLine("NOT RUN benchmark: 功能驗收失敗");
         report.WriteLine("NOT RUN 實體相機、PLC/MES、乾淨 Windows 安裝、10 分鐘新手驗收");
+        watchdog.Interrupt();
         report.WriteLine($"TOTAL PASS={passed}; FAIL={failed}");
         return failed == 0 ? 0 : 1;
     }

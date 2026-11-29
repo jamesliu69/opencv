@@ -1,24 +1,44 @@
 using System.Diagnostics;
 using System.Drawing.Imaging;
+using System.Globalization;
 
 namespace VisionPro;
 
 /// <summary>單工件執行，原生呼叫返回後才確認停止或逾時；完成紀錄持久化之前不回傳判定。</summary>
 internal sealed class Runtime
 {
+    /// <summary>結果磁碟剩餘空間低於此值時記錄儲存容量預警，檢測照常執行。</summary>
+    internal const long StorageWarningBytes = 5L * 1024 * 1024 * 1024;
+
+    /// <summary>結果磁碟剩餘空間低於此值時不取像、不執行工具且不回報 OK，並記錄磁碟空間不足警示。</summary>
+    internal const long StorageCriticalBytes = 1L * 1024 * 1024 * 1024;
+
+    private const double BytesPerMiB = 1024d * 1024d;
+
     private readonly ResultRepository _results;
     private readonly AiModelRepository? _models;
     private readonly MesProductionOutbox? _mes;
     private readonly OcrDataRepository? _ocr;
+    // 結果磁碟剩餘空間的讀數來源；驗證以注入讀數重現空間不足，讀不到時為 null。
+    private readonly Func<long?> _freeBytes;
+    // 未注入讀數時，容量等級沿用結果存放區的維護設定（Warning/Minimum MiB），而非固定常數。
+    private readonly bool _injectedFreeBytes;
+    // 上次已警示的容量等級：0 正常、1 預警、2 不足；等級未變時不重複寫 Alarm。
+    private int _spaceLevel;
+    private int _spaceAlarms;
+    /// <summary>本次程序因容量等級變化而寫入 Alarm 的次數。</summary>
+    internal int SpaceAlarmCount => Volatile.Read(ref _spaceAlarms);
     private int _state = (int)RuntimeState.Ready;
     internal RuntimeState State => (RuntimeState)Volatile.Read(ref _state);
     internal Runtime(ResultRepository results, AiModelRepository? models = null, MesProductionOutbox? mes = null,
-        OcrDataRepository? ocr = null)
+        OcrDataRepository? ocr = null, Func<long?>? freeBytes = null)
     {
         _results = results;
         _models = models;
         _mes = mes;
         _ocr = ocr;
+        _freeBytes = freeBytes ?? (() => results.FreeBytes);
+        _injectedFreeBytes = freeBytes is not null;
         if (_mes is not null)
         {
             Volatile.Write(ref _state, (int)RuntimeState.Initializing);
@@ -97,6 +117,7 @@ internal sealed class Runtime
             persist, render, actor, new ImageRequest(request, triggerId ?? request), cameraId, timer, timestamp, renderToolId));
     }
 
+    /// <summary>取得原始工件、先套用綁定校正，再執行工具並保存完整結果。</summary>
     private async Task<InspectionOutput> RunAsync(PublishedRecipe snapshot, IImageSource imageSource,
         string source, string serial, string lot, TimeSpan timeout, CancellationToken token, bool persist,
         bool render, string? actor, ImageRequest request, string cameraId, Stopwatch timer, DateTimeOffset timestamp,
@@ -144,7 +165,17 @@ internal sealed class Runtime
                 var copy = RecipeRepository.CreatePreview(snapshot.Recipe, snapshot.GoldenSample);
                 if (!string.Equals(copy.Hash, snapshot.Hash, StringComparison.Ordinal))
                     throw new InvalidDataException("配方快照於讀取時變更。");
+                copy = copy with { Calibration = snapshot.Calibration is { } resolved
+                    ? CalibrationRepository.Parse(CalibrationRepository.Payload(resolved)) : null };
                 executionRecipe = copy.Recipe;
+                // 容量不足時不取像、不執行工具，由下方統一轉為 ERROR 紀錄，絕不回報 OK。
+                long? freeBefore = _freeBytes();
+                int levelBefore = CapacityLevel(freeBefore);
+                ReportStorageLevel(levelBefore, freeBefore, requestId);
+                if (levelBefore == 2)
+                    throw new IOException("磁碟空間不足（剩餘 " + MiB(freeBefore) + "，下限 " +
+                        (StorageCriticalBytes / BytesPerMiB).ToString("F0", CultureInfo.InvariantCulture) +
+                        " MiB），未執行檢測。");
                 if (imageSource is HistoryReplayImageSource replay)
                 {
                     if (AcquisitionRules.HistoryBlockReason(copy.Recipe.Acquisition, replay.OriginalCameraId,
@@ -170,12 +201,15 @@ internal sealed class Runtime
                 log = log.ForContext("FrameId", frameMetadata.FrameId);
                 AcquisitionRules.CheckFrame(copy.Recipe.Acquisition, frameMetadata);
                 CheckBoundary();
-                using var corrected = copy.Recipe.Calibration?.Undistort(frame.Image, timestamp);
+                DateTimeOffset preparationTime = DateTimeOffset.UtcNow;
+                var effectiveCalibration = copy.Calibration ?? copy.Recipe.Calibration;
+                // A reference without a resolved snapshot is an error, never an implicit raw image.
+                using var corrected = PrepareFrame(copy, frame.Image, preparationTime);
                 var candidate = corrected ?? frame.Image;
                 if (copy.Recipe.PlanarCalibration is { } planar)
                 {
                     // Offline raw optical setup is declared by the engineer; image files cannot attest hardware geometry.
-                    string planeIdentity = copy.Recipe.Calibration is { } intrinsics
+                    string planeIdentity = effectiveCalibration is { } intrinsics
                         ? PlanarCalibrationRepository.Hash(CalibrationRepository.Payload(intrinsics)) : planar.PlaneIdentity;
                     planar.RequireApplicable(candidate, timestamp,
                         corrected is null ? PlanarImagePlane.Raw : PlanarImagePlane.Undistorted, planeIdentity);
@@ -183,14 +217,16 @@ internal sealed class Runtime
                 using var referenceOriginal = copy.Recipe.Tools.Any(t => t.Enabled &&
                     (RecipeRepository.RequiresGolden(t.Kind) || t.Preprocessing?.ApplyToGolden == true))
                     ? NativeInspector.Open(copy.GoldenSample!) : null;
-                using var referenceCorrected = referenceOriginal is null ? null : copy.Recipe.Calibration?.Undistort(referenceOriginal, timestamp);
+                using var referenceCorrected = referenceOriginal is null ? null :
+                    PrepareFrame(copy, referenceOriginal, preparationTime);
                 var reference = referenceCorrected ?? referenceOriginal;
                 if (copy.Recipe.FlowParallelism.HasValue)
                 {
                     using var graph = await FlowExecutor.RunAsync(copy.Recipe, candidate, reference, tools,
                         render, renderToolId, _models, _ocr, serial, lot, deadline.Token, CheckBoundary,
                         row => log.Information("DAG 工具 {Tool} 判定 {Status}，耗時 {ElapsedMs:F3} ms，缺陷 {Count}",
-                            row.Name, row.Status, row.ElapsedMs, row.Findings.Length)).ConfigureAwait(false);
+                            row.Name, row.Status, row.ElapsedMs, row.Findings.Length),
+                        calibration: copy.Calibration ?? copy.Recipe.Calibration).ConfigureAwait(false);
                     status = graph.Status;
                     overlay = graph.Overlay;
                     displayImage = graph.Display;
@@ -223,12 +259,9 @@ internal sealed class Runtime
                         bool renderStep = render && (!renderToolId.HasValue || tool.Id == renderToolId.Value);
                         if (tool.UseFixture)
                         {
-                            if (fixtureOffset is not { } offset || tool.Region is not { } region)
+                            if (fixtureOffset is not { } offset)
                                 throw new InvalidDataException("尚未建立有效 Fixture。");
-                            var shifted = region with { X = checked(region.X + offset.X), Y = checked(region.Y + offset.Y) };
-                            if (!shifted.Fits(candidate.Width, candidate.Height))
-                                throw new InvalidDataException("Fixture 轉換後 ROI 超出影像範圍。");
-                            effectiveTool = tool with { Region = shifted };
+                            effectiveTool = TranslateFixture(tool, offset, pipeline.Candidate.Width, pipeline.Candidate.Height);
                         }
                         if (tool.Kind == ToolKind.Preprocess)
                         {
@@ -239,7 +272,8 @@ internal sealed class Runtime
                         }
                         else
                             native = ToolExecutor.Execute(pipeline.Candidate, pipeline.Reference, effectiveTool, renderStep,
-                                _models, deadline.Token, copy.Recipe.PlanarCalibration, _ocr, serial, lot);
+                                _models, deadline.Token, copy.Recipe.PlanarCalibration, _ocr, serial, lot,
+                                calibration: copy.Calibration ?? copy.Recipe.Calibration);
                         if (native.FixtureOffset is { } established)
                         {
                             if (!native.Passed || tool.Template?.EstablishFixture != true ||
@@ -248,7 +282,8 @@ internal sealed class Runtime
                             fixtureOffset = established;
                         }
                         CheckBoundary();
-                        var stepStatus = native.Passed ? InspectionStatus.OK : InspectionStatus.NG;
+                        var stepStatus = native.StatusOverride ??
+                            (native.Passed ? InspectionStatus.OK : InspectionStatus.NG);
                         tools.Add(new(tool.Id, tool.Name, stepStatus, stepTimer.Elapsed.TotalMilliseconds,
                             native.Note, native.Findings) { Measurements = native.Measurements, Codes = native.Codes,
                                 ToolVersion = ToolExecutor.Version(tool), AiObjects = native.AiObjects,
@@ -272,6 +307,11 @@ internal sealed class Runtime
                             overlayName = tool.Name;
                             native = native with { Overlay = null };
                         }
+                        if (stepStatus == InspectionStatus.ERROR)
+                        {
+                            status = InspectionStatus.ERROR;
+                            break;
+                        }
                         if (stepStatus == InspectionStatus.NG) status = InspectionStatus.NG;
                         if (tool.Kind != ToolKind.Preprocess) judged = true;
                     }
@@ -289,7 +329,8 @@ internal sealed class Runtime
                 }
                 detail = status == InspectionStatus.OK ? "所有啟用工具均符合允收規則。" :
                     status == InspectionStatus.NOT_INSPECTED ? "只執行影像前處理；未進行工件判定。" :
-                    "未通過：" + string.Join("、", tools.Where(t => t.Status == InspectionStatus.NG).Select(t => t.Name));
+                    "未通過：" + string.Join("、", tools.Where(t =>
+                        t.Status is InspectionStatus.NG or InspectionStatus.ERROR).Select(t => t.Name));
                 if (overlay is not null)
                 {
                     detail += $" 疊圖：{overlayName}。";
@@ -322,6 +363,21 @@ internal sealed class Runtime
                 overlay = null;
                 displayImage?.Dispose();
                 displayImage = null;
+                overlayBytes = null;
+            }
+
+            // 判定完成後再讀一次：執行期間若已低於不足門檻，OK 不得回報為正常成功；NG 非成功判定，維持原狀。
+            long? freeAfter = _freeBytes();
+            int levelAfter = CapacityLevel(freeAfter);
+            ReportStorageLevel(levelAfter, freeAfter, requestId);
+            if (status == InspectionStatus.OK && levelAfter == 2)
+            {
+                status = InspectionStatus.ERROR;
+                detail = "磁碟空間不足（剩餘 " + MiB(freeAfter) + "，下限 " +
+                    (StorageCriticalBytes / BytesPerMiB).ToString("F0", CultureInfo.InvariantCulture) +
+                    " MiB），不採計 OK 判定。";
+                overlay?.Dispose();
+                overlay = null;
                 overlayBytes = null;
             }
 
@@ -384,6 +440,96 @@ internal sealed class Runtime
             }
             Volatile.Write(ref _state, (int)(faulted ? RuntimeState.Faulted : RuntimeState.Ready));
         }
+    }
+
+    /// <summary>依剩餘位元組數換算容量等級：0 正常、1 預警、2 不足；讀不到容量時視為正常。</summary>
+    internal static int StorageLevel(long? freeBytes) =>
+        freeBytes is null ? 0 : freeBytes < StorageCriticalBytes ? 2 : freeBytes < StorageWarningBytes ? 1 : 0;
+
+    /// <summary>未注入讀數時沿用結果存放區維護設定的容量等級；注入讀數時以固定門檻判定。</summary>
+    private int CapacityLevel(long? freeBytes)
+    {
+        if (!_injectedFreeBytes)
+            return _results.Capacity.Level switch
+            {
+                StorageCapacityLevel.Critical => 2,
+                StorageCapacityLevel.Warning => 1,
+                _ => 0
+            };
+        return StorageLevel(freeBytes);
+    }
+
+    /// <summary>容量等級變化時寫入一筆 Alarm 並累計次數；等級不變時不寫入。</summary>
+    private void ReportStorageLevel(int level, long? freeBytes, Guid requestId)
+    {
+        int previous = _spaceLevel;
+        _spaceLevel = level;
+        if (level == previous) return;
+        Interlocked.Increment(ref _spaceAlarms);
+        var alarm = AppLog.For("Alarm", "Runtime", "DISK_SPACE").ForContext("RequestId", requestId)
+            .ForContext("FreeBytes", freeBytes);
+        if (level == 2)
+            alarm.Error("磁碟空間不足（剩餘 {Free}，下限 {Limit} MiB）：不執行檢測、不回報正常成功。",
+                MiB(freeBytes), StorageCriticalBytes / BytesPerMiB);
+        else if (level == 1)
+            alarm.Warning("儲存容量預警（剩餘 {Free}，門檻 {Limit} MiB）。", MiB(freeBytes), StorageWarningBytes / BytesPerMiB);
+        else
+            alarm.Information("磁碟空間恢復至門檻以上（剩餘 {Free}）。", MiB(freeBytes));
+    }
+
+    /// <summary>把剩餘位元組數格式化為不因文化而異的 MiB 文字；讀不到時顯示未知。</summary>
+    private static string MiB(long? freeBytes) => freeBytes is null ? "未知" :
+        (freeBytes.Value / BytesPerMiB).ToString("F0", CultureInfo.InvariantCulture) + " MiB";
+
+    /// <summary>確認綁定快照一致，並在有校正時回傳擁有者需釋放的去畸變影像。</summary>
+    internal static VisionImage? PrepareFrame(PublishedRecipe recipe, VisionImage image, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(recipe);
+        ArgumentNullException.ThrowIfNull(image);
+        if (recipe.Recipe.CalibrationReference is not null || recipe.Calibration is not null)
+        {
+            if (recipe.Calibration is { } resolved)
+                RecipeRepository.ValidateCalibrationIdentity(recipe.Recipe, resolved);
+            return PrepareFrame(recipe.Recipe.CalibrationReference, recipe.Calibration, image, now);
+        }
+        return recipe.Recipe.Calibration?.Undistort(image, now);
+    }
+
+    /// <summary>Apply one proven integer translation to all ordered rectangles; never shift only the first ROI.</summary>
+    internal static InspectionTool TranslateFixture(InspectionTool tool, Point offset, int width, int height)
+    {
+        if (tool.Region is not { } region || tool.Shapes is not null)
+            throw new InvalidDataException("Fixture 需要矩形 ROI。");
+        Roi Shift(Roi value)
+        {
+            var shifted = value with { X = checked(value.X + offset.X), Y = checked(value.Y + offset.Y) };
+            if (!shifted.Fits(width, height))
+                throw new InvalidDataException("Fixture 轉換後 ROI 超出影像範圍。");
+            return shifted;
+        }
+        var shiftedRegion = Shift(region);
+        if (tool.Regions is not { } regions) return tool with { Region = shiftedRegion };
+        if (regions.Count < 2 || regions[0] != region)
+            throw new InvalidDataException("Fixture 的 ROI 清單與首項不一致。");
+        return tool with { Region = shiftedRegion, Regions = regions.Select(Shift).ToArray() };
+    }
+
+    /// <summary>依參照與校正快照是否成對一致，原樣保留或回傳去畸變影像。</summary>
+    internal static VisionImage? PrepareFrame(CalibrationReference? reference, CalibrationVersion? calibration,
+        VisionImage image, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        if (reference is null)
+        {
+            if (calibration is not null)
+                throw new InvalidOperationException("未綁定校正的配方不可攜帶校正快照。");
+            return null;
+        }
+        if (calibration is null)
+            throw new InvalidOperationException("配方已綁定校正，但校正版本尚未解析，禁止執行。");
+        if (calibration.Id != reference.Id || calibration.Version != reference.Version)
+            throw new InvalidOperationException("配方參照與已解析的校正版本不一致。");
+        return calibration.Undistort(image, now);
     }
 
     internal void Recover()

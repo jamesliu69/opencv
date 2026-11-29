@@ -31,7 +31,7 @@ internal sealed partial class OpcUaLoopbackDialog : Form
         ArgumentNullException.ThrowIfNull(runtime);
         if (timeout <= TimeSpan.Zero || timeout > TimeSpan.FromHours(1)) throw new ArgumentOutOfRangeException(nameof(timeout));
         RecipeRepository.VerifySnapshot(recipe, true);
-        _recipe = RecipeRepository.CreatePreview(recipe.Recipe, recipe.GoldenSample) with { IsPublished = true };
+        _recipe = RecipeRepository.CopyPublishedSnapshot(recipe);
         if (_recipe.Hash != recipe.Hash) throw new InvalidDataException("配方快照不符。");
         _journalPath = Path.GetFullPath(journalPath);
         _runtime = runtime;
@@ -40,6 +40,7 @@ internal sealed partial class OpcUaLoopbackDialog : Form
         _audit = audit ?? throw new ArgumentNullException(nameof(audit));
         _actor = actor;
         InitializeComponent();
+        DialogSizing.FitToWorkingArea(this);
         _actorText.Text = actor;
         _recipeText.Text = $"{recipe.Recipe.Product} / {recipe.Recipe.PartNumber} / v{recipe.Recipe.Version}";
         _choose.Click += (_, _) => ChooseFile();

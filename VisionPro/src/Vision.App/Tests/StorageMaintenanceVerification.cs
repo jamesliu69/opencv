@@ -96,6 +96,8 @@ internal static class StorageMaintenanceVerification
             "維護結束狀態未持久化");
         var restarted = new AutoBackupCoordinator(new StorageMaintenanceStore(root), clock);
         Require(!restarted.IsDue, "重啟後成功間隔遺失");
+        clock.Now = now.AddMinutes(-1);
+        Require(restarted.IsDue, "時鐘倒退不得無限延後排程");
         clock.Now = now.AddHours(2);
         Require(restarted.IsDue, "成功間隔到期未觸發");
         // Existing ZIP remains untouched; failure is induced by a lost maintenance boundary.
@@ -110,6 +112,25 @@ internal static class StorageMaintenanceVerification
             Directory.EnumerateFiles(target, "*.zip").Count() == 2, "重試覆寫或未發布唯一 ZIP：" + retry?.Detail);
         var retryInventory = DataRootBackup.Inspect(retry!.ArchivePath, () => true);
         Require(retryInventory.Items.Any(x => x.Path == "Config/AutoBackupStatus.xml"), "歷史狀態未封存");
+        // No automatic retention or partial ZIP: preserve even archive-like user files.
+        string userArchive = Path.Combine(target, "VisionPro-Auto-20200101-000000-user.zip");
+        byte[] userBytes = [1, 2, 3, 4];
+        File.WriteAllBytes(userArchive, userBytes);
+        string blocked = Path.Combine(root, "Config", "ordinary.dat");
+        File.WriteAllText(blocked, "fixture");
+        clock.Now = clock.Now.AddHours(2);
+        using (var file = new FileStream(blocked, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var incomplete = restarted.TryRunDue(() => true, Acquire, () => maintenance, Suspend);
+            Require(incomplete is { Succeeded: false } && incomplete.LastSuccessArchive == retry.ArchivePath &&
+                string.IsNullOrEmpty(incomplete.ArchivePath), "普通檔案無法備份仍發布部分 ZIP");
+        }
+        Require(Directory.EnumerateFiles(target, "*.zip").Count() == 3, "不完整備份發布了 ZIP");
+        clock.Now = clock.Now.AddMinutes(5);
+        var recovered = restarted.TryRunDue(() => true, Acquire, () => maintenance, Suspend);
+        Require(recovered is { Succeeded: true } && Directory.EnumerateFiles(target, "*.zip").Count() == 4 &&
+            File.Exists(result.ArchivePath) && File.Exists(retry.ArchivePath) &&
+            File.ReadAllBytes(userArchive).SequenceEqual(userBytes), "重試後既有備份或客戶檔案遺失");
         store.Save(new(128, 64, false, target, 2, 5));
         Require(!restarted.IsDue, "停用後仍到期");
         File.WriteAllText(Path.Combine(root, "Config", "StorageMaintenance.xml"), "<!DOCTYPE x [<!ENTITY y SYSTEM 'file:///invalid'>]><x>&y;</x>");

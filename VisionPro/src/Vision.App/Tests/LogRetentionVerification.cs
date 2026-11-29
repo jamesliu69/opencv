@@ -151,10 +151,9 @@ internal static class LogRetentionVerification
                 "實際刪除失敗：" + success.Failure);
             Require(!File.Exists(valid) && !File.Exists(roll) && !File.Exists(auditLog) &&
                 retained.All(File.Exists) && File.Exists(locked) && File.Exists(outsideLog) && File.Exists(hardLink), "清理集合不符");
-            var entries = XElement.Load(users).Element("audit")!.Elements("entry").ToArray();
-            Require(entries.Count(e => (string?)e.Attribute("action") == "LogRetentionFile" &&
-                (string?)e.Attribute("outcome") == "Success") == 3 &&
-                entries.Any(e => (string?)e.Attribute("action") == "disable-user"), "正式稽核遺失");
+            AuditRecord[] entries = AuditLog.ReadRecords(Path.Combine(Path.GetDirectoryName(users)!, "Users.audit.log")).ToArray();
+            Require(entries.Count(e => e.Action == "LogRetentionFile" && e.Outcome == "Success") == 3 &&
+                entries.Any(e => e.Action == "disable-user"), "正式稽核遺失");
             File.WriteAllText(Path.Combine(root, "Config", "LogRetention.xml"), "<!DOCTYPE x [<!ENTITY y SYSTEM 'file:///invalid'>]><x>&y;</x>");
             Reject(() => store.Load(), "DTD 未禁止");
         }

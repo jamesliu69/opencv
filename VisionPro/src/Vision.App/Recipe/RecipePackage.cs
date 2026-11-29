@@ -19,7 +19,8 @@ internal sealed class RecipePackage
     private const string RecipeName = "recipe.xml";
     private const int MaxManifestBytes = 8 * 1024 * 1024;
     private const long MaxPackageBytes = 1024L * 1024 * 1024;
-    private const int MaxEntries = 514; // recipe + manifest + 2 entries per distinct model (max 256 tools).
+    private const int MaxEntries = 515; // recipe + manifest + calibration + 2 entries per distinct model (max 256 tools).
+    private const string CalibrationLicense = "校正模型及樣本識別資料（匯出者需確認商用及再散布權利）";
     private readonly RecipeRepository _recipes;
     private readonly AiModelRepository _models;
     private readonly OcrDataRepository? _ocr;
@@ -60,6 +61,12 @@ internal sealed class RecipePackage
                 {
                     byte[] xml = EncodeRecipe(published);
                     AddAuthorized(RecipeName, xml, "配方、基準圖及校正資料（匯出者需確認商用及再散布權利）");
+                    if (published.Recipe.CalibrationReference is { } binding)
+                    {
+                        var calibration = published.Calibration ??
+                            throw new InvalidDataException("套件缺少已解析的外部校正版本。");
+                        AddAuthorized(CalibrationPath(binding), CalibrationRepository.ExportSnapshot(calibration), CalibrationLicense);
+                    }
                     foreach (var model in models)
                     {
                         token.ThrowIfCancellationRequested();
@@ -143,12 +150,18 @@ internal sealed class RecipePackage
         ValidateActor(actor);
         using var package = Open(PackagePath(sourcePath), token);
         // Validate all destination conflicts before changing any repository.
+        var portable = _recipes.PreparePortableDraft(package.Snapshot);
         foreach (var model in package.Models) _models.CheckSnapshotConflict(model);
         foreach (var model in package.OcrModels) RequireOcr().CheckSnapshotConflict(model);
         token.ThrowIfCancellationRequested();
         if (!confirmRights(package.Info with { Resources = package.Info.Resources.ToArray() }))
             throw new OperationCanceledException("未確認套件資源授權及匯入權利。");
         token.ThrowIfCancellationRequested();
+        // The rights dialog may pump messages; recheck all destinations before
+        // committing even the first immutable resource.
+        portable = _recipes.PreparePortableDraft(package.Snapshot);
+        foreach (var model in package.Models) _models.CheckSnapshotConflict(model);
+        foreach (var model in package.OcrModels) RequireOcr().CheckSnapshotConflict(model);
         foreach (var model in package.Models)
         {
             token.ThrowIfCancellationRequested();
@@ -172,7 +185,7 @@ internal sealed class RecipePackage
 
         // Copy only the already validated canonical snapshot into a new draft.
         // Already committed immutable resources may remain if later I/O fails; no cross-directory atomicity.
-        return _recipes.ImportSnapshotAsDraft(package.Snapshot, actor);
+        return _recipes.CopyDraft(portable, package.Snapshot.GoldenSample, actor, portable.Product);
     }
 
     private sealed record ModelReference(Guid Id, int Version, InspectionTool[] Tools);
@@ -219,6 +232,8 @@ internal sealed class RecipePackage
         throw new InvalidOperationException("配方含 OCR 工具，但未設定 OCR 資料儲存庫。");
 
     private static string OcrPrefix(string language, string sha) => $"ocr/{language}/{sha}/";
+    private static string CalibrationPath(CalibrationReference binding) =>
+        $"calibration/{binding.Id:N}/{binding.Version.ToString("D8", CultureInfo.InvariantCulture)}/snapshot.xml";
 
     private static byte[] EncodeRecipe(PublishedRecipe recipe) =>
         RecipeXml.Serialize(new XElement("RecipeEnvelope", new XAttribute("sha256", recipe.Hash),
@@ -234,24 +249,55 @@ internal sealed class RecipePackage
         RecipeRepository.VerifySnapshot(snapshot, production: true);
         if (!data.AsSpan().SequenceEqual(EncodeRecipe(snapshot)))
             throw new InvalidDataException("配方 XML 非 canonical 快照。");
-        // A recomputed XML hash does not prove a valid image. Decode the actual
-        // golden resource and verify reference ROIs before any target write.
+        return snapshot;
+    }
+
+    private static void ValidateImages(PublishedRecipe snapshot)
+    {
+        // A recomputed hash does not prove valid image geometry or a correct calibration plane.
+        var calibration = snapshot.Calibration ?? snapshot.Recipe.Calibration;
+        if (calibration is not null)
+        {
+            RecipeRepository.ValidateCalibrationIdentity(snapshot.Recipe, calibration);
+            if (snapshot.Recipe.Acquisition is { } acquisition &&
+                (acquisition.Width != calibration.Model.Width || acquisition.Height != calibration.Model.Height ||
+                 acquisition.PixelFormat is not (FramePixelFormat.Mono8 or FramePixelFormat.Bgr24)))
+                throw new InvalidDataException("套件取像規格與校正影像尺寸或位元深度不符。");
+        }
         if (snapshot.GoldenSample is { } golden)
         {
             using var image = NativeInspector.Open(golden);
-            if (snapshot.Recipe.Calibration is { } calibration &&
+            if (calibration is not null &&
                 (image.Width != calibration.Model.Width || image.Height != calibration.Model.Height || image.BitDepth != 8))
                 throw new InvalidDataException("套件基準圖與內參校正影像規格不符。");
+            if (snapshot.Recipe.CalibrationReference is not null && snapshot.Recipe.PlanarCalibration is { } planar &&
+                (image.Width != planar.Model.Width || image.Height != planar.Model.Height))
+                throw new InvalidDataException("套件基準圖與平面校正影像尺寸不符。");
             foreach (var tool in snapshot.Recipe.Tools.Where(t => t.Enabled && RecipeRepository.RequiresGolden(t.Kind)))
             {
-                var region = tool.Kind == ToolKind.TemplateLocation ? tool.Template!.ReferenceRegion : tool.Region;
+                var region = tool.Kind switch
+                {
+                    ToolKind.TemplateLocation => tool.Template!.ReferenceRegion,
+                    ToolKind.FeatureLocation => tool.Feature!.ReferenceRegion,
+                    _ => tool.Region
+                };
                 if (region is not null && !region.Fits(image.Width, image.Height))
                     throw new InvalidDataException("套件工具基準檢區超出影像範圍。");
+                if (tool.Kind == ToolKind.GoldenDifference && tool.Regions is { } regions &&
+                    regions.Any(r => !r.Fits(image.Width, image.Height)))
+                    throw new InvalidDataException("套件多 ROI 超出基準圖。");
+                if (tool.Kind == ToolKind.FeatureLocation && image.BitDepth != 8)
+                    throw new InvalidDataException("套件特徵定位需要 8-bit 基準圖。");
+                if (tool.Kind == ToolKind.Registration)
+                    RegistrationRules.ValidateRegion(tool.Region ?? new Roi(0, 0, image.Width, image.Height), tool.Registration!);
+                if (tool.Shapes is { } shapes)
+                {
+                    using var mask = NativeRoiMask.Rasterize(image.Width, image.Height, shapes);
+                }
                 if (tool.Kind == ToolKind.GoldenDifference && tool.Threshold > (image.BitDepth == 16 ? 65535 : 255))
                     throw new InvalidDataException("套件基準差異門檻超過影像位元深度。");
             }
         }
-        return snapshot;
     }
 
     private static XElement ManifestPayload(RecipePackageInfo info) => new("Payload", new XAttribute("format", 1),
@@ -374,6 +420,20 @@ internal sealed class RecipePackage
             var models = new List<AiModelVersion>();
             var ocrModels = new List<OcrDataVersion>();
             var byPath = info.Resources.ToDictionary(r => r.Path, StringComparer.Ordinal);
+            if (snapshot.Recipe.CalibrationReference is { } binding)
+            {
+                string name = CalibrationPath(binding);
+                expected.Add(name);
+                if (!byPath.TryGetValue(name, out var resource))
+                    throw new InvalidDataException("套件缺少配方參照的校正資源。");
+                if (resource.LicenseDeclaration != CalibrationLicense)
+                    throw new InvalidDataException("套件校正資源授權聲明不符。");
+                var calibration = CalibrationRepository.ValidateSnapshot(binding.Id, binding.Version,
+                    ReadEntry(entries[name], CalibrationRepository.MaxDocumentBytes, token));
+                RecipeRepository.ValidateCalibrationIdentity(snapshot.Recipe, calibration);
+                snapshot = snapshot with { Calibration = calibration };
+            }
+            ValidateImages(snapshot);
             foreach (var reference in ModelReferences(snapshot.Recipe))
             {
                 token.ThrowIfCancellationRequested();
@@ -473,6 +533,7 @@ internal sealed class RecipePackage
     {
         if (name == ManifestName) return MaxManifestBytes;
         if (name == RecipeName) return RecipeXml.MaxDocumentBytes;
+        if (name.StartsWith("calibration/", StringComparison.Ordinal)) return CalibrationRepository.MaxDocumentBytes;
         if (name.StartsWith("ocr/", StringComparison.Ordinal))
             return name.EndsWith("/manifest.xml", StringComparison.Ordinal) ?
                 OcrDataRepository.MaximumManifestBytes : OcrDataRepository.MaximumDataBytes;
@@ -490,11 +551,11 @@ internal sealed class RecipePackage
             if (parts[3] == "manifest.xml" || parts[3] == parts[1] + ".traineddata") return;
             throw new InvalidDataException("ZIP OCR 資源名稱無效。");
         }
-        if (parts.Length != 4 || parts[0] != "ai" || !Guid.TryParseExact(parts[1], "N", out Guid id) ||
+        if (parts.Length != 4 || parts[0] is not ("ai" or "calibration") || !Guid.TryParseExact(parts[1], "N", out Guid id) ||
             id == Guid.Empty || parts[1] != id.ToString("N") ||
             !int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out int version) ||
             version <= 0 || parts[2] != version.ToString("D8", CultureInfo.InvariantCulture) ||
-            parts[3] is not ("model.onnx" or "manifest.xml"))
+            (parts[0] == "calibration" ? parts[3] != "snapshot.xml" : parts[3] is not ("model.onnx" or "manifest.xml")))
             throw new InvalidDataException("ZIP 資源路徑不符合固定白名單。");
     }
 

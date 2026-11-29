@@ -1,7 +1,10 @@
+using Microsoft.VisualBasic.FileIO;
+
 namespace VisionPro;
 
 internal static class LogQueryVerification
 {
+    /// <summary>驗證 Log 搜尋、串流計數、查詢、CSV 匯出及取消行為。</summary>
     internal static void Run(string root)
     {
         string dataRoot = Path.Combine(root, "LogQuery");
@@ -21,6 +24,24 @@ internal static class LogQueryVerification
             throw new InvalidOperationException("Log 多行或關鍵字搜尋錯誤。");
         if (LogQuery.Search(dataRoot, "Camera", "", from, from.AddDays(2), 1).Count != 0)
             throw new InvalidOperationException("Log 類型未隔離。");
+        if (LogQuery.Count(dataRoot, "Alarm", "工件", from, from.AddDays(2)) != 4)
+            throw new InvalidOperationException("Log 串流計數錯誤。");
+        var all = LogQuery.Query(dataRoot, "Alarm", "工件", from, from.AddDays(2)).ToArray();
+        if (all.Length != 4 || !all.Any(entry => entry.Text.Contains("工件 A")))
+            throw new InvalidOperationException("Log 串流查詢錯誤。");
+        string csv = Path.Combine(dataRoot, "alarm-export.csv");
+        LogQuery.ExportCsv(csv, dataRoot, "Alarm", "工件", from, from.AddDays(2));
+        using (var parser = new TextFieldParser(csv, System.Text.Encoding.UTF8)
+        {
+            TextFieldType = FieldType.Delimited, HasFieldsEnclosedInQuotes = true, TrimWhiteSpace = false
+        })
+        {
+            parser.SetDelimiters(",");
+            if (parser.ReadFields() is not { Length: 4 } || parser.ReadFields() is not { Length: 4 } ||
+                parser.ReadFields() is not { Length: 4 } || parser.ReadFields() is not { Length: 4 } ||
+                parser.ReadFields() is not { Length: 4 } || !parser.EndOfData)
+                throw new InvalidOperationException("Log CSV 欄位或列數錯誤。");
+        }
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         try { LogQuery.Search(dataRoot, "Alarm", "", from, from.AddDays(2), 1, cancellation.Token); }

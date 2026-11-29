@@ -27,6 +27,7 @@ internal sealed partial class LoopbackDialog : Form
     private bool _revoked;
 
     // audit(action, target, outcome): the caller supplies a closure bound to the current session.
+    /// <summary>建立 TCP 檢測模擬器；驗證傳入的配方快照後固定本次使用的配方、日誌路徑與逾時，並初始化請求識別與操作按鈕。</summary>
     internal LoopbackDialog(string journalPath, PublishedRecipe recipe, Runtime runtime, TimeSpan timeout,
         Func<bool> authorized, Action<string, string, string> audit, string actor)
     {
@@ -36,7 +37,7 @@ internal sealed partial class LoopbackDialog : Form
         if (timeout <= TimeSpan.Zero || timeout > TimeSpan.FromHours(1))
             throw new ArgumentOutOfRangeException(nameof(timeout));
         RecipeRepository.VerifySnapshot(recipe, true);
-        _recipe = RecipeRepository.CreatePreview(recipe.Recipe, recipe.GoldenSample) with { IsPublished = true };
+        _recipe = RecipeRepository.CopyPublishedSnapshot(recipe);
         if (!string.Equals(recipe.Hash, _recipe.Hash, StringComparison.Ordinal))
             throw new InvalidDataException("配方快照於建立模擬器時變更。");
         _journalPath = journalPath;
@@ -68,6 +69,7 @@ internal sealed partial class LoopbackDialog : Form
                 RevokeAndStop();
         };
         UpdateControls();
+        DialogSizing.FitToWorkingArea(this);
     }
 
     private void Browse()

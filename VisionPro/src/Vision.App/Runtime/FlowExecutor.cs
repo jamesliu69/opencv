@@ -40,7 +40,7 @@ internal static class FlowExecutor
     internal static async Task<Output> RunAsync(Recipe recipe, VisionImage candidate, VisionImage? reference,
         List<ToolResult> rows, bool render, Guid? renderToolId, AiModelRepository? models,
         OcrDataRepository? ocr, string serial, string lot, CancellationToken deadlineToken,
-        Action checkBoundary, Action<ToolResult> report)
+        Action checkBoundary, Action<ToolResult> report, CalibrationVersion? calibration = null)
     {
         FlowRules.Validate(recipe, false);
         int parallelism = recipe.FlowParallelism!.Value;
@@ -180,11 +180,7 @@ internal static class FlowExecutor
                 {
                     var offset = completed[node.FixtureInput!.Value].Fixture ??
                         throw new InvalidDataException("DAG Fixture 未建立有效平移。");
-                    var roi = tool.Region!;
-                    var shifted = roi with { X = checked(roi.X + offset.X), Y = checked(roi.Y + offset.Y) };
-                    if (!shifted.Fits(source.Width, source.Height))
-                        throw new InvalidDataException("Fixture 轉換後 ROI 超出影像範圍。");
-                    effective = tool with { Region = shifted };
+                    effective = Runtime.TranslateFixture(tool, offset, source.Width, source.Height);
                 }
                 bool renderStep = render && (!renderToolId.HasValue || renderToolId == tool.Id);
                 bool processed = input is not null || tool.Kind == ToolKind.Preprocess;
@@ -198,7 +194,7 @@ internal static class FlowExecutor
                         renderStep ? NativeInspector.Preview(stage) : null);
                 }
                 else native = ToolExecutor.Execute(source, sourceReference, effective, renderStep,
-                    models, deadlineToken, recipe.PlanarCalibration, ocr, serial, lot);
+                    models, deadlineToken, recipe.PlanarCalibration, ocr, serial, lot, calibration: calibration);
                 if (native.FixtureOffset.HasValue &&
                     (!native.Passed || tool.Template?.EstablishFixture != true ||
                      tool.Template.Pattern is { IsTranslationOnly: false }))
@@ -209,12 +205,15 @@ internal static class FlowExecutor
                     display = NativePixelAccess.Retain(stage ?? source);
                 var result = new NodeOutput
                 {
-                    Result = new ToolResult(tool.Id, tool.Name, native.Passed ? InspectionStatus.OK : InspectionStatus.NG,
+                    Result = new ToolResult(tool.Id, tool.Name, native.StatusOverride ??
+                        (native.Passed ? InspectionStatus.OK : InspectionStatus.NG),
                         watch.Elapsed.TotalMilliseconds, native.Note, native.Findings)
                     {
                         Measurements = native.Measurements, Codes = native.Codes, AiObjects = native.AiObjects,
                         Barcodes = native.Barcodes, Ocr = native.Ocr, ToolVersion = ToolExecutor.Version(tool)
                     },
+                    Failure = native.StatusOverride == InspectionStatus.ERROR
+                        ? new InvalidDataException(native.Note) : null,
                     Stage = stage, Reference = stageReference, Fixture = native.FixtureOffset,
                     Overlay = native.Overlay, Display = display, Processed = processed
                 };

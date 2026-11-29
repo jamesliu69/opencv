@@ -331,14 +331,36 @@ internal sealed partial class ResultRepository
         }
     }
 
+    /// <summary>載入結果 Record 與 Manifest，容忍有明確 pruned 標記的影像缺檔。</summary>
     private static ResultFileCodec.Stored Load(string directory, bool verifyAll = false)
     {
         var manifest = ResultFileCodec.ReadXml(Path.Combine(directory, "Manifest.xml"));
         if (manifest.Name != "Manifest" || (string?)manifest.Attribute("format") != "1")
             throw new InvalidDataException("檢測 Manifest 無效。");
-        var files = manifest.Elements("File").ToDictionary(
+        var fileElements = manifest.Elements("File").ToDictionary(
             f => (string?)f.Attribute("name") ?? throw new InvalidDataException("Manifest 缺少檔名。"),
-            f => (string?)f.Attribute("sha256") ?? throw new InvalidDataException("Manifest 缺少 SHA-256。"), StringComparer.Ordinal);
+            f => f, StringComparer.Ordinal);
+        var files = fileElements.ToDictionary(
+            f => f.Key,
+            f => (string?)f.Value.Attribute("sha256") ?? throw new InvalidDataException("Manifest 缺少 SHA-256。"),
+            StringComparer.Ordinal);
+        var pruned = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var pair in fileElements)
+        {
+            string? marker = (string?)pair.Value.Attribute("pruned");
+            string? prunedAt = (string?)pair.Value.Attribute("prunedAt");
+            if (marker is not null && marker is not ("true" or "false"))
+                throw new InvalidDataException("檢測 Manifest 的 pruned 標記無效。");
+            if (marker == "true")
+            {
+                if (!DateTimeOffset.TryParseExact(prunedAt, "O", CultureInfo.InvariantCulture,
+                        DateTimeStyles.RoundtripKind, out DateTimeOffset timestamp) || timestamp.Offset != TimeSpan.Zero)
+                    throw new InvalidDataException("檢測 Manifest 的 prunedAt 時間無效。");
+                pruned.Add(pair.Key);
+            }
+            else if (prunedAt is not null)
+                throw new InvalidDataException("檢測 Manifest 未標記 pruned 卻含有 prunedAt。");
+        }
         if (!files.TryGetValue("Record.xml", out string? hash) ||
             ResultFileCodec.HashFile(Path.Combine(directory, "Record.xml")) != hash)
             throw new InvalidDataException("檢測紀錄完整性檢查失敗。");
@@ -348,6 +370,10 @@ internal sealed partial class ResultRepository
             (stored.SourceFile is null) != string.IsNullOrEmpty(stored.Record.SourceHash) ||
             (stored.Record.Status is InspectionStatus.OK or InspectionStatus.NG && stored.SourceFile is null))
             throw new InvalidDataException("影像紀錄欄位不一致。");
+        if (pruned.Count != 0 && stored.Record.Status is not (InspectionStatus.OK or InspectionStatus.NG))
+            throw new InvalidDataException("異常／未檢測紀錄不得標記 pruned。");
+        if (pruned.Any(name => name != stored.SourceFile && name != stored.OverlayFile))
+            throw new InvalidDataException("檢測 Manifest 只能標記來源影像或疊圖為 pruned。");
         var expected = new HashSet<string>(["Record.xml", "Inspection.csv", "Measurements.csv"], StringComparer.Ordinal);
         if (stored.SourceFile is not null) expected.Add(stored.SourceFile);
         if (stored.OverlayFile is not null) expected.Add(stored.OverlayFile);
@@ -357,6 +383,8 @@ internal sealed partial class ResultRepository
             throw new InvalidDataException("檢測 Manifest 與影像雜湊不一致。");
         if (verifyAll)
         {
+            // 只有已明確標記的歷史 pruned 影像允許缺檔；
+            // 仍存在的原檔或 ZIP 一律驗證原始雜湊，不能忽略損壞。
             var physical = new HashSet<string>(StringComparer.Ordinal) { "Manifest.xml" };
             foreach (string name in expected)
             {
@@ -367,7 +395,8 @@ internal sealed partial class ResultRepository
             }
             if (!physical.SetEquals(Directory.EnumerateFileSystemEntries(directory).Select(Path.GetFileName)!))
                 throw new InvalidDataException("檢測資料檔案缺少或多出。");
-            foreach (var pair in files)
+            foreach (var pair in files.Where(pair => !pruned.Contains(pair.Key) ||
+                physical.Contains(pair.Key) || physical.Contains(pair.Key + RetainedArtifact.Suffix)))
                 if ((RetainedArtifact.IsArchivable(pair.Key)
                         ? RetainedArtifact.Inspect(Path.Combine(directory, pair.Key), pair.Value).Sha256
                         : ResultFileCodec.HashFile(Path.Combine(directory, pair.Key))) != pair.Value)
@@ -476,6 +505,25 @@ internal sealed partial class ResultRepository
         }
     }
 
+    /// <summary>在結果儲存鎖內讀取完整篩選快照，供需載入外部規格的品質分析使用。</summary>
+    internal IReadOnlyList<InspectionRecord> ReadQualitySnapshot(Filter filter, CancellationToken token = default)
+    {
+        lock (_gate)
+        using (AcquireLock())
+        {
+            RequireLayout();
+            RecoverPending();
+            var records = new List<InspectionRecord>();
+            foreach (var stored in Enumerate(filter, token, lockHeld: true))
+            {
+                if (records.Count == int.MaxValue)
+                    throw new InvalidDataException("篩選結果超過目前品質分析可保留的記憶體索引範圍。");
+                records.Add(stored.Record);
+            }
+            return records.AsReadOnly();
+        }
+    }
+
     internal IReadOnlyList<InspectionRecord> Query(Filter filter, int limit = 200, int offset = 0, CancellationToken token = default)
     {
         if (limit is < 1 or > 100000) throw new ArgumentOutOfRangeException(nameof(limit));
@@ -493,6 +541,7 @@ internal sealed partial class ResultRepository
 
     internal byte[]? ReadSource(Guid requestId) => ReadBlob(requestId, false);
     internal byte[]? ReadOverlay(Guid requestId) => ReadBlob(requestId, true);
+    /// <summary>依 RequestId 讀取已驗證的原始或封存影像；歷史 pruned 且確實無資料時回傳 null。</summary>
     private byte[]? ReadBlob(Guid requestId, bool overlay)
     {
         RequireLayout();
@@ -501,39 +550,25 @@ internal sealed partial class ResultRepository
         var s = LoadCommitted(path);
         string? name = overlay ? s.OverlayFile : s.SourceFile;
         if (name is null) return null;
-        byte[] data = overlay ? File.ReadAllBytes(Path.Combine(path, name)) :
+        string logical = Path.Combine(path, name);
+        if (IsHistoricalPruned(path, name) && !RetainedArtifact.Exists(logical))
+            return null;
+        byte[] data = overlay ? RetainedArtifact.ReadBytes(Path.Combine(path, name), s.OverlayHash) :
             RetainedArtifact.ReadBytes(Path.Combine(path, name), s.Record.SourceHash);
         if (ResultFileCodec.Hash(data) != (overlay ? s.OverlayHash : s.Record.SourceHash))
             throw new InvalidDataException("檢測影像完整性檢查失敗。");
         return data;
     }
 
-    internal void ExportCsv(string path, Filter? filter = null)
-    {
-        path = Path.GetFullPath(path);
-        if (!string.Equals(Path.GetExtension(path), ".csv", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("報表副檔名必須為 CSV。");
-        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            using (var writer = new StreamWriter(stream, new UTF8Encoding(true), leaveOpen: true))
-            {
-                writer.WriteLine(ResultFileCodec.InspectionHeader + ",ToolMeasurements");
-                foreach (var s in Enumerate(filter ?? new Filter()))
-                {
-                    writer.Write(ResultFileCodec.InspectionRow(s, Relative(s.Record)));
-                    writer.Write(',');
-                    writer.WriteLine(ResultFileCodec.Csv(string.Join("; ", s.Record.Tools.SelectMany(t =>
-                        (t.Measurements ?? []).Select(m => $"{t.Name}: {m.Name}={m.Value.ToString("R", CultureInfo.InvariantCulture)} {m.Unit}")))));
-                }
-                writer.Flush();
-                stream.Flush(true);
-            }
-            RetryFileMutation(() => File.Move(temporary, path, false));
-        }
-        finally { if (File.Exists(temporary)) RetryFileMutation(() => File.Delete(temporary)); }
-    }
+    private static bool IsHistoricalPruned(string directory, string name) =>
+        (string?)ResultFileCodec.ReadXml(Path.Combine(directory, "Manifest.xml"))
+            .Elements("File").Single(file =>
+                string.Equals((string?)file.Attribute("name"), name, StringComparison.Ordinal))
+            .Attribute("pruned") == "true";
+
+    /// <summary>匯出符合條件的結果 CSV。</summary>
+    internal void ExportCsv(string path, Filter? filter = null) =>
+        ExportCsv(path, filter, CancellationToken.None);
 
     internal void CheckHealth()
     {
@@ -697,6 +732,8 @@ internal sealed partial class ResultRepository
                         string reason = !forArchive && status is not (InspectionStatus.OK or InspectionStatus.NG) ? "異常／未檢測紀錄，永久保留" :
                             protectedIds.Contains(r.RequestId) ? "使用者指定保護" :
                             !forArchive && (files.Any(f => f.EndsWith(RetainedArtifact.Suffix, StringComparison.Ordinal)) ||
+                                ResultFileCodec.ReadXml(Path.Combine(record, "Manifest.xml")).Elements("File")
+                                    .Any(f => (string?)f.Attribute("pruned") == "true") ||
                                 DayIsSealed(day)) ? "個別資料已封存，禁止整筆清除" :
                             cutoff is null ? "此狀態已停用清除" :
                             r.Timestamp >= cutoff.Value ? "未達保留期限" :
@@ -800,6 +837,10 @@ internal sealed partial class ResultRepository
         RequireMutableDay(day);
         if (files.Any(f => f.EndsWith(RetainedArtifact.Suffix, StringComparison.Ordinal)))
             throw new InvalidDataException("已封存資料不可執行整筆清除復原。");
+        string manifestPath = Path.Combine(holding, "Manifest.xml");
+        if (File.Exists(manifestPath) && ResultFileCodec.ReadXml(manifestPath).Elements("File")
+            .Any(f => (string?)f.Attribute("pruned") == "true"))
+            throw new InvalidDataException("歷史已修剪資料不可執行整筆清除復原。");
         if (status is not ("OK" or "NG") || Directory.Exists(source))
             throw new InvalidDataException("清除復原來源與索引不一致。");
         if (!tombstoned)

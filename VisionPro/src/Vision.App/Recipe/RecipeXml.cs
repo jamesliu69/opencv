@@ -4,26 +4,36 @@ using System.Xml.Linq;
 
 namespace VisionPro;
 
-/// <summary>定義配方 XML v1 的固定欄位順序及 UTF-8 標準化格式。</summary>
+/// <summary>定義配方 XML v1/v2 的固定欄位順序及 UTF-8 標準化格式。</summary>
 internal static class RecipeXml
 {
     internal const long MaxDocumentBytes = 240L * 1024 * 1024;
     private const int SchemaVersion = 1;
+    /// <summary>包含多 ROI 工具清單時使用的 Recipe payload schema 版本。</summary>
+    private const int MultiRoiSchemaVersion = 2;
 
-    internal static XElement CreatePayload(Recipe recipe, byte[]? golden) =>
-        new("Payload", new XAttribute("schemaVersion", SchemaVersion),
+    /// <summary>依固定欄位順序建立 v1 單 ROI 或 v2 多 ROI 的配方 payload。</summary>
+    internal static XElement CreatePayload(Recipe recipe, byte[]? golden)
+    {
+        int schemaVersion = recipe.Tools.Any(tool => tool.Regions is { Count: > 1 })
+            ? MultiRoiSchemaVersion : SchemaVersion;
+        return new XElement("Payload", new XAttribute("schemaVersion", schemaVersion),
             new XElement("Recipe",
                 new XElement("Id", recipe.Id),
                 new XElement("Version", recipe.Version),
                 new XElement("Product", recipe.Product),
                 new XElement("PartNumber", recipe.PartNumber),
+                recipe.CalibrationReference is not { } calibration ? null :
+                    new XElement("Calibration", new XAttribute("id", calibration.Id), new XAttribute("version", calibration.Version),
+                        recipe.Calibration is null ? null : CalibrationRepository.Payload(recipe.Calibration)),
                 recipe.CreatedBy is null ? null : new XElement("CreatedBy", recipe.CreatedBy),
                 recipe.CreatedAt is null ? null : new XElement("CreatedAt", XmlConvert.ToString(recipe.CreatedAt.Value)),
                 recipe.ModifiedBy is null ? null : new XElement("ModifiedBy", recipe.ModifiedBy),
                 recipe.ModifiedAt is null ? null : new XElement("ModifiedAt", XmlConvert.ToString(recipe.ModifiedAt.Value)),
                 recipe.PublishedBy is null ? null : new XElement("PublishedBy", recipe.PublishedBy),
                 recipe.PublishedAt is null ? null : new XElement("PublishedAt", XmlConvert.ToString(recipe.PublishedAt.Value)),
-                recipe.Calibration is null ? null : new XElement("Calibration", CalibrationRepository.Payload(recipe.Calibration)),
+                recipe.CalibrationReference is not null || recipe.Calibration is null ? null :
+                    new XElement("Calibration", CalibrationRepository.Payload(recipe.Calibration)),
                 recipe.PlanarCalibration is null ? null : new XElement("PlanarCalibration",
                     PlanarCalibrationRepository.Payload(recipe.PlanarCalibration)),
                 recipe.Acquisition is not { } acquisition ? null : new XElement("Acquisition",
@@ -35,18 +45,22 @@ internal static class RecipeXml
                 recipe.FlowParallelism is { } parallelism ? new XElement("FlowParallelism", parallelism) : null,
                 new XElement("Tools", recipe.Tools.Select(WriteTool))),
             golden is null ? null : new XElement("GoldenSample", Convert.ToBase64String(golden)));
+    }
 
     private static XElement WriteRoi(string name, Roi roi) =>
         new(name, new XElement("X", roi.X), new XElement("Y", roi.Y),
             new XElement("Width", roi.Width), new XElement("Height", roi.Height));
 
+    /// <summary>依 ROI 數量寫出原有 Region 或 v2 Regions 清單及工具參數。</summary>
     private static XElement WriteTool(InspectionTool tool) =>
-        new("Tool",
+        new XElement("Tool",
             new XElement("Id", tool.Id),
             new XElement("Name", tool.Name),
             new XElement("Kind", tool.Kind),
             new XElement("Enabled", tool.Enabled),
-            tool.Region is null ? null : WriteRoi("Region", tool.Region),
+            tool.Regions is { Count: > 1 } regions
+                ? new XElement("Regions", regions.Select(region => WriteRoi("Region", region)))
+                : tool.Region is null ? null : WriteRoi("Region", tool.Region),
             tool.Shapes is null ? null : new XElement("Shapes", tool.Shapes.Select(WriteShape)),
             new XElement("Threshold", tool.Threshold),
             new XElement("MinArea", tool.MinArea),
@@ -183,25 +197,54 @@ internal static class RecipeXml
         }
     }
 
+    /// <summary>讀取 v1/v2 payload，並保留有序 ROI、校正參照與基準圖。</summary>
     internal static (Recipe Recipe, byte[]? GoldenSample) ParsePayload(XElement payload)
     {
         try
         {
-            if (payload.Name != "Payload" || (int?)payload.Attribute("schemaVersion") != SchemaVersion)
+            int schemaVersion = (int?)payload.Attribute("schemaVersion") ?? 0;
+            if (payload.Name != "Payload" || schemaVersion is not (SchemaVersion or MultiRoiSchemaVersion))
                 throw new InvalidDataException("配方 XML Schema 版本不符。");
             var r = Required(payload, "Recipe");
-            var tools = Required(r, "Tools").Elements("Tool").Take(257).Select(ReadTool).ToArray();
+            var tools = Required(r, "Tools").Elements("Tool").Take(257)
+                .Select(tool => ReadTool(tool, schemaVersion)).ToArray();
+            if (schemaVersion == MultiRoiSchemaVersion &&
+                !tools.Any(tool => tool.Regions is { Count: > 1 }))
+                throw new InvalidDataException("配方 XML v2 必須包含多 ROI 工具。");
+            var calibration = r.Element("Calibration");
+            CalibrationReference? calibrationReference = null;
+            CalibrationVersion? embeddedCalibration = null;
+            if (calibration is not null)
+            {
+                if (r.Elements("Calibration").Count() != 1)
+                    throw new InvalidDataException("配方不可包含多個校正節點。");
+                var id = calibration.Attribute("id");
+                var version = calibration.Attribute("version");
+                var embedded = calibration.Element("Payload");
+                if ((id is null) != (version is null) ||
+                    calibration.Attributes().Count() != (id is null ? 0 : 2) ||
+                    calibration.Elements().Count() != (embedded is null ? 0 : 1) ||
+                    (id is null && embedded is null))
+                    throw new InvalidDataException("配方校正必須包含完整 id/version 參照、內嵌 Payload 或一致的兩者。");
+                if (id is not null && version is not null)
+                    calibrationReference = new CalibrationReference((Guid)id, (int)version);
+                if (embedded is not null)
+                    embeddedCalibration = CalibrationRepository.Parse(embedded);
+                if (calibrationReference is { } binding && embeddedCalibration is { } inner &&
+                    (binding.Id != inner.Id || binding.Version != inner.Version))
+                    throw new InvalidDataException("內嵌校正與參照識別碼或版本不一致。");
+            }
             var recipe = new Recipe((Guid)Required(r, "Id"), (int)Required(r, "Version"),
                 (string)Required(r, "Product"), (string)Required(r, "PartNumber"), tools)
             {
+                CalibrationReference = calibrationReference,
                 CreatedBy = (string?)r.Element("CreatedBy"),
                 CreatedAt = (DateTimeOffset?)r.Element("CreatedAt"),
                 ModifiedBy = (string?)r.Element("ModifiedBy"),
                 ModifiedAt = (DateTimeOffset?)r.Element("ModifiedAt"),
                 PublishedBy = (string?)r.Element("PublishedBy"),
                 PublishedAt = (DateTimeOffset?)r.Element("PublishedAt"),
-                Calibration = r.Element("Calibration") is { } calibration
-                    ? CalibrationRepository.Parse(Required(calibration, "Payload")) : null,
+                Calibration = embeddedCalibration,
                 PlanarCalibration = r.Element("PlanarCalibration") is { } planar
                     ? PlanarCalibrationRepository.Parse(Required(planar, "Payload")) : null,
                 Acquisition = r.Element("Acquisition") is { } acquisition ? new AcquisitionRequirement(
@@ -240,25 +283,45 @@ internal static class RecipeXml
                 .Select(p => new RoiVertex((double)Required(p, "X"), (double)Required(p, "Y"))).ToArray())
         { Locked = (bool)Required(shape, "Locked") };
 
-    private static InspectionTool ReadTool(XElement t)
+    /// <summary>讀取單一工具並拒絕錯誤版本或同時存在的單 ROI／多 ROI 節點。</summary>
+    private static InspectionTool ReadTool(XElement t, int schemaVersion)
     {
         var q = t.Element("Quality");
         var qr = t.Element("Qr");
         var template = t.Element("Template");
         var c = t.Element("Caliper");
+        var regionElement = t.Element("Region");
+        var regionsElement = t.Element("Regions");
+        if (t.Element("Shapes") is not null && (regionElement is not null || regionsElement is not null))
+            throw new InvalidDataException("工具不可同時包含幾何 Shapes 與矩形 ROI。");
+        if (regionElement is not null && regionsElement is not null)
+            throw new InvalidDataException("工具不可同時包含 Region 與 Regions。");
+        if (schemaVersion == SchemaVersion && regionsElement is not null)
+            throw new InvalidDataException("配方 XML v1 不支援 Regions。");
+        Roi[]? regions = null;
+        if (regionsElement is not null)
+        {
+            regions = regionsElement.Elements("Region").Take(65).Select(ReadRoi).ToArray();
+            if (regions.Length is < 2 or > 64 || regionsElement.Elements().Count() != regions.Length)
+                throw new InvalidDataException("Regions 必須包含 2 至 64 個 Region。");
+        }
+        Roi? region = regionElement is null
+            ? regions is { Length: > 0 } ? regions[0] : null
+            : ReadRoi(regionElement);
         var a = t.Element("Advanced");
         var p = t.Element("Preprocessing");
         var ai = t.Element("Ai");
         var barcode = t.Element("Barcode");
         var ocr = t.Element("Ocr");
         return new InspectionTool((Guid)Required(t, "Id"), (string)Required(t, "Name"), ReadEnum<ToolKind>(t, "Kind"),
-            (bool)Required(t, "Enabled"), t.Element("Region") is { } region ? ReadRoi(region) : null,
+            (bool)Required(t, "Enabled"), region,
             (int)Required(t, "Threshold"), (int)Required(t, "MinArea"), (int)Required(t, "MinCount"),
             (int)Required(t, "MaxCount"), (int)Required(t, "MaxItemArea"), ReadEnum<AlignmentMode>(t, "Alignment"),
             ReadEnum<Morphology>(t, "Morphology"), (int)Required(t, "KernelSize"))
         {
             UseFixture = (bool?)t.Element("UseFixture") ?? false,
             Shapes = t.Element("Shapes")?.Elements("Shape").Take(NativeRoiMask.MaximumShapes + 1).Select(ReadShape).ToArray(),
+            Regions = regions,
             Quality = q is null ? null : new QualityLimits((int)Required(q, "BitDepth"),
                 (double)Required(q, "MinMean"), (double)Required(q, "MaxMean"), (double)Required(q, "MinStdDev"),
                 (double)Required(q, "MinLaplacianVariance")),

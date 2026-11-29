@@ -20,6 +20,15 @@
   <data name="_nameLabel.Text" xml:space="preserve"><value>校正名稱</value></data>
   <data name="_daysLabel.Text" xml:space="preserve"><value>有效天數</value></data>
   <data name="_rmsLimitLabel.Text" xml:space="preserve"><value>RMS 上限 (px)</value></data>
+  <data name="_knownLengthLabel.Text" xml:space="preserve"><value>標件長度 (mm)</value></data>
+  <data name="_measuredPixelsLabel.Text" xml:space="preserve"><value>實測長度 (px)</value></data>
+  <data name="_scaleNoteLabel.Text" xml:space="preserve"><value>尺度備註</value></data>
+  <data name="_originXLabel.Text" xml:space="preserve"><value>治具原點 X (px)</value></data>
+  <data name="_originYLabel.Text" xml:space="preserve"><value>治具原點 Y (px)</value></data>
+  <data name="_fixtureNoteLabel.Text" xml:space="preserve"><value>治具備註</value></data>
+  <data name="_fileColumn.HeaderText" xml:space="preserve"><value>影像</value></data>
+  <data name="_cornerColumn.HeaderText" xml:space="preserve"><value>角點</value></data>
+  <data name="_errorColumn.HeaderText" xml:space="preserve"><value>RMS (px)</value></data>
   <data name="_newVersion.Text" xml:space="preserve"><value>新增至選定版本</value></data>
   <data name="_publish.Text" xml:space="preserve"><value>發布校正</value></data>
   <data name="_corners.Text" xml:space="preserve"><value>顯示選定影像角點</value></data>
@@ -29,6 +38,6 @@
   <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
   <data name="_apply.Text" xml:space="preserve"><value>套用至目前 Recipe</value></data>
   <data name="_detach.Text" xml:space="preserve"><value>解除 Recipe 校正</value></data>
-  <data name="_hint.Text" xml:space="preserve"><value>棋盤／ChArUco 填內角數（ChArUco 格數為內角數 +1）；圓點填中心數，黑點白底。非對稱圓點格距 d：同列 2d、相鄰列 y 間距 d。ChArUco 使用 OpenCV 4.6+ 版型，需完整板。影像須同尺寸 8-bit；RMS 不等於實物精度。</value></data>
+  <data name="_hint.Text" xml:space="preserve"><value>棋盤／ChArUco 填內角數（ChArUco 格數為內角數 +1）；圓點填中心數，黑點白底。非對稱圓點格距 d：同列 2d、相鄰列 y 間距 d。ChArUco 使用 OpenCV 4.6+ 版型，需完整板。影像須同尺寸 8-bit；RMS 不等於實物精度。標件尺度與治具原點可留空；座標 X 向右、Y 向下。</value></data>
   <data name="$this.Text" xml:space="preserve"><value>VisionPro | 離線相機校正</value></data>
 </root>

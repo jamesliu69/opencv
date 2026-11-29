@@ -32,6 +32,7 @@ internal sealed partial class PlanarCalibrationDialog : Form
         _id=calibrationId ?? Guid.NewGuid();
         _authorized=authorized ?? (() => true);
         InitializeComponent();
+        DialogSizing.FitToWorkingArea(this);
         _context.Text = $"影像：{width} × {height} px ｜ 平面：{(plane == PlanarImagePlane.Raw ? "原始影像（配置由工程師確認）" : "去畸變影像（綁定內參 SHA-256）")}";
         _identity.Text = planeIdentity;
         _identity.ReadOnly = plane == PlanarImagePlane.Undistorted;

@@ -23,19 +23,21 @@ internal static class ResultFileCodec
         return Convert.ToHexString(SHA256.HashData(stream));
     }
 
-    internal static void WriteFile(string path, byte[] bytes)
+    /// <summary>以新檔案寫入位元組，並依呼叫端指定是否要求落盤。</summary>
+    internal static void WriteFile(string path, byte[] bytes, bool flushToDisk = true)
     {
         using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         stream.Write(bytes);
-        stream.Flush(true);
+        stream.Flush(flushToDisk);
     }
 
-    internal static void WriteXml(string path, XElement root)
+    /// <summary>使用正式 XML 編碼器建立新檔，並依呼叫端指定是否要求落盤。</summary>
+    internal static void WriteXml(string path, XElement root, bool flushToDisk = true)
     {
         using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         using (var writer = XmlWriter.Create(stream, new XmlWriterSettings { Encoding = Utf8, Indent = true, CloseOutput = false, NewLineHandling = NewLineHandling.Entitize }))
             root.Save(writer);
-        stream.Flush(true);
+        stream.Flush(flushToDisk);
     }
 
     internal static XElement ReadXml(string path)

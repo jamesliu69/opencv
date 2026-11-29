@@ -14,6 +14,7 @@ internal sealed partial class CameraDialog : Form
         _store = new CameraSettingsStore(dataRoot);
         _authorized = authorized ?? throw new ArgumentNullException(nameof(authorized));
         InitializeComponent();
+        DialogSizing.FitToWorkingArea(this);
         _loading = true;
         _mode.Items.AddRange(["離線單檔模擬器", "離線資料夾 Replay 模擬器", "Windows 相機（連續串流預覽）"]);
         _mode.SelectedIndex = 0;

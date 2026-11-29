@@ -15,19 +15,19 @@
 | 9 設定便利 | 草稿、版本比較、複製工具、Undo/Redo、預覽、合法欄位檢查 | 真實使用者驗收 |
 | 10 新手精靈 | 規則式良／不良樣本輔助設定、獨立驗證、草稿 | 非 AI 訓練；新手 10 分鐘 NOT_RUN |
 | 11 影像控件 | 原始 DN、像素/世界座標、放大、fit/1:1、十字線、overlay、8 ROI 形狀、群組移動、鎖定、Undo/Redo | 原始影像與幾何變換平面不可混淆；物理量測另驗 |
-| 12 流程編輯 | 線性/DAG、有界平行、條件分支、資料依賴、封閉子流程模板、單工具/逐步預覽 | 多相機同步實機未驗；離線群組為獨立工作流（依最後測試矩陣） |
+| 12 流程編輯 | 線性/DAG、有界平行、條件分支、資料依賴、封閉子流程模板、單工具/逐步預覽 | 離線多相機群組已通過原子提交／完整備份回歸；多相機同步實機未驗 |
 | 13 工具庫 | 見下方分項；原生真值測試、Recipe/Runtime/疊圖/量測 | 每類實際瑕疵須經適用光學及客戶樣本驗收 |
 | 14 校正 | Checkerboard、ChArUco、圓點、內參及平面校正、版本/有效期/重投影、世界座標、校正域、標準件數值驗證 | 只在合法平面和校正域有效；MSA/Gauge R&R/真實標準件 BLOCKED |
 | 15 AI | ONNX Runtime CPU 分類、偵測、語意分割、異常；版本、NMS、疊圖、獨立真值評估與框標註/遮罩匯入 | 實例分割待最新實作與證據；OpenCV DNN、AI OCR、適用 GPU、客戶授權模型/精度未驗；無模型訓練宣稱 |
 | 16 相機 | file/folder/replay 模擬、統一設定/Frame metadata、Windows preview | **BLOCKED**：實際工業相機、SDK、觸發/重連/控制能力須有合法可用設備與授權；不可假裝接入品牌 |
 | 17 Runtime | 單工件 gate、Ready/Paused/Faulted、逾時/取消/drain/復原、身份及 hash、DAG；已發布配方 | native 不強制中斷；工控安全與硬即時獨立 |
-| 18 通訊 | TCP wire、Modbus TCP 本機交握、Serial 模擬、MES HTTP durable outbox、ACK/去重/重送 | OPC UA 依最新證據；實際 PLC/MES、現場信號映射與安全條件 BLOCKED |
+| 18 通訊 | TCP wire、Modbus TCP 本機交握、Serial 模擬、MES HTTP durable outbox、OPC UA localhost 真實交握、持久化 ACK/去重/重送 | 實際 PLC/MES、現場信號映射、安全憑證及安全條件 BLOCKED |
 | 19 禁止資料庫 | 無 DB runtime／ORM；產品資料 XML/TXT/CSV、影像、ZIP | 不導入資料庫 |
 | 20 資料目錄 | ProgramData 獨立、ABI2 layout2、配置、Recipe、校正、模型、歷史、Log、Recovery | 正式 ACL、實際磁碟故障與清理需驗收 |
-| 21 Recipe | Draft/Publish、不可變版本/hash、資源包、比較、還原為新草稿、自動草稿衝突、取像與光源宣告 | 無舊格式自動遷移 |
+| 21 Recipe | Draft/Publish、不可變版本/hash、含 AI/OCR/校正資源包、比較、還原為新草稿、自動草稿衝突、取像與光源宣告 | 無舊格式自動遷移 |
 | 22 結果完整性 | 工件/Frame/Trigger/Request、Recipe version/hash、Record/Manifest、CSV、影像、原子交易/復原 | 強制掉電、百萬筆、實機錯配 NOT_RUN/BLOCKED |
 | 23 Log | 分類滾動 TXT、搜尋/有界讀取、稽核、失敗計數、管理員保留 | 真實長期增長、異常 OS 與診斷能力驗收 |
-| 24 History | 篩選/分頁、結果、原圖、疊圖、歷史配方、重檢、事件時間軸 | 非量產重檢、不覆寫紀錄；大規模資料驗收 |
+| 24 History | 篩選/串流分頁、結果、原圖、疊圖、歷史配方、重檢、事件時間軸 | 非量產重檢、不覆寫紀錄；過期校正與已裁切且無原圖的歷史可回顧，不可重檢；大規模資料驗收 |
 | 25 品質 | 日良率、NG Pareto、量測摘要、SPC 規格/分組、Cp/Cpk/Pp/Ppk、CSV | 規格缺失或樣本不足不產假數值；客戶分布、MSA、節拍另驗 |
 | 26 保留及備份 | 結果保留政策、完整資料根 ZIP、還原到新根、容量、自動備份條件、Log 保留、原圖/CSV 無損封存 | 封存非永久銷毀；保護 MES 未確認紀錄，已封存日禁止回填/整筆 purge；正式資料清除須授權 |
 | 27 權限授權 | 本機帳號、角色、稽核/鎖定/逾時、P-256 離線授權及工具 | 私鑰安全、商用簽發、可信時間/撤銷、客戶正式授權未驗 |

@@ -6,6 +6,7 @@ using System.Windows.Forms;
 
 namespace VisionPro;
 
+/// <summary>顯示影像及多個 ROI，並以影像座標回報使用者繪製的 ROI 索引。</summary>
 internal sealed class ImageCanvas : Control
 {
     private Bitmap? _image;
@@ -19,8 +20,11 @@ internal sealed class ImageCanvas : Control
     private Point? _cursor;
     private bool _showCrosshair = true;
     private bool _showMagnifier = true;
-    private Roi? _region;
     private RoiShape[] _roiShapes = [];
+    /// <summary>依影像座標保存畫布目前繪出的全部矩形 ROI。</summary>
+    private Roi[] _regions = [];
+    /// <summary>指定目前高亮顯示及下次拖曳要更新的 ROI 索引。</summary>
+    private int _selectedRegionIndex;
     private float _scale = 1;
     private PointF _offset;
     private bool _fit = true;
@@ -28,8 +32,11 @@ internal sealed class ImageCanvas : Control
     private PointF _panOffset;
     private Point? _roiStart;
     private Roi? _dragRegion;
+    /// <summary>保存滑鼠按下時要更新或新增的 ROI 索引。</summary>
+    private int _drawRegionIndex;
 
-    public event Action<Roi>? RegionDrawn;
+    /// <summary>使用者完成拖曳時回報被編輯或新增的 ROI 索引及座標。</summary>
+    public event Action<int, Roi>? RegionDrawn;
     internal event Action<PixelProbe?>? PixelChanged;
     internal sealed record PixelProbe(Point Pixel, PointF Subpixel, ImagePixelSample? Sample,
         PlanarPoint? World, string WorldReason, PlanarImagePlane Plane);
@@ -60,10 +67,42 @@ internal sealed class ImageCanvas : Control
     }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    /// <summary>相容單 ROI 編輯器使用的目前 ROI 屬性。</summary>
     internal Roi? InspectionRegion
     {
-        get => _region;
-        set { _region = value; Invalidate(); }
+        get => _selectedRegionIndex < _regions.Length ? _regions[_selectedRegionIndex] : null;
+        set
+        {
+            _regions = value is { } region ? [region] : [];
+            _selectedRegionIndex = 0;
+            Invalidate();
+        }
+    }
+
+    /// <summary>設定畫布顯示的完整 ROI 清單，並保留目前仍有效的選取索引。</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal IReadOnlyList<Roi> InspectionRegions
+    {
+        get => _regions;
+        set
+        {
+            _regions = value?.ToArray() ?? [];
+            if (_regions.Length != 0)
+                _selectedRegionIndex = Math.Clamp(_selectedRegionIndex, 0, _regions.Length - 1);
+            Invalidate();
+        }
+    }
+
+    /// <summary>設定拖曳繪製及高亮顯示所使用的 ROI 索引。</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal int SelectedRegionIndex
+    {
+        get => _selectedRegionIndex;
+        set
+        {
+            _selectedRegionIndex = Math.Max(0, _regions.Length == 0 ? value : Math.Min(value, _regions.Length - 1));
+            Invalidate();
+        }
     }
 
     internal void SetRoiShapes(IReadOnlyList<RoiShape>? shapes)
@@ -173,6 +212,7 @@ internal sealed class ImageCanvas : Control
             (ClientSize.Height - _image.Height * _scale) / 2);
     }
 
+    /// <summary>繪製影像、所有 ROI 與目前的拖曳預覽。</summary>
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
@@ -189,19 +229,25 @@ internal sealed class ImageCanvas : Control
         e.Graphics.DrawImage(_overlay ?? _image, new RectangleF(_offset.X, _offset.Y,
             _image.Width * _scale, _image.Height * _scale));
         e.Graphics.PixelOffsetMode = PixelOffsetMode.Default;
-        var region = _dragRegion ?? _region;
-        if (region is { } r)
-        {
-            var rect = new RectangleF(_offset.X + r.X * _scale,
-                _offset.Y + r.Y * _scale, r.Width * _scale, r.Height * _scale);
-            using var brush = new SolidBrush(Color.FromArgb(35, 0, 220, 220));
-            using var pen = new Pen(Color.Cyan, 2);
-            e.Graphics.FillRectangle(brush, rect);
-            e.Graphics.DrawRectangle(pen, rect.X, rect.Y, rect.Width, rect.Height);
-        }
+        for (int i = 0; i < _regions.Length; i++)
+            DrawRegion(e.Graphics, _dragRegion is { } drag && i == _drawRegionIndex ? drag : _regions[i],
+                i == _selectedRegionIndex);
+        if (_dragRegion is { } pending && _drawRegionIndex == _regions.Length)
+            DrawRegion(e.Graphics, pending, true);
         DrawRoiShapes(e.Graphics);
         if (_cursor is Point cursor && _panStart is null && _roiStart is null && TryProbe(cursor, out var probe))
             DrawProbe(e.Graphics, cursor, probe!);
+    }
+
+    /// <summary>依影像縮放與位移繪製 ROI，並以較亮線條標示目前選取項目。</summary>
+    private void DrawRegion(Graphics graphics, Roi region, bool selected)
+    {
+        var rect = new RectangleF(_offset.X + region.X * _scale,
+            _offset.Y + region.Y * _scale, region.Width * _scale, region.Height * _scale);
+        using var brush = new SolidBrush(Color.FromArgb(30, selected ? 0 : 255, selected ? 220 : 190, selected ? 220 : 0));
+        using var pen = new Pen(selected ? Color.Cyan : Color.Gold, selected ? 2 : 1);
+        graphics.FillRectangle(brush, rect);
+        graphics.DrawRectangle(pen, rect.X, rect.Y, rect.Width, rect.Height);
     }
 
     private void DrawRoiShapes(Graphics graphics)
@@ -413,6 +459,7 @@ internal sealed class ImageCanvas : Control
     private Roi MakeRegion(Point a, Point b) => new(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y),
         Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y));
 
+    /// <summary>記錄平移起點或目前 ROI 的繪製起點與索引。</summary>
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
@@ -430,6 +477,7 @@ internal sealed class ImageCanvas : Control
             var bounds = new RectangleF(_offset.X, _offset.Y, _image.Width * _scale, _image.Height * _scale);
             if (!bounds.Contains(e.Location)) return;
             _roiStart = ImagePoint(e.Location);
+            _drawRegionIndex = Math.Clamp(_selectedRegionIndex, 0, _regions.Length);
             Capture = true;
         }
     }
@@ -461,6 +509,7 @@ internal sealed class ImageCanvas : Control
         Invalidate();
     }
 
+    /// <summary>結束平移或只更新選取 ROI，並以其索引回報完成的繪製。</summary>
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
@@ -477,8 +526,16 @@ internal sealed class ImageCanvas : Control
             Capture = false;
             if (result.Width > 0 && result.Height > 0)
             {
-                InspectionRegion = result;
-                RegionDrawn?.Invoke(result);
+                if (_drawRegionIndex == _regions.Length)
+                    InspectionRegions = [.. _regions, result];
+                else
+                {
+                    var updated = _regions.ToArray();
+                    updated[_drawRegionIndex] = result;
+                    InspectionRegions = updated;
+                }
+                SelectedRegionIndex = _drawRegionIndex;
+                RegionDrawn?.Invoke(_drawRegionIndex, result);
             }
             Invalidate();
         }

@@ -27,6 +27,7 @@ internal sealed partial class MesDialog : Form
         _adapter = new MesAdapter(dataRoot, results);
         _production = new MesProductionOutbox(dataRoot, results);
         InitializeComponent();
+        DialogSizing.FitToWorkingArea(this);
         try
         {
             if (_store.Load() is { } settings)

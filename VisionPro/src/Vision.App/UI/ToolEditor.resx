@@ -39,10 +39,15 @@
   <data name="_minimumPxLabel.Text" xml:space="preserve"><value>允收下限 (px)</value></data>
   <data name="_maximumPxLabel.Text" xml:space="preserve"><value>允收上限 (px)</value></data>
   <data name="_wholeImageLabel.Text" xml:space="preserve"><value>範圍</value></data>
-  <data name="_xLabel.Text" xml:space="preserve"><value>ROI X</value></data>
-  <data name="_yLabel.Text" xml:space="preserve"><value>ROI Y</value></data>
-  <data name="_widthLabel.Text" xml:space="preserve"><value>ROI 寬</value></data>
-  <data name="_heightLabel.Text" xml:space="preserve"><value>ROI 高</value></data>
+  <data name="_xLabel.Text" xml:space="preserve"><value>ROI X (px)</value></data>
+  <data name="_yLabel.Text" xml:space="preserve"><value>ROI Y (px)</value></data>
+  <data name="_widthLabel.Text" xml:space="preserve"><value>ROI 寬 (px)</value></data>
+  <data name="_heightLabel.Text" xml:space="preserve"><value>ROI 高 (px)</value></data>
+  <data name="_regionsLabel.Text" xml:space="preserve"><value>ROI 清單（最多 64）</value></data>
+  <data name="_addRegionButton.Text" xml:space="preserve"><value>新增 ROI</value></data>
+  <data name="_removeRegionButton.Text" xml:space="preserve"><value>刪除 ROI</value></data>
+  <data name="_moveRegionUpButton.Text" xml:space="preserve"><value>上移</value></data>
+  <data name="_moveRegionDownButton.Text" xml:space="preserve"><value>下移</value></data>
   <data name="_ok.Text" xml:space="preserve"><value>確定</value></data>
   <data name="_cancel.Text" xml:space="preserve"><value>取消</value></data>
   <data name="$this.Text" xml:space="preserve"><value>檢測工具設定</value></data>

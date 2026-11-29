@@ -112,7 +112,7 @@ internal sealed partial class RecipeReviewDialog : Form
 
     private PublishedRecipe LoadVersion(int version)
     {
-        var item = _repository.LoadPublished(_id, version);
+        var item = _repository.LoadPublishedForArchive(_id, version);
         if (version == _selected.Recipe.Version && !string.Equals(item.Hash, _selected.Hash, StringComparison.Ordinal))
             throw new InvalidDataException("指定歷史快照的 SHA-256 已改變。");
         return item;

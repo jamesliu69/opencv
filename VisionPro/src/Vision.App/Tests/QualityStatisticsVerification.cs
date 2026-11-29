@@ -4,8 +4,10 @@ using static VisionPro.QualityStatistics;
 
 namespace VisionPro;
 
+/// <summary>驗證品質統計、能力指標限制及 CSV 匯出真值。</summary>
 internal static class QualityStatisticsVerification
 {
+    /// <summary>驗證正式紀錄的統計、工程師指定子組及品質報表 CSV。</summary>
     internal static void Run(string root)
     {
         var zone = TimeZoneInfo.CreateCustomTimeZone("UTC+08:00", TimeSpan.FromHours(8), "UTC+08:00", "UTC+08:00");
@@ -20,10 +22,11 @@ internal static class QualityStatisticsVerification
                 0.5, "", []) { Measurements = [new(key.Measurement, i % 4 < 2 ? 9 : 11, key.Unit)] };
             var second = new ToolResult(other.ToolId, other.ToolName, i % 4 == 1 || i % 8 == 0 ? InspectionStatus.NG : InspectionStatus.OK,
                 0.25, "", i % 4 == 1 ? [new Finding(0, 0, 1, 1, 1), new Finding(1, 1, 1, 1, 1)] : []);
-            return Record(recipe, start.AddMinutes(i), i % 4 < 2 ? InspectionStatus.NG : InspectionStatus.OK, 1.25, [first, second]);
+            return Record(recipe, start.AddMinutes(i), i % 4 < 2 ? InspectionStatus.NG : InspectionStatus.OK, 1.25, [first, second])
+                with { Lot = $"G{i / 4:D2}" };
         }).ToArray();
-        var groupMap = records.Select((r, i) => (r.RequestId, Group: $"G{i / 4:D2}")).ToDictionary(x => x.RequestId, x => x.Group);
-        var spec = new CapabilitySpecification(key, 5, 13, "同一校正工站、連續型量測、每四件合理子組", true, true, true, groupMap);
+        var spec = new CapabilitySpecification(key, 5, 13, "同一校正工站、連續型量測、每四件合理子組",
+            true, true, true, null, SubgroupMode.ByLot);
         var alternate = recipe with { RecipeVersion = 2, RecipeHash = "recipe-hash-v2" };
         var extra = new[]
         {
@@ -77,17 +80,16 @@ internal static class QualityStatisticsVerification
         Reject(Evaluate(records, spec with { UpperLimit = double.NaN }), "雙側");
         Reject(Evaluate(records, spec with { UpperLimit = 4 }), "雙側");
         Reject(Evaluate(records.Take(99), spec), "樣本不足");
-        Reject(Evaluate(records, spec with { Subgroups = null }), "子組");
-        Reject(Evaluate(records, spec with { Subgroups = groupMap.Where(x => x.Key != records[0].RequestId).ToDictionary() }), "子組");
+        Reject(Evaluate(records, spec with { SubgroupMode = SubgroupMode.None }), "子組");
         Reject(Evaluate(records, spec with { ConditionsConfirmed = false }), "量測條件");
         Reject(Evaluate(records, spec with { ProcessStable = false }), "穩定性");
         Reject(Evaluate(records, spec with { DistributionSuitable = false }), "常態");
-        var tooFew = records.Select((r, i) => (r.RequestId, Group: $"G{i / 5}")).ToDictionary(x => x.RequestId, x => x.Group);
-        Reject(Evaluate(records, spec with { Subgroups = tooFew }), "子組不足");
-        var uneven = new Dictionary<Guid, string>(groupMap) { [records[0].RequestId] = groupMap[records[4].RequestId] };
-        Reject(Evaluate(records, spec with { Subgroups = uneven }), "等大小");
-        var interleaved = records.Select((r, i) => (r.RequestId, Group: $"G{i % 25}")).ToDictionary(x => x.RequestId, x => x.Group);
-        Reject(Evaluate(records, spec with { Subgroups = interleaved }), "交錯");
+        var tooFew = records.Select((r, i) => r with { Lot = $"G{i / 5:D2}" }).ToArray();
+        Reject(Evaluate(tooFew, spec), "子組不足");
+        var uneven = records.Select((r, i) => i == 0 ? r with { Lot = records[4].Lot } : r).ToArray();
+        Reject(Evaluate(uneven, spec), "等大小");
+        var interleaved = records.Select((r, i) => r with { Lot = $"G{i % 25:D2}" }).ToArray();
+        Reject(Evaluate(interleaved, spec), "交錯");
 
         InspectionRecord Change(InspectionRecord record, params ImageMeasurement[] values) =>
             record with { Tools = [record.Tools[0] with { Measurements = values }, record.Tools[1]] };

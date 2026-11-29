@@ -15,6 +15,7 @@ internal sealed partial class OcrDataDialog : Form
         _actor=actor;
         _authorized=authorized ?? (()=>true);
         InitializeComponent();
+        DialogSizing.FitToWorkingArea(this);
         _layoutMode.Items.AddRange(["單行","單字","文字區塊"]);
         _layoutMode.SelectedIndex=0;
         _pick.Click += (_,_)=>PickLanguage();

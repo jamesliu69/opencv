@@ -95,10 +95,7 @@ internal sealed class ModbusLoopbackServer : IAsyncDisposable
         string sourcePath, PublishedRecipe recipe, Runtime runtime, TimeSpan timeout)
     {
         ArgumentNullException.ThrowIfNull(runtime);
-        RecipeRepository.VerifySnapshot(recipe, true);
-        var snapshot = RecipeRepository.CreatePreview(recipe.Recipe, recipe.GoldenSample) with { IsPublished = true };
-        if (!string.Equals(recipe.Hash, snapshot.Hash, StringComparison.Ordinal))
-            throw new InvalidDataException("配方快照於建立模擬器時變更。");
+        var snapshot = RecipeRepository.CopyPublishedSnapshot(recipe);
         string full = Path.GetFullPath(sourcePath);
         _ = LocalDirectory(Path.GetDirectoryName(full)!, create: false);
         return async (id, sequence, token) =>

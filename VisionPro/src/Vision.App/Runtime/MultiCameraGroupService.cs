@@ -23,6 +23,7 @@ internal sealed class MultiCameraGroupService
     private readonly string _root;
     private readonly AiModelRepository _models;
     private readonly OcrDataRepository _ocr;
+    private readonly CalibrationRepository _calibrations;
     private readonly Func<StorageMaintenanceSettings> _capacity;
     private readonly Func<string, long?> _freeBytes;
     private string Pending => Path.Combine(_root, "Pending");
@@ -42,6 +43,7 @@ internal sealed class MultiCameraGroupService
         _root = Path.Combine(dataRoot, "MultiCameraGroups");
         _models = new AiModelRepository(Path.Combine(dataRoot, "AI"));
         _ocr = new OcrDataRepository(Path.Combine(dataRoot, "OCR"));
+        _calibrations = new CalibrationRepository(Path.Combine(dataRoot, "Calibration"));
         _capacity = capacity ?? new StorageMaintenanceStore(dataRoot).Load;
         _freeBytes = freeBytes ?? StorageCapacity.ReadFreeBytes;
     }
@@ -79,8 +81,8 @@ internal sealed class MultiCameraGroupService
 
     private static void RequirePlain(string path)
     {
-        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-            throw new InvalidDataException("群組資料不允許 reparse point：" + path);
+        if ((File.GetAttributes(path) & (FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
+            throw new InvalidDataException("群組資料不允許 reparse point 或裝置：" + path);
     }
 
     private void RequireCapacity(long additional = 0) =>
@@ -109,6 +111,14 @@ internal sealed class MultiCameraGroupService
             RecipeRepository.VerifySnapshot(x.Recipe, true);
             var snapshot = RecipeRepository.CreatePreview(x.Recipe.Recipe, x.Recipe.GoldenSample) with { IsPublished = true };
             if (snapshot.Hash != x.Recipe.Hash) throw new InvalidDataException("群組配方快照已變更。");
+            if (snapshot.Recipe.CalibrationReference is not null)
+            {
+                snapshot = CalibrationBinding.Resolve(snapshot, _calibrations, DateTimeOffset.UtcNow);
+                if (x.Recipe.Calibration is { } supplied && snapshot.Calibration is { } resolved &&
+                    !RecipeXml.Serialize(CalibrationRepository.Payload(supplied)).AsSpan()
+                        .SequenceEqual(RecipeXml.Serialize(CalibrationRepository.Payload(resolved))))
+                    throw new InvalidDataException("群組配方校正快照與已發布版本不符。");
+            }
             AcquisitionRules.CheckCamera(snapshot.Recipe.Acquisition, x.CameraId);
             ArgumentException.ThrowIfNullOrWhiteSpace(x.FilePath);
             string path = Path.GetFullPath(x.FilePath);
@@ -149,6 +159,13 @@ internal sealed class MultiCameraGroupService
                         throw new InvalidDataException("群組配方證據與快照雜湊不符。");
                     RequireCapacity(payload.LongLength);
                     ResultFileCodec.WriteFile(RecipePath(stage, members[i]), payload);
+                    if (recipe.Recipe.CalibrationReference is not null)
+                    {
+                        var calibration = recipe.Calibration ?? throw new InvalidDataException("群組校正未解析。");
+                        byte[] bytes = RecipeXml.Serialize(CalibrationRepository.Payload(calibration));
+                        RequireCapacity(bytes.LongLength);
+                        ResultFileCodec.WriteFile(CalibrationPath(stage, members[i]), bytes);
+                    }
                 }
                 var repo = new ResultRepository(Path.Combine(stage, Children), _capacity, _freeBytes);
                 var runtime = new Runtime(repo, _models, null, _ocr);
@@ -226,6 +243,21 @@ internal sealed class MultiCameraGroupService
     }
 
     private static string RecipePath(string group, Member m) => Path.Combine(group, m.RequestId.ToString("N") + ".recipe.xml");
+    private static string CalibrationPath(string group, Member m) => Path.Combine(group, m.RequestId.ToString("N") + ".calibration.xml");
+    private static Recipe ReadRecipeEvidence(string path)
+    {
+        using var stream = File.OpenRead(path);
+        if (stream.Length > RecipeXml.MaxDocumentBytes)
+            throw new InvalidDataException("群組配方證據超過 XML 上限。");
+        using var reader = XmlReader.Create(stream, new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null,
+            MaxCharactersInDocument = RecipeXml.MaxDocumentBytes
+        });
+        var parsed = RecipeXml.ParsePayload(XElement.Load(reader, LoadOptions.PreserveWhitespace));
+        RecipeRepository.Validate(parsed.Recipe, parsed.GoldenSample, true);
+        return parsed.Recipe;
+    }
     private static XElement EncodePlan(Plan p) => new("GroupPlan", new XAttribute("format", 1),
         new XAttribute("groupId", p.GroupId.ToString("N")),
         new XAttribute("startedUtc", p.StartedUtc.ToString("O", CultureInfo.InvariantCulture)),
@@ -294,7 +326,7 @@ internal sealed class MultiCameraGroupService
         return InspectionStatus.OK;
     }
 
-    private static Evidence[] Inventory(string root)
+    private static Evidence[] Inventory(string root, CancellationToken token = default)
     {
         var files = new List<Evidence>();
         void Scan(string directory)
@@ -302,6 +334,7 @@ internal sealed class MultiCameraGroupService
             RequirePlain(directory);
             foreach (string path in Directory.EnumerateFileSystemEntries(directory))
             {
+                token.ThrowIfCancellationRequested();
                 RequirePlain(path);
                 if (Directory.Exists(path)) { Scan(path); continue; }
                 string relative = Path.GetRelativePath(root, path).Replace('\\', '/');
@@ -314,7 +347,7 @@ internal sealed class MultiCameraGroupService
         return files.OrderBy(x => x.Relative, StringComparer.Ordinal).ToArray();
     }
 
-    private static Verified Verify(string directory, Guid id)
+    private static Verified Verify(string directory, Guid id, CancellationToken token = default)
     {
         RequirePlain(directory);
         string manifestPath = Path.Combine(directory, Manifest);
@@ -323,7 +356,7 @@ internal sealed class MultiCameraGroupService
         Header(manifest, "GroupManifest", id);
         var expected = manifest.Elements("File").Select(x => new Evidence(Attr(x, "path"),
             XmlConvert.ToInt64(Attr(x, "bytes")), Attr(x, "sha256"))).ToArray();
-        var actual = Inventory(directory);
+        var actual = Inventory(directory, token);
         if (!expected.SequenceEqual(actual))
             throw new InvalidDataException("群組 SHA-256 manifest 與實際檔案不一致。");
         Plan plan = ReadPlan(directory, id);
@@ -337,6 +370,7 @@ internal sealed class MultiCameraGroupService
         var records = new Dictionary<Guid, (string Directory, ResultFileCodec.Stored Stored)>();
         foreach (string path in Directory.EnumerateFiles(childRoot, "Record.xml", SearchOption.AllDirectories))
         {
+            token.ThrowIfCancellationRequested();
             var stored = ResultFileCodec.Decode(ResultFileCodec.ReadXml(path));
             if (!records.TryAdd(stored.Record.RequestId, (Path.GetDirectoryName(path)!, stored)))
                 throw new InvalidDataException("群組存在重複相機 RequestId。");
@@ -347,6 +381,7 @@ internal sealed class MultiCameraGroupService
         var frames = new HashSet<Guid>();
         foreach (var member in plan.Members)
         {
+            token.ThrowIfCancellationRequested();
             if (!records.TryGetValue(member.RequestId, out var child))
                 throw new InvalidDataException("群組缺少預期 RequestId。");
             var r = child.Stored.Record;
@@ -354,8 +389,24 @@ internal sealed class MultiCameraGroupService
             if (r.Timestamp > finished || r.Frame is { } frame &&
                 (frame.Timestamp > finished || !frames.Add(frame.FrameId)))
                 throw new InvalidDataException("群組 FrameId 重複或時間超出群組邊界。");
-            if (ResultFileCodec.HashFile(RecipePath(directory, member)) != member.RecipeHash)
+            string recipePath = RecipePath(directory, member);
+            if (ResultFileCodec.HashFile(recipePath) != member.RecipeHash)
                 throw new InvalidDataException("群組配方證據雜湊不符。");
+            var recipe = ReadRecipeEvidence(recipePath);
+            if (recipe.Id != member.RecipeId || recipe.Version != member.RecipeVersion)
+                throw new InvalidDataException("群組配方證據識別或版本不符。");
+            string calibrationPath = CalibrationPath(directory, member);
+            if (recipe.CalibrationReference is { } calibrationReference)
+            {
+                var calibration = CalibrationRepository.Parse(ResultFileCodec.ReadXml(calibrationPath));
+                CalibrationRepository.Validate(calibration);
+                if (calibration.Id != calibrationReference.Id || calibration.Version != calibrationReference.Version ||
+                    ResultFileCodec.Hash(RecipeXml.Serialize(CalibrationRepository.Payload(calibration))) !=
+                    ResultFileCodec.HashFile(calibrationPath))
+                    throw new InvalidDataException("群組校正證據識別、版本或標準化內容不符。");
+            }
+            else if (File.Exists(calibrationPath))
+                throw new InvalidDataException("群組含未綁定的獨立校正證據。");
             if (!ResultFileCodec.SafeSourceName(child.Stored.SourceFile) ||
                 child.Stored.OverlayFile is not (null or "Overlay.png"))
                 throw new InvalidDataException("群組影像檔名無效。");
@@ -414,6 +465,48 @@ internal sealed class MultiCameraGroupService
             }
         return rows.OrderByDescending(x => x.State == GroupHistoryState.Pending)
             .ThenByDescending(x => x.ModifiedUtc).ThenBy(x => x.GroupId).Take(limit).ToArray();
+    }
+
+    /// <summary>完整備份驗證：唯讀取得既有群組鎖、驗證所有已提交群組，不受歷史畫面分頁限制。</summary>
+    internal static void ValidateArchive(string dataRoot, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        string root = Path.Combine(Path.GetFullPath(dataRoot), "MultiCameraGroups");
+        RequirePlain(root);
+        if (!Directory.Exists(root)) throw new InvalidDataException("群組資料根不是目錄。");
+        var required = new HashSet<string>(StringComparer.Ordinal)
+            { "Group.lock", "Layout.txt", "Committed", "Pending", "Aborted" };
+        foreach (string path in Directory.EnumerateFileSystemEntries(root))
+        {
+            token.ThrowIfCancellationRequested();
+            RequirePlain(path);
+            if (!required.Remove(Path.GetFileName(path)))
+                throw new InvalidDataException("群組資料根含未識別的項目：" + path);
+        }
+        if (required.Count != 0) throw new InvalidDataException("群組資料根不完整。");
+        using var guard = new FileStream(Path.Combine(root, "Group.lock"), FileMode.Open,
+            FileAccess.Read, FileShare.None);
+        if (File.ReadAllText(Path.Combine(root, "Layout.txt"), ResultFileCodec.Utf8) != Layout)
+            throw new InvalidDataException("群組資料格式不符。");
+        var ids = new HashSet<Guid>();
+        foreach (string state in new[] { "Committed", "Pending", "Aborted" })
+        {
+            string folder = Path.Combine(root, state);
+            if (!Directory.Exists(folder)) throw new InvalidDataException("群組狀態目錄不完整。");
+            foreach (string path in Directory.EnumerateFileSystemEntries(folder))
+            {
+                token.ThrowIfCancellationRequested();
+                RequirePlain(path);
+                if (!Directory.Exists(path) || !Guid.TryParseExact(Path.GetFileName(path), "N", out Guid id) ||
+                    id == Guid.Empty || !ids.Add(id))
+                    throw new InvalidDataException("群組歷史目錄無效或 GroupId 重複。");
+                if (state == "Pending")
+                    throw new InvalidDataException("有未完成的群組交易，不能視為完整備份。");
+                if (state == "Committed") _ = Verify(path, id, token);
+                // Aborted 保留全部不完整證據；不得把它當成正常判定或修復其內容。
+                else _ = Inventory(path, token);
+            }
+        }
     }
 
     /// <summary>Never promotes a partial group. Acknowledgement preserves all evidence and prevents ID reuse.</summary>

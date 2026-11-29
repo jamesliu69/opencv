@@ -16,7 +16,7 @@ internal static class SpcSettingsVerification
         var groups = records.Select((r, i) => (r.RequestId, Group: $"G{i / 4:D2}"))
             .ToDictionary(x => x.RequestId, x => x.Group);
         var specification = new CapabilitySpecification(key, 5.25, 15.75,
-            "同一校正工站\r\n每組 4 件，批次確認 & 實際工件指派。", true, true, true, groups);
+            "同一校正工站\r\n每組 4 件，批次確認 & 實際工件指派。", true, true, true, groups, SubgroupMode.Explicit);
         Require(store.Load(key) is null, "新 SPC 特徵應沒有設定");
         var culture = CultureInfo.CurrentCulture;
         try
@@ -88,7 +88,7 @@ internal static class SpcSettingsVerification
         var store = new SpcSettingsStore(Path.Combine(root, "spc-ui-" + Guid.NewGuid().ToString("N")));
         Guid outside = Guid.NewGuid();
         store.Save(new CapabilitySpecification(key, 5, 15, "既有量測條件", false, false, false,
-            new Dictionary<Guid, string> { [outside] = "outside" }), null);
+            new Dictionary<Guid, string> { [outside] = "outside" }, SubgroupMode.Explicit), null);
         using var dialog = new SpcSettingsDialog(key, report.SpcSamples[key], store, () => true, null);
         dialog.CreateControl();
         dialog.PerformLayout();

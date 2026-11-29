@@ -1,4 +1,9 @@
+using System.Globalization;
+
 namespace VisionPro;
+
+/// <summary>指定由工程師選定的子組對應方式。</summary>
+internal enum SubgroupMode { None, ByLot, ByTimeWindow, Explicit }
 
 /// <summary>由完整且已篩選的正式檢測紀錄重算品質統計，不使用任何資料庫或摘要快取。</summary>
 internal static partial class QualityStatistics
@@ -23,15 +28,18 @@ internal static partial class QualityStatistics
         long ExpectedParts, long InvalidParts, long MissingParts);
 
     // 子組由工程師依實際生產條件指定；不能把日期、序號或排序位置當作合理子組。
+    /// <summary>保存一項量測的規格、確認狀態及工程師指定的子組方式；Explicit 表示 Subgroups 為工程師明確指派的對照。</summary>
     internal sealed record CapabilitySpecification(MeasurementKey Key, double? LowerLimit, double? UpperLimit,
         string MeasurementConditions, bool ConditionsConfirmed, bool ProcessStable, bool DistributionSuitable,
-        IReadOnlyDictionary<Guid, string>? Subgroups);
+        IReadOnlyDictionary<Guid, string>? Subgroups, SubgroupMode SubgroupMode = SubgroupMode.None,
+        int? SubgroupWindowMinutes = null, DateTimeOffset? SubgroupAnchorUtc = null);
     internal sealed record SubgroupPoint(string Id, DateTimeOffset Start, DateTimeOffset End,
         int Count, double Mean, double Range);
     internal sealed record ControlChart(double XBarCenter, double XBarLower, double XBarUpper,
         double RangeCenter, double RangeLower, double RangeUpper, IReadOnlyList<SubgroupPoint> Points);
+    /// <summary>回傳能力指標、限制原因、子組統計及未能對應子組的樣本數。</summary>
     internal sealed record Capability(MeasurementKey Key, double? LowerLimit, double? UpperLimit,
-        string MeasurementConditions, int SampleCount, int SubgroupCount, int? SubgroupSize,
+        string MeasurementConditions, int SampleCount, int SubgroupCount, int UnassignedSubgroupCount, int? SubgroupSize,
         double? WithinSigma, double? OverallSigma, double? Cp, double? Cpk, double? Pp, double? Ppk,
         string? UnavailableReason, ControlChart? Chart);
     internal sealed record Report(string TimeZoneId, Counts Totals, Distribution CycleTimeMs,
@@ -47,6 +55,7 @@ internal static partial class QualityStatistics
         internal IReadOnlyList<Histogram> Histograms { get; init; } = [];
     }
 
+    /// <summary>保留每筆量測的請求識別、時間、序號、Lot 與數值以建立明確子組。</summary>
     internal sealed record SpcSample(Guid RequestId, DateTimeOffset Timestamp, string Serial, string Lot, double Value);
     private sealed class Series
     {
@@ -80,6 +89,7 @@ internal static partial class QualityStatistics
         internal readonly Moments Cycle = new();
     }
 
+    /// <summary>依篩選後的紀錄及指定規格重算報表，不推測未指定的子組。</summary>
     internal static Report Analyze(IEnumerable<InspectionRecord> filteredRecords, TimeZoneInfo timeZone,
         IEnumerable<CapabilitySpecification>? specifications = null, CancellationToken token = default)
     {
@@ -205,13 +215,18 @@ internal static partial class QualityStatistics
         ArgumentNullException.ThrowIfNull(report);
         ArgumentNullException.ThrowIfNull(specifications);
         var specs = specifications.ToDictionary(s => s.Key);
+        var previous = report.Capabilities.ToDictionary(c => c.Key);
         var capabilities = new List<Capability>();
         foreach (var summary in report.Measurements)
         {
             token.ThrowIfCancellationRequested();
             if (!report.SpcSamples.TryGetValue(summary.Key, out var samples) || samples.Count != summary.Values.Count)
                 throw new InvalidDataException("報表缺少原始 SPC 樣本快照，請重新計算品質報表。");
-            capabilities.Add(CalculateCapability(summary, samples, specs.GetValueOrDefault(summary.Key)));
+            // Explicit per-feature SPC assignments override only that feature;
+            // retain already-calculated Recipe-level specifications for other keys.
+            capabilities.Add(specs.TryGetValue(summary.Key, out var specification)
+                ? CalculateCapability(summary, samples, specification)
+                : previous.GetValueOrDefault(summary.Key) ?? CalculateCapability(summary, samples, null));
         }
         return report with { Capabilities = capabilities.AsReadOnly() };
     }
@@ -229,13 +244,59 @@ internal static partial class QualityStatistics
         (2.847, 0.373, 0.136, 1.864), (2.970, 0.337, 0.184, 1.816), (3.078, 0.308, 0.223, 1.777)
     ];
 
+    /// <summary>依規格建立 RequestId 子組對照：Explicit 沿用工程師提供的明確對照，ByLot／ByTimeWindow 依指定條件推導，None 不建立子組。</summary>
+    private static IReadOnlyDictionary<Guid, string>? MapSubgroups(CapabilitySpecification specification,
+        IReadOnlyList<SpcSample> observations)
+    {
+        switch (specification.SubgroupMode)
+        {
+            case SubgroupMode.None:
+                return null;
+            case SubgroupMode.Explicit:
+                return specification.Subgroups;
+            case SubgroupMode.ByLot:
+                return observations.Where(x => !string.IsNullOrWhiteSpace(x.Lot))
+                    .ToDictionary(x => x.RequestId, x => x.Lot);
+            case SubgroupMode.ByTimeWindow:
+                if (specification.SubgroupWindowMinutes is not > 0 ||
+                    specification.SubgroupAnchorUtc is not DateTimeOffset anchor || anchor.Offset != TimeSpan.Zero)
+                    return null;
+                long windowTicks = checked((long)specification.SubgroupWindowMinutes.Value * TimeSpan.TicksPerMinute);
+                var groups = new Dictionary<Guid, string>();
+                foreach (var observation in observations)
+                {
+                    long delta = observation.Timestamp.UtcDateTime.Ticks - anchor.UtcDateTime.Ticks;
+                    long bucket = Math.DivRem(delta, windowTicks, out long remainder);
+                    if (remainder < 0) bucket--;
+                    groups.Add(observation.RequestId, "UTC:" + bucket.ToString(CultureInfo.InvariantCulture));
+                }
+                return groups;
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>依規格前提計算 Cp、Cpk、Pp、Ppk，並保留未對應子組的數量。</summary>
     private static Capability CalculateCapability(MeasurementSummary summary, IReadOnlyList<SpcSample> observations,
         CapabilitySpecification? spec)
     {
         var result = new Capability(summary.Key, spec?.LowerLimit, spec?.UpperLimit,
-            spec?.MeasurementConditions ?? "", observations.Count, 0, null, null, summary.Values.SampleStandardDeviation,
+            spec?.MeasurementConditions ?? "", observations.Count, 0, observations.Count, null, null,
+            summary.Values.SampleStandardDeviation,
             null, null, null, null, null, null);
         Capability Reject(string reason) => result with { UnavailableReason = reason };
+        // Both Analyze and ApplySpecifications must resolve the selected
+        // grouping mode from precisely the same filtered samples.
+        var subgroupMap = spec is null ? null : MapSubgroups(spec, observations);
+        SpcSample[] assigned = subgroupMap is null
+            ? Array.Empty<SpcSample>()
+            : observations.Where(o => subgroupMap.TryGetValue(o.RequestId, out string? id) &&
+                !string.IsNullOrWhiteSpace(id)).ToArray();
+        IGrouping<string, SpcSample>[] groups = subgroupMap is null
+            ? Array.Empty<IGrouping<string, SpcSample>>()
+            : assigned.GroupBy(o => subgroupMap[o.RequestId]).ToArray();
+        int unassigned = observations.Count - assigned.Length;
+        result = result with { SubgroupCount = groups.Length, UnassignedSubgroupCount = unassigned };
         if (spec is null || spec.LowerLimit is not double lower || spec.UpperLimit is not double upper ||
             !double.IsFinite(lower) || !double.IsFinite(upper) || lower >= upper || !double.IsFinite(upper - lower))
             return Reject("未提供合法、明確的雙側規格上下限。");
@@ -249,18 +310,17 @@ internal static partial class QualityStatistics
             return Reject("篩選範圍包含缺失、重複或無效的量測值，不能忽略後計算製程能力。");
         if (observations.Count < MinimumCapabilitySamples)
             return Reject($"有效樣本不足，至少需 {MinimumCapabilitySamples} 筆。");
-        if (spec.Subgroups is null || observations.Any(o => !spec.Subgroups.TryGetValue(o.RequestId, out string? id) ||
-                string.IsNullOrWhiteSpace(id)))
-            return Reject("缺少完整且經確認的合理子組識別，不能從時間或序號推測。");
-        var groups = observations.GroupBy(o => spec.Subgroups[o.RequestId]).ToArray();
-        result = result with { SubgroupCount = groups.Length };
+        if (subgroupMap is null)
+            return Reject("未指定合理子組方式，不能從時間或序號推測。");
+        if (unassigned != 0)
+            return Reject($"有 {unassigned} 筆量測無法對應子組，不能忽略後計算製程能力。");
+        if (groups.Length < MinimumSubgroups)
+            return Reject($"合理子組不足，至少需 {MinimumSubgroups} 組。");
         // 篩選若切掉子組的一部分，不能將剩下的工件誤當完整合理子組。
-        var assignedCounts = spec.Subgroups.Values.GroupBy(id => id, StringComparer.Ordinal)
+        var assignedCounts = subgroupMap.Values.GroupBy(id => id, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
         if (groups.Any(g => assignedCounts[g.Key] != g.Count()))
             return Reject("目前篩選切割了合理子組，請包含所選子組的全部工件。");
-        if (groups.Length < MinimumSubgroups)
-            return Reject($"合理子組不足，至少需 {MinimumSubgroups} 組。");
         int size = groups[0].Count();
         if (size is < 2 or > 10 || groups.Any(g => g.Count() != size))
             return Reject("X-bar/R 需要每組等大小且每組 2 至 10 個獨立工件。");

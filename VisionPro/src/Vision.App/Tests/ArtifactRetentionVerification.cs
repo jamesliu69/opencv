@@ -189,9 +189,8 @@ internal static class ArtifactRetentionVerification
             reopened.GetArtifactRetentionStates(pending.RequestId)!.Source == RetainedArtifact.State.Hot &&
             reopened.GetArtifactRetentionStates(sameDay.RequestId)!.Source == RetainedArtifact.State.Retained,
             "未確認 MES 內容受影響");
-        var auditEntries = XElement.Load(Path.Combine(root, "Config", "Users.xml")).Element("audit")!.Elements("entry");
-        Require(auditEntries.Count(e => (string?)e.Attribute("action") == "ArtifactRetentionFile" &&
-            (string?)e.Attribute("outcome") == "Retained") == expected.Count, "正式逐檔稽核不完整");
+        AuditRecord[] auditEntries = AuditLog.ReadRecords(Path.Combine(root, "Config", "Users.audit.log")).ToArray();
+        Require(auditEntries.Count(e => e.Action == "ArtifactRetentionFile" && e.Outcome == "Retained") == expected.Count, "正式逐檔稽核不完整");
         File.WriteAllText(Path.Combine(root, "Config", "ArtifactRetention.xml"), "<!DOCTYPE x [<!ENTITY y SYSTEM 'file:///invalid'>]><x>&y;</x>");
         Reject(() => store.Load(), "DTD 未禁止");
         Console.WriteLine("PASS artifact retention: independent policy, original bytes, manifest, day CSV, MES, crash evidence, audit, backup/restore, corruption");

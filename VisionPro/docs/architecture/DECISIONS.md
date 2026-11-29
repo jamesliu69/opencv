@@ -16,7 +16,13 @@
 | ADR-010 | Serilog 診斷與正式結果分流 | TXT rolling/bounded async；正式記錄、稽核需獨立提交，不能用診斷 Log 代替結果 |
 | ADR-011 | SPC 明確條件 | 依 Recipe/Tool/measurement/unit 分組；需上下限、樣本數、合理 subgroup 與條件確認，缺項回傳理由，不填假數值 |
 | ADR-012 | 上游唯讀及商用隔離 | 保留本機工作分支；正式產品獨立私有 repository/發行通道仍 PENDING；禁止向官方 OpenCV 發送 AI 內容或 push |
+| ADR-013 | 校正以版本參照綁定 Recipe | `<Calibration id version/>` 在發布與載入時解析，失敗即拒絕；金樣本與候選走同一去畸變路徑，避免「原始金樣本比對去畸變候選」；px 門檻不變，mm 與夾具座標只並陳，不宣稱實際量測精度 |
+| ADR-014 | 保留清理不刪檢測紀錄 | 每筆結果目錄是 Manifest 驗證的原子單元；原圖與 CSV 採無損封存，禁止直接裁切；既有 `pruned` 只作歷史狀態，Record.xml 與原始 SHA 不改寫；稽核檔另由稽核壓縮處理。整筆紀錄到期刪除屬待決產品決策 |
+| ADR-015 | 儲存容量 fail-closed | 低於不足門檻不取像並回 ERROR，取像後不足不採計 OK；等級變化寫 Alarm。預警 5 GiB／不足 1 GiB 為開發預設，待產品確認 |
+| ADR-016 | 稽核為僅附加雜湊鏈檔 | `Users.xml` version 2 只存帳號與鏈結頭；`Users.audit.log` 每行以 SHA-256 連結前一行，附加成本不隨筆數成長；完整性檢查可偵測竄改與截斷，不宣稱絕對不可竄改。DACL 僅 SYSTEM 與 Administrators 完全控制，其餘唯讀加附加 |
+| ADR-017 | SPC 規格為工程師輸入的 XML | 每 Recipe 一份 `Config/Specifications/<recipeId>.xml`；子組方式由工程師明確指定，不自動猜測；缺上下限或未確認條件時 Cpk 標為不可用並附原因 |
+| ADR-018 | 每工具多 ROI 採 AND 語意、單一 ROI 位元組不變 | 每個 ROI 個別套用工具限制、全部通過才 OK；多 ROI 才寫 SchemaVersion 2 `<Regions>`，單一 ROI 配方 XML 與 hash 不變；Caliper 與 TemplateLocation 本版拒絕多 ROI；量測名稱僅在多 ROI 時加 `[ROI n]` 後綴；原生層不改，Findings 與疊圖一律全影像座標 |
 
-新增決策：棋盤校正保存不可變 XML 版本，僅同尺寸 8-bit 去畸變預覽；正式量測校正尚未接入。安裝器專用 Program Files 路徑，保留 ProgramData；僅允許已驗證 DEVELOPMENT 包，商用 Inno 授權待確認。
+校正決策：棋盤校正保存不可變 XML 版本，可附公制尺度與夾具原點，由 Recipe 以版本參照綁定（ADR-013）。安裝器專用 Program Files 路徑，保留 ProgramData；僅允許已驗證 DEVELOPMENT 包，商用 Inno 授權待確認。
 
-建置版本完整值以 build-lock.json、global.json 及 packages.lock.json 為準。MSVC toolset 14.52.37025、compiler 19.52.37029.0、Windows SDK 10.0.26100.0、CMake 4.3.1、Ninja 1.13.0.git.kitware.jobserver-pipe-1。任何升版應先回歸 ABI、正確性、效能及授權。
+建置版本完整值以 build-lock.json、global.json 及 packages.lock.json 為準。MSVC toolset 14.52.37025、compiler 19.52.37029.0、Windows SDK 10.0.26100.0、CMake 4.3.1-msvc1（Visual Studio 2026 內附）、Ninja 1.13.2。CMake 與 Ninja 的 pin 已由 Kitware 獨立安裝版（4.3.1、1.13.0.git.kitware.jobserver-pipe-1）改為本機實際可用的版本，其餘 pin 不變。任何升版應先回歸 ABI、正確性、效能及授權。

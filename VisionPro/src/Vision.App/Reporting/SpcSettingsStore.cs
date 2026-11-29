@@ -68,6 +68,9 @@ internal sealed class SpcSettingsStore
     {
         ArgumentNullException.ThrowIfNull(specification);
         ValidateKey(specification.Key);
+        if (specification.SubgroupMode != SubgroupMode.Explicit ||
+            specification.SubgroupWindowMinutes is not null || specification.SubgroupAnchorUtc is not null)
+            throw new ArgumentException("此設定存放區只接受明確 RequestId 子組指派。");
         if (specification.LowerLimit is not double lower || specification.UpperLimit is not double upper ||
             !double.IsFinite(lower) || !double.IsFinite(upper) || lower >= upper || !double.IsFinite(upper - lower))
             throw new ArgumentException("請輸入有限、明確的雙側規格界限，且 LSL 小於 USL。");
@@ -138,7 +141,7 @@ internal sealed class SpcSettingsStore
             XmlConvert.ToDouble(Required("LowerLimit").Value), XmlConvert.ToDouble(Required("UpperLimit").Value),
             new UTF8Encoding(false, true).GetString(Convert.FromBase64String(Required("Conditions").Value)),
             (bool)Required("ConditionsConfirmed"), (bool)Required("ProcessStable"), (bool)Required("DistributionSuitable"),
-            new ReadOnlyDictionary<Guid, string>(groups));
+            new ReadOnlyDictionary<Guid, string>(groups), SubgroupMode.Explicit);
         Validate(specification);
         if (!XNode.DeepEquals(payload, Encode(specification)) ||
             !XNode.DeepEquals(root, new XElement("SpcSettings", new XAttribute("sha256", revision), payload)))

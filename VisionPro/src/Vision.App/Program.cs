@@ -5,6 +5,7 @@ namespace VisionPro;
 
 internal static class Program
 {
+    /// <summary>啟動 WinForms 應用程式或依命令列執行離線驗證。</summary>
     [STAThread]
     private static int Main(string[] args)
     {
@@ -33,6 +34,20 @@ internal static class Program
             AppLog.Initialize(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!, "soak-logs"));
             int status;
             try { status = SoakVerification.Run(args[1], TimeSpan.FromSeconds(int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture))); }
+            finally { AppLog.Close(); }
+            return CheckLogResult(args[1], status);
+        }
+        if (args.Length == 3 && args[0] == "--scale-test")
+        {
+            if (!int.TryParse(args[2], System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out int rows) || rows < 1)
+            {
+                Console.Error.WriteLine("--scale-test rows 必須是正整數。");
+                return 2;
+            }
+            AppLog.Initialize(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!, "scale-logs"));
+            int status;
+            try { status = HistoryScaleVerification.Run(args[1], rows); }
             finally { AppLog.Close(); }
             return CheckLogResult(args[1], status);
         }

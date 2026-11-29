@@ -8,11 +8,13 @@ internal sealed partial class LogViewer : Form
     private readonly Func<string, bool> _canRead;
     private CancellationTokenSource? _search;
 
+    /// <summary>建立記錄檢視器；只列出呼叫端授權讀取的類別，預設查詢區間為今日，並啟動授權定時檢查。</summary>
     internal LogViewer(string dataRoot, Func<string, bool> canRead)
     {
         _dataRoot = dataRoot;
         _canRead = canRead;
         InitializeComponent();
+        DialogSizing.FitToWorkingArea(this);
         foreach (string category in LogQuery.Categories.Where(canRead)) _category.Items.Add(category);
         if (_category.Items.Count > 0) _category.SelectedIndex = 0;
         _from.Value = DateTime.Today;

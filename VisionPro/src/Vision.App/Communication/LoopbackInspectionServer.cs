@@ -36,10 +36,7 @@ internal sealed class LoopbackInspectionServer : IAsyncDisposable
         BindRuntime(PublishedRecipe recipe, Runtime runtime, TimeSpan timeout)
     {
         ArgumentNullException.ThrowIfNull(runtime);
-        RecipeRepository.VerifySnapshot(recipe, true);
-        var snapshot = RecipeRepository.CreatePreview(recipe.Recipe, recipe.GoldenSample) with { IsPublished = true };
-        if (!string.Equals(recipe.Hash, snapshot.Hash, StringComparison.Ordinal))
-            throw new InvalidDataException("配方快照於建立服務時變更。");
+        var snapshot = RecipeRepository.CopyPublishedSnapshot(recipe);
         return async (request, path, token) =>
         {
             using var output = await runtime.InspectAsync(snapshot, path, request.Serial, request.Lot,

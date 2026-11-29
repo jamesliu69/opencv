@@ -30,6 +30,7 @@ internal sealed partial class MultiCameraGroupDialog : Form
         _canRecover = canRecover ?? (() => false);
         if (!Allowed(_canView)) throw new UnauthorizedAccessException("沒有群組歷史檢視權限。");
         InitializeComponent();
+        DialogSizing.FitToWorkingArea(this);
         foreach (var recipe in _recipes.ListPublished()) _recipe.Items.Add(new RecipeChoice(recipe));
         if (_recipe.Items.Count > 0) _recipe.SelectedIndex = 0;
         UpdateControls();

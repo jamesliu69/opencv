@@ -122,7 +122,7 @@ internal sealed partial class SpcSettingsDialog : Form
                 !double.TryParse(_upper.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double upper))
                 throw new ArgumentException("規格上下限必須為數值，使用小數點 .（與量測單位相同）。");
             var spec = new CapabilitySpecification(_key, lower, upper, _conditions.Text,
-                _confirmed.Checked, _stable.Checked, _distribution.Checked, _groups);
+                _confirmed.Checked, _stable.Checked, _distribution.Checked, _groups, SubgroupMode.Explicit);
             SpcSettingsStore.Validate(spec);
             string target = $"{_key.Tool.Recipe.RecipeId:D}/v{_key.Tool.Recipe.RecipeVersion}/{_key.Tool.ToolId:D}/{_key.Measurement}/{_key.Unit}";
             _audit?.Invoke("SpcSettingsSave", target, "Requested");

@@ -9,6 +9,7 @@ internal sealed partial class QualityReportDialog : Form
     private readonly Func<bool> _authorized;
     private readonly Action<string, string, string>? _audit;
     private readonly SpcSettingsStore? _spcStore;
+    private readonly CapabilitySpecificationStore? _recipeSpcStore;
     private readonly Func<bool>? _configureAuthorized;
     private bool _exporting;
     private bool _configuring;
@@ -34,12 +35,13 @@ internal sealed partial class QualityReportDialog : Form
 
     internal QualityReportDialog(QualityStatistics.Report report, Func<bool> authorized,
         Action<string, string, string>? audit = null, SpcSettingsStore? spcStore = null,
-        Func<bool>? configureAuthorized = null)
+        Func<bool>? configureAuthorized = null, CapabilitySpecificationStore? recipeSpcStore = null)
     {
         _report = report ?? throw new ArgumentNullException(nameof(report));
         _authorized = authorized ?? throw new ArgumentNullException(nameof(authorized));
         _audit = audit;
         _spcStore = spcStore;
+        _recipeSpcStore = recipeSpcStore;
         _configureAuthorized = configureAuthorized;
         if (!Authorized()) throw new UnauthorizedAccessException("目前沒有品質報表權限。");
         InitializeComponent();
@@ -70,6 +72,8 @@ internal sealed partial class QualityReportDialog : Form
         HistogramSelectionChanged(this, EventArgs.Empty);
         CapabilitySelectionChanged(this, EventArgs.Empty);
         _configureSpc.Visible = _spcStore is not null;
+        _configureRecipeSpc.Visible = _recipeSpcStore is not null;
+        DialogSizing.FitToWorkingArea(this);
         UpdateConfigurationButton();
     }
 
@@ -100,6 +104,7 @@ internal sealed partial class QualityReportDialog : Form
         _summary.Text = "品質報表權限已失效。";
         _export.Enabled = false;
         _configureSpc.Enabled = false;
+        _configureRecipeSpc.Enabled = false;
         if (!_exporting && !_configuring) Close();
     }
 
@@ -127,6 +132,7 @@ internal sealed partial class QualityReportDialog : Form
         _exporting = true;
         _export.Enabled = false;
         _configureSpc.Enabled = false;
+        _configureRecipeSpc.Enabled = false;
         _close.Enabled = false;
         _status.Text = "正在匯出完整報表…";
         try
@@ -291,7 +297,7 @@ internal sealed partial class QualityReportDialog : Form
             8 => x.SampleCount, 9 => x.SubgroupCount, 10 => x.SubgroupSize,
             11 => Number(x.WithinSigma), 12 => Number(x.OverallSigma), 13 => Number(x.Cp), 14 => Number(x.Cpk),
             15 => Number(x.Pp), 16 => Number(x.Ppk), 17 => x.UnavailableReason ?? "可計算",
-            18 => x.MeasurementConditions, 19 => k.Tool.Recipe.RecipeHash, _ => null
+            18 => x.MeasurementConditions, 19 => k.Tool.Recipe.RecipeHash, 20 => x.UnassignedSubgroupCount, _ => null
         };
     }
 
@@ -308,7 +314,8 @@ internal sealed partial class QualityReportDialog : Form
         }
         var capability = _report.Capabilities[index];
         string name = $"{capability.Key.Tool.ToolName} / {capability.Key.Measurement} ({capability.Key.Unit})";
-        _spcTitle.Text = name + " — " + (capability.UnavailableReason ?? "製程能力已計算");
+        _spcTitle.Text = name + " — " + (capability.UnavailableReason ?? "製程能力已計算") +
+            $"；未分組量測 {capability.UnassignedSubgroupCount:N0} 筆";
         if (capability.Chart is not { } chart)
         {
             _xChart.Clear("X-bar 管制圖", capability.UnavailableReason ?? "沒有子組資料");
@@ -329,12 +336,67 @@ internal sealed partial class QualityReportDialog : Form
 
     private void UpdateConfigurationButton()
     {
-        if (_configureSpc is null || _tabs is null || _capabilityGrid is null) return;
+        if (_configureSpc is null || _configureRecipeSpc is null || _tabs is null || _capabilityGrid is null) return;
         int index = _capabilityGrid.CurrentCell?.RowIndex ?? -1;
         _configureSpc.Enabled = _spcStore is not null && !_exporting && !_configuring &&
             !_reportInvalid && _tabs.SelectedTab == _capabilityTab &&
             index >= 0 && index < _report.Capabilities.Count &&
             _report.SpcSamples.ContainsKey(_report.Capabilities[index].Key) && CanConfigure();
+        _configureRecipeSpc.Enabled = _recipeSpcStore is not null && !_exporting && !_configuring &&
+            !_reportInvalid && _tabs.SelectedTab == _capabilityTab && _report.Measurements.Count != 0 && CanConfigure();
+    }
+
+    // Explicit RequestId specifications override a Recipe-level specification only for the same complete key.
+    // Recompute from the same immutable report samples, without changing the filter or losing other keys.
+    private QualityStatistics.Report ReloadSpecifications(QualityStatistics.Report report)
+    {
+        if (_recipeSpcStore is not null)
+            report = QualityStatistics.ApplySpecifications(report, _recipeSpcStore.LoadForRecipes(
+                report.Measurements.Select(x => x.Key.Tool.Recipe.RecipeId).Distinct()));
+        return _spcStore?.Apply(report) ?? report;
+    }
+
+    private async void ConfigureRecipeSpcClicked(object? sender, EventArgs e)
+    {
+        if (_recipeSpcStore is null || _exporting || _configuring || _reportInvalid || !CanConfigure()) return;
+        _configuring = true;
+        _export.Enabled = _configureSpc.Enabled = _configureRecipeSpc.Enabled = false;
+        bool saved = false;
+        try
+        {
+            var keys = _report.Measurements.Select(x => x.Key).Distinct().ToArray();
+            int overridden = keys.Count(key => _spcStore?.Load(key) is not null);
+            if (overridden != 0)
+                MessageBox.Show(this, $"目前有 {overridden} 項量測使用明確工件子組規格。仍可編輯全部 Recipe 規格；已設定明確工件子組的量測在本報表優先使用該規格。", Text);
+            var specs = _recipeSpcStore.LoadForRecipes(keys.Select(x => x.Tool.Recipe.RecipeId).Distinct());
+            using var dialog = new CapabilitySpecificationDialog(keys, specs);
+            if (dialog.ShowDialog(this) != DialogResult.OK || !CanConfigure()) return;
+            string target = string.Join(",", keys.Select(x => x.Tool.Recipe.RecipeId.ToString("N")).Distinct());
+            _audit?.Invoke("SpecificationsSave", target, "Requested");
+            if (!CanConfigure()) throw new UnauthorizedAccessException("SPC 規格編輯權限已失效。");
+            _recipeSpcStore.Save(dialog.Specifications);
+            saved = true;
+            try { _audit?.Invoke("SpecificationsSave", target, "Success"); }
+            catch (Exception auditError) when (auditError is not OutOfMemoryException)
+            { AppLog.For("Alarm", "SPC", "AUDIT_FAULT").Error(auditError, "Recipe SPC 已儲存但稽核失敗"); }
+            var snapshot = _report;
+            _report = await Task.Run(() => ReloadSpecifications(snapshot));
+            if (_revoked) return;
+            _capabilityGrid.Invalidate();
+            CapabilitySelectionChanged(this, EventArgs.Empty);
+            _status.Text = "Recipe SPC 規格已儲存並重新計算；明確工件子組優先。";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (saved) { _reportInvalid = true; _capabilityGrid.RowCount = 0; _status.Text = "請重新開啟報表以載入已保存規格。"; }
+            if (!_revoked) MessageBox.Show(this, ex.Message, "Recipe SPC 規格", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _configuring = false;
+            if (_revoked || !Authorized()) Revoke();
+            else { _export.Enabled = !_reportInvalid; UpdateConfigurationButton(); }
+        }
     }
 
     private void ReportTabChanged(object? sender, EventArgs e) => UpdateConfigurationButton();
@@ -347,7 +409,7 @@ internal sealed partial class QualityReportDialog : Form
         var key = _report.Capabilities[index].Key;
         if (!_report.SpcSamples.TryGetValue(key, out var samples)) return;
         _configuring = true;
-        _export.Enabled = _configureSpc.Enabled = false;
+        _export.Enabled = _configureSpc.Enabled = _configureRecipeSpc.Enabled = false;
         bool saved = false;
         try
         {
@@ -357,7 +419,7 @@ internal sealed partial class QualityReportDialog : Form
             if (!saved || _revoked) return;
             _status.Text = "重新計算此篩選範圍的 SPC…";
             var snapshot = _report;
-            _report = await Task.Run(() => _spcStore.Apply(snapshot));
+            _report = await Task.Run(() => ReloadSpecifications(snapshot));
             if (_revoked) return;
             _capabilityGrid.Invalidate();
             CapabilitySelectionChanged(this, EventArgs.Empty);

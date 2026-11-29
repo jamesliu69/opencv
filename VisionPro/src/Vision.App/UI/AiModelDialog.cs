@@ -25,6 +25,7 @@ internal sealed partial class AiModelDialog : Form
         _allowRecipeBinding = allowRecipeBinding;
         _bindingTask = bindingTask ?? AiTaskKind.Classification;
         InitializeComponent();
+        DialogSizing.FitToWorkingArea(this);
         _taskKind.Items.AddRange(["分類 [1,C]", "物件偵測 [1,N,6] XYXY", "語意分割 [1,C,H,W]", "異常偵測 [1,1]"]);
         _taskKind.SelectedIndex = (int)_bindingTask;
         ConfigureOutputKinds();

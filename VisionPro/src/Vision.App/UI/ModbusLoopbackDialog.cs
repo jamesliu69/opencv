@@ -27,6 +27,7 @@ internal sealed partial class ModbusLoopbackDialog : Form
         ["Ready", "Busy", "Done", "OK", "NG", "Error", "Ack", "Sequence", "Trigger", "ResultAck"];
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
+    /// <summary>建立 Modbus 檢測模擬器；驗證配方快照、固定日誌路徑與逾時，並恢復先前儲存的站點綁定路徑。</summary>
     internal ModbusLoopbackDialog(string journalPath, PublishedRecipe recipe, Runtime runtime, TimeSpan timeout,
         Func<bool> authorized, Action<string, string, string> audit, string actor)
     {
@@ -36,7 +37,7 @@ internal sealed partial class ModbusLoopbackDialog : Form
         if (timeout <= TimeSpan.Zero || timeout > TimeSpan.FromHours(1))
             throw new ArgumentOutOfRangeException(nameof(timeout));
         RecipeRepository.VerifySnapshot(recipe, true);
-        _recipe = RecipeRepository.CreatePreview(recipe.Recipe, recipe.GoldenSample) with { IsPublished = true };
+        _recipe = RecipeRepository.CopyPublishedSnapshot(recipe);
         if (!string.Equals(recipe.Hash, _recipe.Hash, StringComparison.Ordinal))
             throw new InvalidDataException("配方快照於建立模擬器時變更。");
         _journalPath = Path.GetFullPath(journalPath);
@@ -46,6 +47,7 @@ internal sealed partial class ModbusLoopbackDialog : Form
         _audit = audit ?? throw new ArgumentNullException(nameof(audit));
         _actor = actor;
         InitializeComponent();
+        DialogSizing.FitToWorkingArea(this);
         _actorText.Text = actor;
         _recipeText.Text = $"{_recipe.Recipe.Product} / {_recipe.Recipe.PartNumber} / v{_recipe.Recipe.Version}";
         _choose.Click += (_, _) => ChooseFile();

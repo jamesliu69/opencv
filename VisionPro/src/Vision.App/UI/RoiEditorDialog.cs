@@ -183,7 +183,7 @@ internal sealed partial class RoiEditorDialog : Form
         };
     }
 
-    private void OnRegionDrawn(Roi region)
+    private void OnRegionDrawn(int roiIndex, Roi region)
     {
         _canvas.InspectionRegion = null;
         if (_kind.SelectedItem is not RoiShapeKind kind || kind is RoiShapeKind.Point or RoiShapeKind.Polygon or RoiShapeKind.Line) return;
