@@ -33,6 +33,8 @@ internal sealed class ProcessingPane : UserControl, IWorkbenchActivity
     private readonly Label _status = new() { Width = 290, AutoSize = true, MaximumSize = new Size(290, 0), Text = "開啟 PNG／JPEG 後可依序套用操作。" };
     /// <summary>依文件與忙碌狀態啟用可用操作。</summary>
     private readonly Button _apply;
+    /// <summary>目前選擇全圖門檻時可只量測數值。</summary>
+    private readonly Button _measureThreshold;
     /// <summary>至少有一個成功處理步驟才可復原。</summary>
     private readonly Button _undo;
     /// <summary>載入影像後允許回復原始像素。</summary>
@@ -80,6 +82,7 @@ internal sealed class ProcessingPane : UserControl, IWorkbenchActivity
         var applyRow = AddRow(_form);
         _apply = AddButton(applyRow, "套用操作", async (_, _) => await ApplyAsync());
         _undo = AddButton(applyRow, "復原上一步", async (_, _) => { bool rgb = IsRgb; await ChangeAsync(() => _document.Undo(rgb), "正在復原…", "已復原上一步。"); });
+        _measureThreshold = AddButton(applyRow, "只量測門檻", async (_, _) => await MeasureThresholdAsync());
         _reset = AddButton(AddRow(_form), "還原原圖", async (_, _) => { bool rgb = IsRgb; await ChangeAsync(() => _document.Reset(rgb), "正在還原…", "已還原原圖。"); });
         _form.Controls.Add(new Label { Text = "復原保留最近 10 步；縮放上限 4,000 萬像素。\n亮度：像素 × 對比 + 亮度；Gamma > 1 變亮。", AutoSize = true, MaximumSize = new Size(290, 0), Margin = new Padding(3, 10, 3, 12) });
         _form.Controls.Add(_status);
@@ -110,7 +113,7 @@ internal sealed class ProcessingPane : UserControl, IWorkbenchActivity
         histogramBox.Controls.Add(histogramLayout); screen.Controls.Add(histogramBox, 0, 1);
 
         _category.SelectedIndexChanged += (_, _) => ChooseCategory();
-        _operation.SelectedIndexChanged += (_, _) => BuildParameters();
+        _operation.SelectedIndexChanged += (_, _) => { BuildParameters(); UpdateButtons(); };
         _histogramMode.SelectedIndexChanged += async (_, _) =>
         {
             bool rgb = IsRgb;
@@ -192,13 +195,32 @@ internal sealed class ProcessingPane : UserControl, IWorkbenchActivity
     private async Task ApplyAsync()
     {
         if (_operation.SelectedItem is not OperationDefinition operation || _document.Current is null) return;
-        var values = _values.Select(input => input is ComboBox choice ? choice.SelectedIndex : (double)((NumericUpDown)input).Value).ToArray();
+        var values = ReadOperationValues();
         Rectangle? roi = _roi; bool rgb = IsRgb;
-        await ChangeAsync(() => _document.Apply(operation, values, roi, rgb), $"正在套用「{operation.Title}」…", $"已套用「{operation.Title}」。");
+        double? measured = null;
+        await ChangeAsync(() => measured = _document.Apply(operation, values, roi, rgb),
+            $"正在套用「{operation.Title}」…", $"已套用「{operation.Title}」。",
+            successDetail: () => measured is double threshold ? $" 實際門檻 {threshold:G17}。" : "");
     }
 
+    /// <summary>量測選取的全圖門檻，保留目前結果及選區。</summary>
+    private async Task MeasureThresholdAsync()
+    {
+        if (_operation.SelectedItem is not OperationDefinition operation || _document.Current is null) return;
+        var values = ReadOperationValues();
+        double measured = 0;
+        await ChangeAsync(() => measured = _document.MeasureThreshold(operation, values),
+            $"正在量測「{operation.Title}」…", $"「{operation.Title}」", replacePixels: false,
+            successDetail: () => $"實際門檻 {measured:G17}。");
+    }
+
+    /// <summary>依操作參數順序取得選單索引或數字值。</summary>
+    private double[] ReadOperationValues() =>
+        _values.Select(input => input is ComboBox choice ? choice.SelectedIndex : (double)((NumericUpDown)input).Value).ToArray();
+
     /// <summary>統一鎖定輸入及處理背景例外，成功才更新預覽與選區。</summary>
-    private async Task ChangeAsync(Action work, string running, string success, bool sourceChanged = false, bool replacePixels = true)
+    private async Task ChangeAsync(Action work, string running, string success, bool sourceChanged = false,
+        bool replacePixels = true, Func<string>? successDetail = null)
     {
         if (IsBusy || IsDisposed) return;
         IsBusy = true; _status.Text = running; UpdateButtons();
@@ -219,7 +241,7 @@ internal sealed class ProcessingPane : UserControl, IWorkbenchActivity
                 _dimensions.Text = _document.Current is Bitmap image ? $"目前結果：{image.Width} × {image.Height} px" : "";
             }
             _histogram.SetHistogram(_document.Histogram);
-            _status.Text = success;
+            _status.Text = success + (successDetail?.Invoke() ?? "");
         }
         catch (Exception exception) { if (!IsDisposed) _status.Text = exception.Message; }
         finally
@@ -361,6 +383,8 @@ internal sealed class ProcessingPane : UserControl, IWorkbenchActivity
         _form.Enabled = !IsBusy; _histogramMode.Enabled = !IsBusy && _document.Current is not null;
         _after.Enabled = !IsBusy;
         _save.Enabled = _encode.Enabled = _apply.Enabled = _reset.Enabled = _document.Current is not null;
+        _measureThreshold.Enabled = _document.Current is not null && _operation.SelectedItem is OperationDefinition operation
+            && ImageProcessingDocument.GlobalThreshold(operation).HasValue;
         _undo.Enabled = _document.HistoryCount > 0; _csv.Enabled = !IsBusy && _document.Histogram is not null;
     }
 

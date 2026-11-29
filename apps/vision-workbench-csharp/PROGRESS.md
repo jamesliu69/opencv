@@ -2,7 +2,7 @@
 
 工作樹為 `D:\Github\opencv-workbench-csharp`，分支為 `codex/vision-workbench-csharp`。v2 基線是 `9ad5df34b8766edea41d95119c58999d7fc50ef1`。OpenCV 來源提交及逐項狀態見 [OPEN_CV_COVERAGE.md](OPEN_CV_COVERAGE.md)。
 
-從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 至 06 分別為 `7c09c0a0ed`、`950f93c154`、`654537f87a`、`30f7cf8396`、`44182f65d9`、`6438799f47`。批次 05 的驗收補強為 `5d37962001`。批次 06 的遮罩修正主旨為 `fix(vision-workbench): 保留整數門檻邊界的遮罩外樣本`。
+從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 至 06 分別為 `7c09c0a0ed`、`950f93c154`、`654537f87a`、`30f7cf8396`、`44182f65d9`、`6438799f47`。批次 05 的驗收補強為 `5d37962001`，批次 06 的遮罩修正為 `da04e4aa90`。批次 07 提交主旨為 `feat(vision-workbench): 在影像處理頁量測與顯示門檻`。
 
 ## 批次 01　門檻與形態學
 
@@ -57,6 +57,15 @@
 - **免安裝包**　`dist/20261129-081809-199/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `D1AF91FEF2400431DD8349AE7EED07A019F135581472CBB11F959B4F926D5C57`。
 - **盤點**　矩陣 54 列，含 19 列已離線驗證、4 列已實作待驗證、10 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
 
+## 批次 07　桌面門檻數值與只量測
+
+- **基線**　成品 DLL 對 9 × 9 單亮點樣本，固定門檻回傳 127、Otsu 回傳 0、Triangle 回傳 2，只量測時回傳影像指標為空。[桌面樣本對照](.build/evidence/threshold-options/desktop-fixture.txt)
+- **入口**　影像處理頁選擇固定、Otsu 或 Triangle 後，可按「只量測門檻」。狀態欄顯示數值。正常套用同樣回傳本次使用的數值，自適應門檻仍由各區域分別計算。
+- **Release 與離線驗收**　14 項自測通過。處理文件核對三種全圖門檻、五種套用模式、數值與原像素，並以同一物件與步數檢查只量測保留直方圖及復原歷程。[Release 驗收](dist/20261129-082149-023/verification.txt)
+- **桌面驗收**　成品 ZIP 乾淨解壓後實際點選三種只量測，讀取數值 127、0、2。確認自適應門檻不啟用量測按鈕、復原維持原狀、量測後另存的 81 個原像素吻合，且套用 Triangle 顯示門檻 2。舊桌面路徑全數通過。[桌面報告](.build/evidence/processing-ui-20261129-082153-282/report.txt)
+- **免安裝包**　`dist/20261129-082149-023/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `239F6EEB8426CB88D7C1060B16AEE6A31E954EDAF32B779A4BDAC1E1E9879282`。
+- **盤點**　矩陣 55 列，含 20 列已離線驗證、4 列已實作待驗證、10 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
+
 ## 重跑
 
 ```powershell
@@ -64,13 +73,13 @@
 ./build-windows.ps1 -OpenCvBuild ./.build/opencv
 $zip = Get-ChildItem ./dist -Recurse -Filter OpenCV-Vision-Workbench-CSharp-Windows-x64.zip |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
-./verify-processing-ui.ps1 -ZipPath $zip.FullName -CheckOpenCvEncoding -CheckOriginalPng -CheckBilevelPng
+./verify-processing-ui.ps1 -ZipPath $zip.FullName -CheckOpenCvEncoding -CheckOriginalPng -CheckBilevelPng -CheckThresholdMeasure
 ```
 
 沒有靜態庫快取時執行 `./build-windows.ps1`。桌面驗收需同一個 Windows 使用者工作階段。相同成品自測可重跑，不需遠端存取、相機或其他設備。`dist` 及 `.build` 內的驗收檔是產物，每個 checkout 以本節命令重新生成。
 
-## 下一批　桌面門檻結果與只量測
+## 下一批　遮罩門檻的自訂目的矩陣
 
-- 已從本批實際成品 DLL 驗證桌面腳本的 9 × 9 灰底單白點樣本。只量測時固定門檻為 127、Otsu 為 0、Triangle 為 2，回傳的影像指標皆為空。[桌面樣本對照](.build/evidence/threshold-options/desktop-fixture.txt)
-- 第一個實作步驟是在現有 `ImageProcessingDocument.Apply` 與二值化操作共用一次原生門檻呼叫，保留正常套用與復原行為，接上套用後的實際門檻數值及「只量測」入口。以相同桌面樣本斷言數值、像素、直方圖及復原歷程，並區分自適應門檻的區域門檻規則。
+- 已用同一 OpenCV 靜態庫驗證 PROC-014。目的初值為 `[41,42,43,44]`，遮罩 `[1,0,1,0]`，門檻 10 的結果為 `[0,42,199,44]`。上界 255 時須在橋接保護遮罩外初值，目標為 `[0,42,0,44]`。[對照報告](.build/evidence/threshold-seeded/probe.txt)
+- 第一個實作步驟是沿用已修正的遮罩橋接，增加同尺寸同型目的矩陣作為初值，加入初值與來源不變、上界、全零遮罩及無效尺寸／型別回歸。
 - 待細分項包含未接的多深度、alpha、遮罩及門檻數值、非中心的形態學核心、各媒體後端、模型與硬體依賴。完整待辦以覆蓋矩陣為準。

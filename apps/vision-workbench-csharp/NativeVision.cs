@@ -13,7 +13,7 @@ internal enum ImageOperation
     FlipHorizontal = 5, FlipVertical = 6, Grayscale = 7, Invert = 8,
     Adjust = 9, Gamma = 10, Gaussian = 11, Median = 12, Canny = 13,
     Threshold = 14, Otsu = 15, Adaptive = 16, Erode = 17, Dilate = 18,
-    Open = 19, Close = 20
+    Open = 19, Close = 20, Triangle = 24
 }
 
 /// <summary>對應現有離線建置可使用的 OpenCV ImreadModes。</summary>
@@ -220,6 +220,18 @@ internal static class NativeVision
             if (borrowed)
                 mask!.DangerousRelease();
         }
+    }
+
+    /// <summary>以處理頁既有的 BGR 轉灰階規則計算門檻；只量測時不建立結果 Bitmap。</summary>
+    internal static (double Threshold, Bitmap? Image) ThresholdBitmap(Bitmap source, double cutoff, double maximum,
+        ThresholdMode mode, ThresholdMethod method, bool dryRun)
+    {
+        using var color = NativeImage.FromBitmap(source);
+        Check(ProcessImage(color, (int)ImageOperation.Grayscale, 0, 0, 0, 0, out var grayPointer));
+        using var gray = NativeImage.Adopt(grayPointer);
+        var result = ThresholdRaw(gray, cutoff, maximum, mode, method, dryRun: dryRun);
+        using var output = result.Image;
+        return (result.Threshold, output?.ToBitmap());
     }
 
     /// <summary>將表單的 8 位元 Bitmap 轉成 BGR，再由 OpenCV 編碼。</summary>

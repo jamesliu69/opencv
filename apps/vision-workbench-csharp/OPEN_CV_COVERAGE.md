@@ -60,7 +60,7 @@
 | PROC-002 | `cvtColor` 的 BGR↔GRAY | `vw::gray`、`vw::bgr`、`vw_process(7)`，處理與各檢測流程 | 8UC1／3，灰階預覽還原 BGR | 已離線驗證 | `RunProcessing` 的標準 RGB 色塊分箱；其餘色彩空間見 PROC-003。 |
 | PROC-003 | `cvtColor`、`cvtColorTwoPlane`、`demosaicing` | 待接 | HSV／Lab／YUV、RGB／RGBA、Bayer 等轉換碼及深度 | 待盤點 | `imgproc.hpp` 的 `ColorConversionCodes` 逐值對照。 |
 | PROC-004 | `GaussianBlur`、`medianBlur`、`Canny` | `vw_process(11–13)`，平滑與邊緣 | 3～99 奇數核；自動 sigma；灰階 Canny 預設 aperture/L1、雙門檻 | 已實作待驗證 | 既有驗收拒絕錯誤核心與門檻順序。補像素、邊界、梯度重載及可調參數。 |
-| PROC-005 | `threshold`，固定、`THRESH_OTSU`、`THRESH_TRIANGLE` | `ImageProcessingDocument.Apply`／`vw_process(14,15,24)`，二值化 | 8UC1，固定門檻 0～255；兩種自動法各可搭五種 `THRESH_*` 輸出；二值亮度 1～255，輸出同尺寸 | 已離線驗證 | `RunThresholdAndMorphology` 驗證三種方法各五種像素規則、等於固定門檻的邊界、指定亮度及非法模式。另用桌面驗收操作 Triangle 反向二值與復原。 |
+| PROC-005 | `threshold`，固定、`THRESH_OTSU`、`THRESH_TRIANGLE` | 二值化的 `ImageProcessingDocument.Apply`／`vw_threshold_raw`。原生 `vw_process(14,15,24)` 仍可供既有呼叫使用 | 8UC1，固定門檻 0～255；兩種自動法可搭配五種 `THRESH_*` 輸出；二值亮度 1～255，輸出同尺寸 | 已離線驗證 | `RunThresholdAndMorphology` 驗證三種方法各五種像素規則、等於固定門檻的邊界、指定亮度及非法模式。桌面操作 Triangle 反向二值與復原。 |
 | PROC-006 | `adaptiveThreshold` | `ImageProcessingDocument.Apply`／`vw_process(16)`，自適應門檻 | 8UC1，Gaussian／平均值 × 二值／反向；區塊 3～99 奇數、C −255～255、亮度 1～255 | 已離線驗證 | 像素自測涵蓋四種組合、方法差異、無效區塊及處理串接。 |
 | PROC-007 | `thresholdWithMask`、`THRESH_DRYRUN`、`threshold` 的原生深度及回傳門檻 | C# `NativeVision.ThresholdRaw`／`vw_threshold_raw` | 固定門檻支援 8U、16U、16S、32F、64F 及多通道。Otsu 為 8UC1／16UC1，Triangle 為 8UC1。可選同尺寸 8UC1 遮罩，遮罩外複製來源。輸出實際門檻與同型影像，或只量測數值 | 已離線驗證 | `RawThresholdVerification.Run` 核對已知門檻、像素及深度、遮罩外保留、只量測、全零遮罩、尺寸不合及數值界限。自訂目的矩陣與桌面數值見 PROC-014。 |
 | PROC-008 | `morphologyEx` 及 `getStructuringElement` 的七種運算及四種形狀 | `ImageProcessingDocument.Apply`／`vw_process(17–23)`，形態學 | 8U BGR，侵蝕、膨脹、開、閉、梯度、頂帽、黑帽；置中 1～99 奇數邊長、1～20 次、矩形／十字／橢圓／菱形 | 已離線驗證 | 像素自測驗證全部 28 種組合、矩形膨脹兩次、精確面積、尺寸、錯誤結構、復原與來源。桌面驗收逐像素讀回菱形梯度 PNG。 |
@@ -69,7 +69,8 @@
 | PROC-011 | `blur`、`boxFilter`、`bilateralFilter`、`filter2D`、`sepFilter2D`、梯度及核產生 | 待接 | 各深度、邊界、原始核、輸出深度及單位待細分 | 待盤點 | `imgproc_filter` 及 `imgproc_feature` 公開宣告。 |
 | PROC-012 | `warpAffine`、`warpPerspective`、`remap`、`get*Transform`、`warpPolar`、`pyr*` | AOI 內部有仿射；通用變換待接 | 矩陣、點座標、插值、邊界及 map 型別 | 待盤點 | `imgproc_transform` 公開宣告。 |
 | PROC-013 | `line`、`arrowedLine`、`rectangle`、`circle`、`ellipse`、`polylines`、`fillPoly`、`putText` | 原生 AOI 用 `rectangle`；現有 `ImageAnnotationDocument` 走 GDI+ | 既有標註有 Unicode 字型。原生固定小數座標、線段型別及原生字型待接出 | 待盤點 | `imgproc_draw`、`RunAnnotations`。保留既有輸出下新增可驗證的原生用途。 |
-| PROC-014 | `thresholdWithMask` 的自訂目的矩陣、門檻結果的桌面呈現 | C# 已可用 PROC-007 的來源保留預設，桌面沿用 PROC-005 | 可指定同尺寸同型目的樣本，另在處理頁顯示實際門檻並提供只量測 | 待實作 | 先接桌面 8U 數值與只量測，再驗證自訂目的矩陣的遮罩外樣本與尺寸型別。 |
+| PROC-014 | `thresholdWithMask` 的自訂目的矩陣 | C# 已可用 PROC-007 的來源保留預設 | 待接同尺寸同型目的樣本，遮罩外由自訂目的矩陣提供 | 待實作 | 驗證指定背景的遮罩外樣本、尺寸型別及上下邊界，保留呼叫端矩陣。 |
+| PROC-015 | `threshold` 回傳值及 `THRESH_DRYRUN` 的桌面操作 | 影像處理的「只量測門檻」與「套用操作」 | 固定、Otsu、Triangle 在相同 8 位元灰階輸入計算數值，只量測保留目前結果、選區、直方圖及復原歷程 | 已離線驗證 | 文件自測核對數值與狀態。桌面由單亮點樣本取得 127、0、2，另存後逐像素核對結果，並驗證自適應門檻按鈕狀態及 Triangle 套用。 |
 | AOI-001 | `connectedComponentsWithStats`、`threshold`、`absdiff`、`bitwise_and` | `AoiCore`／`vw_aoi_inspect`、`vw_aoi_compare`，AOI 三個分頁 | 8U、8 連通、ROI、像素面積、外接框及質心；比較、亮區、暗區，輸出標記、配方 JSON、CSV | 已離線驗證 | `AoiSelfCheck.Run`。連通標籤、4 連通、ltype 及算法選項另行盤點。 |
 | AOI-002 | `phaseCorrelate`、`matchTemplate`、`findTransformECC`、`warpAffine` | AOI 檢查的配準選項 | 平移及小角度，既有正規化相似度及有效邊界；其他 motion、模板度量與遮罩待接 | 已離線驗證 | `AoiSelfCheck.Run`。補模板比對及配準獨立入口。 |
 | AOI-003 | `findContours`、`findContoursLinkRuns`、`approxPolyDP`、`moments`、`fitEllipse*`、`fitLine`、`minAreaRect` | C# 既有幾何操作；原生輪廓和擬合待接 | 二值圖、輪廓階層、亞像素、孔洞、面積與誤差 | 待實作 | `imgproc_shape`。合成圖驗證輪廓、孔洞、面積與座標。 |

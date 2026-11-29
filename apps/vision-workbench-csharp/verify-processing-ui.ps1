@@ -5,7 +5,8 @@ param(
     [string]$VerificationReport,
     [switch]$CheckOpenCvEncoding,
     [switch]$CheckOriginalPng,
-    [switch]$CheckBilevelPng
+    [switch]$CheckBilevelPng,
+    [switch]$CheckThresholdMeasure
 )
 
 $ErrorActionPreference = 'Stop'
@@ -201,6 +202,7 @@ $output = Join-Path $evidence '形態學梯度結果.png'
 $nativePng = Join-Path $evidence 'OpenCV 梯度.png'
 $nativeJpeg = Join-Path $evidence 'OpenCV 梯度.jpg'
 $afterOriginal = Join-Path $evidence '來源另存後的處理結果.png'
+$measuredOutput = Join-Path $evidence '只量測後的處理結果.png'
 if ($CheckBilevelPng) {
     $blackWhite = @{ Input = (Join-Path $evidence '灰階棋盤.png'); Output = (Join-Path $evidence '1 位元棋盤.png') }
     [IO.File]::WriteAllBytes($blackWhite.Input, [Convert]::FromBase64String(
@@ -254,11 +256,32 @@ try {
     Submit-FileDialog $fixture
     $click.GetAwaiter().GetResult()
     Select-Option '處理分類' '二值化'
+    if ($CheckThresholdMeasure) {
+        foreach ($case in @(@{ Name = '固定門檻'; Value = 127 }, @{ Name = 'Otsu 自動門檻'; Value = 0 },
+                @{ Name = 'Triangle 自動門檻'; Value = 2 })) {
+            Select-Option '處理操作' $case.Name
+            (Start-Click '只量測門檻').GetAwaiter().GetResult()
+            $null = Wait-For "只量測 $($case.Name) = $($case.Value)" {
+                Find-Control $window "「$($case.Name)」實際門檻 $($case.Value)。" ([Windows.Automation.ControlType]::Text)
+            }
+        }
+        $undo = Find-Control $window '復原上一步' ([Windows.Automation.ControlType]::Button)
+        if ($undo.Current.IsEnabled) { throw '只量測門檻後不應新增可復原步驟。' }
+        Select-Option '處理操作' '自適應門檻'
+        $measure = Find-Control $window '只量測門檻' ([Windows.Automation.ControlType]::Button)
+        if ($measure.Current.IsEnabled) { throw '自適應門檻不應提供全圖單一門檻量測。' }
+        $click = Start-Click '另存結果'
+        Submit-FileDialog $measuredOutput
+        $click.GetAwaiter().GetResult()
+        $null = Wait-For '量測後的處理結果' { Test-Path -LiteralPath $measuredOutput }
+    }
     Select-Option '處理操作' 'Triangle 自動門檻'
     Select-Option '門檻模式' '反向二值'
     (Start-Click '套用操作').GetAwaiter().GetResult()
     $null = Wait-For 'Triangle 預覽' {
-        Find-Control $window '已套用「Triangle 自動門檻」。' ([Windows.Automation.ControlType]::Text)
+        $result = Find-Control $window '已套用「Triangle 自動門檻」。 實際門檻 2。' ([Windows.Automation.ControlType]::Text)
+        if ($CheckThresholdMeasure -or $result) { $result }
+        else { Find-Control $window '已套用「Triangle 自動門檻」。' ([Windows.Automation.ControlType]::Text) }
     }
     (Start-Click '復原上一步').GetAwaiter().GetResult()
     $null = Wait-For '原像素復原' { Find-Control $window '已復原上一步。' ([Windows.Automation.ControlType]::Text) }
@@ -303,21 +326,22 @@ try {
     }
 }
 
-# 以 GDI+ 獨立讀回 PNG 的 81 個像素。
-function Confirm-Gradient($Path) {
+# 以 GDI+ 讀回 81 個像素，核對原始亮點或菱形梯度。
+function Confirm-SpotOrGradient($Path, [switch]$Spot) {
+    $radius = if ($Spot) { 0 } else { 1 }
     $result = [Drawing.Bitmap]::new($Path)
     try {
         if ($result.Width -ne 9 -or $result.Height -ne 9) { throw '匯出 PNG 尺寸錯誤。' }
         for ($y = 0; $y -lt 9; $y++) {
             for ($x = 0; $x -lt 9; $x++) {
-                $expected = if ([Math]::Abs($x - 4) + [Math]::Abs($y - 4) -le 1) { [Drawing.Color]::White } else { [Drawing.Color]::Black }
+                $expected = if ([Math]::Abs($x - 4) + [Math]::Abs($y - 4) -le $radius) { [Drawing.Color]::White } else { [Drawing.Color]::Black }
                 if ($result.GetPixel($x, $y).ToArgb() -ne $expected.ToArgb()) { throw "匯出像素 ($x, $y) 錯誤。" }
             }
         }
     } finally { $result.Dispose() }
 }
 
-Confirm-Gradient $output
+Confirm-SpotOrGradient $output
 if ((Get-FileHash -LiteralPath $fixture).Hash -ne $hash) { throw '來源 PNG 雜湊已改變。' }
 
 $checks = @(
@@ -327,7 +351,7 @@ $checks = @(
     'PASS 乾淨解壓、正常啟動、原生開檔、Triangle 反向二值預覽、復原、菱形梯度、原生另存及 9 × 9 PNG 全像素'
 )
 if ($CheckOpenCvEncoding) {
-    Confirm-Gradient $nativePng
+    Confirm-SpotOrGradient $nativePng
     $pngBytes = [IO.File]::ReadAllBytes($nativePng)
     $idat = [Text.Encoding]::ASCII.GetString($pngBytes).IndexOf('IDAT', [StringComparison]::Ordinal)
     if ($idat -lt 0 -or ($pngBytes[$idat + 5] -shr 6) -ne 3) { throw 'PNG 未帶有高壓縮的 zlib FLEVEL。' }
@@ -355,7 +379,7 @@ if ($CheckOpenCvEncoding) {
     $checks += 'PASS OpenCV 編碼另存、取消、PNG 壓縮級別、9 × 9 全像素、JPEG 品質／漸進與讀回'
 }
 if ($CheckOriginalPng) {
-    Confirm-Gradient $afterOriginal
+    Confirm-SpotOrGradient $afterOriginal
     foreach ($raw in $rawFixtures) {
         if ((Get-FileHash -LiteralPath $raw.Input).Hash -ne $raw.Hash) { throw "來源檔案已改變：$($raw.Input)" }
         $stream = [IO.File]::OpenRead($raw.Output)
@@ -392,5 +416,9 @@ if ($CheckBilevelPng) {
     if ((Get-FileHash -LiteralPath $blackWhite.Input).Hash -ne $blackWhite.Hash) { throw '黑白來源已改變。' }
     $checks += "Gray1 來源 SHA256=$($blackWhite.Hash) 輸出 SHA256=$((Get-FileHash -LiteralPath $blackWhite.Output).Hash)"
     $checks += 'PASS 桌面勾選 1 位元黑白 PNG，標頭及 GDI+ 獨立讀回 18 個像素'
+}
+if ($CheckThresholdMeasure) {
+    Confirm-SpotOrGradient $measuredOutput -Spot
+    $checks += 'PASS 三種全圖門檻只量測的數值、既有復原狀態、81 個原像素，以及 Triangle 套用實際門檻'
 }
 $checks | Tee-Object -FilePath (Join-Path $evidence 'report.txt')

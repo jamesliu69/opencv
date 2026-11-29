@@ -56,7 +56,7 @@ internal static class ImageToolsOperations
         new(21, "形態學", "形態學梯度", MorphologyParameters),
         new(22, "形態學", "頂帽", MorphologyParameters),
         new(23, "形態學", "黑帽", MorphologyParameters),
-        new(24, "二值化", "Triangle 自動門檻", ThresholdMode, ThresholdMaximum)
+        new((int)ImageOperation.Triangle, "二值化", "Triangle 自動門檻", ThresholdMode, ThresholdMaximum)
     ];
 
     /// <summary>在呼叫原生橋接前驗證參數，裁切採用目前結果的原圖座標。</summary>
@@ -170,12 +170,32 @@ internal sealed class ImageProcessingDocument : IDisposable
         catch { original.Dispose(); current?.Dispose(); throw; }
     }
 
-    /// <summary>處理目前結果，失敗時保留像素、選區外的文件狀態與復原紀錄。</summary>
-    internal void Apply(OperationDefinition operation, IReadOnlyList<double> values, Rectangle? roi, bool rgb)
+    /// <summary>指出目前操作是否會產生單一全圖門檻值。</summary>
+    internal static ThresholdMethod? GlobalThreshold(OperationDefinition operation) => operation.Id switch
+    {
+        (int)ImageOperation.Threshold => ThresholdMethod.Fixed,
+        (int)ImageOperation.Otsu => ThresholdMethod.Otsu,
+        (int)ImageOperation.Triangle => ThresholdMethod.Triangle,
+        _ => null
+    };
+
+    /// <summary>套用操作並保存復原紀錄，若有全圖門檻則回傳實際值。</summary>
+    internal double? Apply(OperationDefinition operation, IReadOnlyList<double> values, Rectangle? roi, bool rgb)
     {
         Bitmap source = Current ?? throw new InvalidOperationException("請先開啟影像。");
         double[] args = ImageToolsOperations.Arguments(operation, values, source.Size, roi);
-        Bitmap result = NativeVision.Process(source, operation.Id, args[0], args[1], args[2], args[3]);
+        double? threshold = null;
+        Bitmap result;
+        if (GlobalThreshold(operation) is ThresholdMethod method)
+        {
+            var measured = CalculateThreshold(source, args, method, dryRun: false);
+            threshold = measured.Threshold;
+            result = measured.Image ?? throw new InvalidOperationException("門檻運算未回傳影像。");
+        }
+        else
+        {
+            result = NativeVision.Process(source, operation.Id, args[0], args[1], args[2], args[3]);
+        }
         try
         {
             ImageHistogram counts = ImageHistogram.Calculate(result, rgb);
@@ -185,6 +205,24 @@ internal sealed class ImageProcessingDocument : IDisposable
             if (_history.Count > 10) { _history[0].Dispose(); _history.RemoveAt(0); }
         }
         catch { result.Dispose(); throw; }
+        return threshold;
+    }
+
+    /// <summary>從目前結果取得全圖門檻，保留像素、直方圖與既有復原紀錄。</summary>
+    internal double MeasureThreshold(OperationDefinition operation, IReadOnlyList<double> values)
+    {
+        Bitmap source = Current ?? throw new InvalidOperationException("請先開啟影像。");
+        var method = GlobalThreshold(operation) ?? throw new ArgumentException("請選擇全圖門檻操作。", nameof(operation));
+        double[] args = ImageToolsOperations.Arguments(operation, values, source.Size, roi: null);
+        return CalculateThreshold(source, args, method, dryRun: true).Threshold;
+    }
+
+    /// <summary>依固定與自動門檻各自的表單欄位順序呼叫同一原生運算。</summary>
+    private static (double Threshold, Bitmap? Image) CalculateThreshold(Bitmap source, double[] args, ThresholdMethod method, bool dryRun)
+    {
+        bool fixedValue = method == ThresholdMethod.Fixed;
+        return NativeVision.ThresholdBitmap(source, fixedValue ? args[0] : 0,
+            fixedValue ? args[2] : args[1], (ThresholdMode)(fixedValue ? args[1] : args[0]), method, dryRun);
     }
 
     /// <summary>重新統計通道模式，失敗時保留上次完整統計。</summary>

@@ -62,7 +62,9 @@ internal static class ImageToolsSelfTest
         for (int mode = 0; mode < fixedRows.Length; mode++)
         {
             document.Load(strip, null, false);
-            document.Apply(ImageToolsOperations.All[14], [127, mode, 201], null, false);
+            Require(document.MeasureThreshold(ImageToolsOperations.All[14], [127, mode, 201]) == 127
+                && document.Apply(ImageToolsOperations.All[14], [127, mode, 201], null, false) == 127,
+                "固定門檻量測與套用須回傳相同數值");
             Require(Enumerable.Range(0, levels.Length).Select(x => document.Current!.GetPixel(x, 0).R)
                 .SequenceEqual(fixedRows[mode]), $"固定門檻模式 {mode} 的精確像素");
         }
@@ -73,7 +75,13 @@ internal static class ImageToolsSelfTest
             for (int mode = 0; mode < high.Length; mode++)
             {
                 document.Load(strip, null, false);
-                document.Apply(ImageToolsOperations.All[operation], [mode, 201], null, false);
+                var before = document.Current;
+                var histogram = document.Histogram;
+                var definition = ImageToolsOperations.All[operation];
+                Require(document.MeasureThreshold(definition, [mode, 201]) == threshold
+                    && ReferenceEquals(before, document.Current) && ReferenceEquals(histogram, document.Histogram)
+                    && document.HistoryCount == 0, "只量測門檻保留影像、直方圖及歷程");
+                Require(document.Apply(definition, [mode, 201], null, false) == threshold, "自動門檻套用回傳實際數值");
                 Require(document.Current!.Size == strip.Size
                     && Enumerable.Range(0, 6).All(x => document.Current.GetPixel(x, 0).R == (mode == 1 ? 201 : 0))
                     && document.Current.GetPixel(6, 0).R == high[mode], $"自動門檻 {operation} 模式 {mode} 的精確像素");
@@ -82,6 +90,7 @@ internal static class ImageToolsSelfTest
         using var spot = new Bitmap(9, 9);
         using (Graphics graphics = Graphics.FromImage(spot)) graphics.Clear(Color.Black);
         spot.SetPixel(4, 4, Color.White);
+        Reject(() => document.MeasureThreshold(ImageToolsOperations.All[16], [3, 0, 0, 201]));
         for (int mode = 0; mode < 4; mode++)
         {
             document.Load(spot, null, false);

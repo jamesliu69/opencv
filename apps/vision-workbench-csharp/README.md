@@ -25,6 +25,8 @@ Windows x64 離線工作台。桌面介面使用 C# WinForms，影像運算透�
 
 在「影像處理」開啟影像。將處理分類切到「二值化」，選擇固定門檻、Otsu 或 Triangle，再選擇二值、反向二值、截斷、低值歸零或高值歸零。二值類模式可設定命中時的亮度。自適應門檻可使用 Gaussian 或平均值，並選擇二值或反向二值。這些門檻操作使用 8 位元灰階計算。
 
+選固定門檻、Otsu 或 Triangle 後，可按「只量測門檻」在狀態欄讀取實際數值。量測後可繼續使用目前像素、直方圖及復原歷程。按「套用操作」會產生結果並顯示門檻。自適應門檻的結果由各區域分別計算。
+
 在「形態學」選擇侵蝕、膨脹、開運算、閉運算、形態學梯度、頂帽或黑帽。依影像選擇矩形、十字、橢圓或菱形結構元素，再設定奇數邊長與次數。「套用操作」以目前結果為輸入。使用「復原上一步」回到上一張結果，或使用「另存結果」匯出。
 
 ## 設定 PNG 與 JPEG 編碼
@@ -61,7 +63,7 @@ Windows x64 離線工作台。桌面介面使用 C# WinForms，影像運算透�
 在同一個 Windows 使用者工作階段執行桌面驗收。它會短暫顯示解壓後的程式及原生檔案對話框，並在 `.build/evidence` 保留輸入、匯出 PNG 與驗收報告。
 
 ~~~powershell
-.\verify-processing-ui.ps1 -ZipPath .\dist\<建置時間>\OpenCV-Vision-Workbench-CSharp-Windows-x64.zip -CheckOpenCvEncoding -CheckOriginalPng -CheckBilevelPng
+.\verify-processing-ui.ps1 -ZipPath .\dist\<建置時間>\OpenCV-Vision-Workbench-CSharp-Windows-x64.zip -CheckOpenCvEncoding -CheckOriginalPng -CheckBilevelPng -CheckThresholdMeasure
 ~~~
 
 儲存庫內的 `OPEN_CV_COVERAGE.md` 記錄來源 API、工作台入口及驗收範圍。
