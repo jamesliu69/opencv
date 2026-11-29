@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="_leftTitle.Text" xml:space="preserve"><value>匯入 / 發布模型</value></data>
+  <data name="_rightTitle.Text" xml:space="preserve"><value>已發布模型 / 推論測試</value></data>
+  <data name="_select.Text" xml:space="preserve"><value>選擇 ONNX 模型</value></data>
+  <data name="_confidenceLabel.Text" xml:space="preserve"><value>測試 Confidence</value></data>
+  <data name="_nmsLabel.Text" xml:space="preserve"><value>NMS IoU</value></data>
+  <data name="_anomalyMaximumLabel.Text" xml:space="preserve"><value>最大允收異常分數</value></data>
+  <data name="_evaluate.Text" xml:space="preserve"><value>獨立標註資料集評估</value></data>
+  <data name="_annotate.Text" xml:space="preserve"><value>建立空間真值標註</value></data>
+  <data name="_nameLabel.Text" xml:space="preserve"><value>模型名稱</value></data>
+  <data name="_licenseLabel.Text" xml:space="preserve"><value>授權 / 來源 / 商用權利</value></data>
+  <data name="_scaleLabel.Text" xml:space="preserve"><value>Scale（DN × Scale）</value></data>
+  <data name="_offsetLabel.Text" xml:space="preserve"><value>Offset（+ Offset）</value></data>
+  <data name="_outputLabel.Text" xml:space="preserve"><value>輸出解讀</value></data>
+  <data name="_labelsLabel.Text" xml:space="preserve"><value>類別標籤（依輸出 index，每行一個）</value></data>
+  <data name="_newVersion.Text" xml:space="preserve"><value>新增至選定模型版本</value></data>
+  <data name="_import.Text" xml:space="preserve"><value>發布不可變版本</value></data>
+  <data name="_test.Text" xml:space="preserve"><value>選擇測試影像並推論</value></data>
+  <data name="_status.Text" xml:space="preserve"><value>僅接受自含固定 NCHW float32 模型及明確輸出契約，需確認模型商用權利。</value></data>
+  <data name="_apply.Text" xml:space="preserve"><value>套用選定模型</value></data>
+  <data name="_stop.Text" xml:space="preserve"><value>取消作業</value></data>
+  <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
+  <data name="$this.Text" xml:space="preserve"><value>VisionPro | 離線 AI 模型</value></data>
+</root>

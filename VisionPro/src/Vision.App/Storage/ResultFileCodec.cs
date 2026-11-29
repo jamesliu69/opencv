@@ -76,6 +76,7 @@ internal static class ResultFileCodec
     internal static XElement Encode(Stored stored)
     {
         var r = stored.Record;
+        ValidateFrame(r);
         return new XElement("Inspection", new XAttribute("format", 2),
             new XElement("RequestId", r.RequestId.ToString("N")),
             Text("Serial", r.Serial), Text("Lot", r.Lot),
@@ -95,12 +96,31 @@ internal static class ResultFileCodec
             stored.OverlayHash is null ? null : new XElement("OverlayHash", stored.OverlayHash),
             new XElement("Tools", r.Tools.Select(t => new XElement("Tool",
                 new XAttribute("id", t.ToolId.ToString("N")), Text("Name", t.Name),
+                t.ToolVersion is null ? null : Text("ToolVersion", t.ToolVersion),
                 new XElement("Status", t.Status), new XElement("ElapsedMs", t.ElapsedMs), Text("Detail", t.Detail),
                 new XElement("Findings", t.Findings.Select(f => new XElement("Finding",
                     new XAttribute("x", f.X), new XAttribute("y", f.Y), new XAttribute("width", f.Width),
                     new XAttribute("height", f.Height), new XAttribute("area", f.Area)))),
                 t.Measurements is null ? null : new XElement("Measurements", t.Measurements.Select(m =>
-                    new XElement("Measurement", Text("Name", m.Name), new XElement("Value", m.Value), Text("Unit", m.Unit)))),
+                    new XElement("Measurement", Text("Name", m.Name), new XElement("Value", m.Value), Text("Unit", m.Unit),
+                        m.Nominal.HasValue ? new XElement("Nominal", m.Nominal.Value) : null,
+                        m.LowerLimit.HasValue ? new XElement("LowerLimit", m.LowerLimit.Value) : null,
+                        m.UpperLimit.HasValue ? new XElement("UpperLimit", m.UpperLimit.Value) : null,
+                        m.Result.HasValue ? new XElement("Result", m.Result.Value) : null))),
+                t.AiObjects is null ? null : new XElement("AiObjects", t.AiObjects.Select(o =>
+                    new XElement("Object", new XAttribute("class", o.ClassIndex), Text("Label", o.Label),
+                        new XElement("Confidence", o.Confidence), new XElement("X", o.X), new XElement("Y", o.Y),
+                        new XElement("Width", o.Width), new XElement("Height", o.Height)))),
+                t.Barcodes is null ? null : new XElement("Barcodes", t.Barcodes.Select(b =>
+                    new XElement("Barcode", new XAttribute("kind", b.Kind), Text("Text", b.Text),
+                        new XElement("Points", b.Points.Select(p => new XElement("Point",
+                            new XAttribute("x", p.X), new XAttribute("y", p.Y))))))),
+                t.Ocr is null ? null : new XElement("Ocr", Text("Text", t.Ocr.Text),
+                    new XElement("MeanConfidence", t.Ocr.MeanConfidence),
+                    new XElement("Words", t.Ocr.Words.Select(w => new XElement("Word",
+                        Text("Text", w.Text), new XElement("Confidence", w.Confidence),
+                        new XElement("Bounds", new XAttribute("x", w.Bounds.X), new XAttribute("y", w.Bounds.Y),
+                            new XAttribute("width", w.Bounds.Width), new XAttribute("height", w.Bounds.Height)))))),
                 t.Codes is null ? null : new XElement("Codes", t.Codes.Select(c =>
                     new XElement("Code", c.Text is null ? null : Text("Text", c.Text),
                         new XElement("Corners", c.Corners.Select(p => new XElement("Corner",
@@ -119,8 +139,20 @@ internal static class ResultFileCodec
                 XmlConvert.ToInt32(Attr(f, "width")), XmlConvert.ToInt32(Attr(f, "height")),
                 XmlConvert.ToInt32(Attr(f, "area")))).ToArray())
         {
+            ToolVersion = Optional(t, "ToolVersion"),
             Measurements = t.Element("Measurements")?.Elements("Measurement").Select(m =>
-                new ImageMeasurement(Get(m, "Name"), XmlConvert.ToDouble(Get(m, "Value")), Get(m, "Unit"))).ToArray(),
+                new ImageMeasurement(Get(m, "Name"), XmlConvert.ToDouble(Get(m, "Value")), Get(m, "Unit"))
+                {
+                    Nominal = (double?)m.Element("Nominal"), LowerLimit = (double?)m.Element("LowerLimit"),
+                    UpperLimit = (double?)m.Element("UpperLimit"),
+                    Result = m.Element("Result") is { } result ? Status(result.Value) : null
+                }).ToArray(),
+            Barcodes = DecodeBarcodes(UniqueOptional(t, "Barcodes")),
+            Ocr = DecodeOcr(UniqueOptional(t, "Ocr")),
+            AiObjects = t.Element("AiObjects")?.Elements("Object").Select(o => new AiObjectObservation(
+                XmlConvert.ToInt32(Attr(o, "class")), Get(o, "Label"), XmlConvert.ToDouble(Get(o, "Confidence")),
+                XmlConvert.ToSingle(Get(o, "X")), XmlConvert.ToSingle(Get(o, "Y")),
+                XmlConvert.ToSingle(Get(o, "Width")), XmlConvert.ToSingle(Get(o, "Height")))).ToArray(),
             Codes = t.Element("Codes")?.Elements("Code").Select(c => new CodeObservation(Optional(c, "Text"),
                 Required(c, "Corners").Elements("Corner").Select(p => new CodeCorner(
                     XmlConvert.ToSingle(Attr(p, "x")), XmlConvert.ToSingle(Attr(p, "y")))).ToArray())).ToArray()
@@ -159,6 +191,7 @@ internal static class ResultFileCodec
         {
             if (record.Status is InspectionStatus.OK or InspectionStatus.NG)
                 throw new InvalidDataException("完成的檢測必須具有有效 Frame metadata。");
+            ValidateIndustrialText(record);
             return;
         }
         int bytesPerPixel = frame.PixelFormat switch
@@ -172,7 +205,143 @@ internal static class ResultFileCodec
             frame.Timestamp == default || string.IsNullOrEmpty(record.SourceHash) ||
             frame.Width <= 0 || frame.Height <= 0 || frame.Stride < (long)frame.Width * bytesPerPixel)
             throw new InvalidDataException("影像 metadata 與工件不一致。");
+        ValidateIndustrialText(record);
     }
+
+    // 新增的工業文字節點採明確結構，不忽略重複或未知的子節點、屬性。
+    private static XElement? UniqueOptional(XElement parent, string name)
+    {
+        var items = parent.Elements(name).ToArray();
+        if (items.Length > 1) throw new InvalidDataException($"檢測 XML 重複 {name}。");
+        return items.SingleOrDefault();
+    }
+
+    private static void Structure(XElement element, string[] attributes, params string[] children)
+    {
+        if (element.Attributes().Count() != attributes.Length ||
+            !element.Attributes().Select(a => a.Name).ToHashSet().SetEquals(attributes.Select(XName.Get)) ||
+            !element.Elements().Select(e => e.Name).SequenceEqual(children.Select(XName.Get)) ||
+            element.Nodes().Any(n => n is not XElement && (n is not XText text || !string.IsNullOrWhiteSpace(text.Value))))
+            throw new InvalidDataException($"工業文字 XML 結構無效：{element.Name}。");
+    }
+
+    private static void CollectionStructure(XElement element, string child)
+    {
+        if (element.HasAttributes || element.Elements().Any(e => e.Name != child) ||
+            element.Nodes().Any(n => n is not XElement && (n is not XText text || !string.IsNullOrWhiteSpace(text.Value))))
+            throw new InvalidDataException($"工業文字 XML 集合無效：{element.Name}。");
+    }
+
+    private static string StrictText(XElement element)
+    {
+        if (element.Nodes().Any(n => n is not XText) || element.Attributes().Any(a => a.Name != "encoding") ||
+            element.Attributes().Count() > 1)
+            throw new InvalidDataException("工業文字 XML 內容或屬性無效。");
+        if (!element.HasAttributes) return element.Value;
+        if ((string?)element.Attribute("encoding") != "base64")
+            throw new InvalidDataException("不支援的工業文字編碼。");
+        try
+        {
+            byte[] bytes = Convert.FromBase64String(element.Value);
+            if (Convert.ToBase64String(bytes) != element.Value)
+                throw new InvalidDataException("工業文字 Base64 格式無效。");
+            return Utf8.GetString(bytes);
+        }
+        catch (Exception ex) when (ex is FormatException or DecoderFallbackException)
+        { throw new InvalidDataException("工業文字 Base64 或 UTF-8 無效。", ex); }
+    }
+
+    private static double Confidence(XElement element)
+    {
+        if (element.HasAttributes || element.Nodes().Any(n => n is not XText))
+            throw new InvalidDataException("OCR 信心 XML 結構無效。");
+        return XmlConvert.ToDouble(element.Value);
+    }
+
+    private static DecodedBarcode[]? DecodeBarcodes(XElement? element)
+    {
+        if (element is null) return null;
+        CollectionStructure(element, "Barcode");
+        return element.Elements().Select(b =>
+        {
+            Structure(b, ["kind"], "Text", "Points");
+            string rawKind = Attr(b, "kind");
+            if (!Enum.TryParse<IndustrialCodeKind>(rawKind, false, out var kind) ||
+                !Enum.IsDefined(kind) || kind.ToString() != rawKind)
+                throw new InvalidDataException("條碼種類無效。");
+            var points = Required(b, "Points");
+            CollectionStructure(points, "Point");
+            return new DecodedBarcode(kind, StrictText(Required(b, "Text")), points.Elements().Select(p =>
+            {
+                Structure(p, ["x", "y"]);
+                return new CodeCorner(XmlConvert.ToSingle(Attr(p, "x")), XmlConvert.ToSingle(Attr(p, "y")));
+            }).ToArray());
+        }).ToArray();
+    }
+
+    private static OcrObservation? DecodeOcr(XElement? element)
+    {
+        if (element is null) return null;
+        Structure(element, [], "Text", "MeanConfidence", "Words");
+        var words = Required(element, "Words");
+        CollectionStructure(words, "Word");
+        return new OcrObservation(StrictText(Required(element, "Text")), Confidence(Required(element, "MeanConfidence")),
+            words.Elements().Select(w =>
+            {
+                Structure(w, [], "Text", "Confidence", "Bounds");
+                var bounds = Required(w, "Bounds");
+                Structure(bounds, ["x", "y", "width", "height"]);
+                return new OcrWord(StrictText(Required(w, "Text")), Confidence(Required(w, "Confidence")),
+                    new Rectangle(XmlConvert.ToInt32(Attr(bounds, "x")), XmlConvert.ToInt32(Attr(bounds, "y")),
+                        XmlConvert.ToInt32(Attr(bounds, "width")), XmlConvert.ToInt32(Attr(bounds, "height"))));
+            }).ToArray());
+    }
+
+    private static void ValidateIndustrialText(InspectionRecord record)
+    {
+        foreach (var tool in record.Tools)
+        {
+            bool barcodeTool = tool.ToolVersion?.StartsWith("ZXing.Net/", StringComparison.Ordinal) == true;
+            bool ocrTool = tool.ToolVersion?.StartsWith("Tesseract/", StringComparison.Ordinal) == true;
+            bool completed = tool.Status is InspectionStatus.OK or InspectionStatus.NG;
+            if (barcodeTool && completed && tool.Barcodes is null || ocrTool && completed && tool.Ocr is null ||
+                tool.Barcodes is not null && (!barcodeTool || !completed || tool.Ocr is not null || tool.Codes is not null) ||
+                tool.Ocr is not null && (!ocrTool || !completed || tool.Codes is not null))
+                throw new InvalidDataException("工業文字結果與工具版本或執行狀態不符。");
+            if (tool.Barcodes is null && tool.Ocr is null) continue;
+            var frame = record.Frame ?? throw new InvalidDataException("工業文字結果缺少影像 metadata。");
+            if (tool.Barcodes is { } barcodes)
+            {
+                if (tool.Status == InspectionStatus.OK && barcodes.Length != 1)
+                    throw new InvalidDataException("通過的條碼工具必須有一個解碼結果。");
+                foreach (var barcode in barcodes)
+                {
+                    if (barcode is null || !Enum.IsDefined(barcode.Kind) || string.IsNullOrEmpty(barcode.Text) ||
+                        barcode.Points is null || barcode.Points.Any(p => p is null || !float.IsFinite(p.X) ||
+                            !float.IsFinite(p.Y) || p.X < 0 || p.Y < 0 || p.X >= frame.Width || p.Y >= frame.Height))
+                        throw new InvalidDataException("條碼文字、種類或定位點無效。");
+                }
+                if (barcodes.Select(b => b.Kind).Distinct().Skip(1).Any())
+                    throw new InvalidDataException("同一條碼工具回傳不同碼制。");
+            }
+            if (tool.Ocr is { } ocr)
+            {
+                if (ocr.Text is null || !ValidConfidence(ocr.MeanConfidence) || ocr.Words is null ||
+                    (ocr.Text.Length == 0 && (ocr.Words.Length != 0 || tool.Status == InspectionStatus.OK)))
+                    throw new InvalidDataException("OCR 文字或平均信心無效。");
+                foreach (var word in ocr.Words)
+                {
+                    if (word is null || string.IsNullOrEmpty(word.Text) || !ValidConfidence(word.Confidence) ||
+                        word.Bounds.X < 0 || word.Bounds.Y < 0 || word.Bounds.Width <= 0 || word.Bounds.Height <= 0 ||
+                        (long)word.Bounds.X + word.Bounds.Width > frame.Width ||
+                        (long)word.Bounds.Y + word.Bounds.Height > frame.Height)
+                        throw new InvalidDataException("OCR 字框、文字或信心無效。");
+                }
+            }
+        }
+    }
+
+    private static bool ValidConfidence(double value) => double.IsFinite(value) && value is >= 0 and <= 1;
 
     // Excel 公式注入防護；所有欄位以 RFC 4180 規則引用。
     internal static string Csv(params string[] values) => string.Join(',', values.Select(value => Cell(value, true)));
@@ -208,8 +377,10 @@ internal static class ResultFileCodec
     {
         foreach (var tool in s.Record.Tools)
         foreach (var m in tool.Measurements ?? [])
-            yield return Csv(s.Record.RequestId.ToString("N"), tool.ToolId.ToString("N"), tool.Name, "",
-                m.Name) + "," + Cell(Number(m.Value), false) + "," + Csv(m.Unit, "", "", tool.Status.ToString());
+            yield return Csv(s.Record.RequestId.ToString("N"), tool.ToolId.ToString("N"), tool.Name, tool.ToolVersion ?? "",
+                m.Name) + "," + Cell(Number(m.Value), false) + "," + Cell(m.Unit, true) + "," +
+                Cell(m.LowerLimit.HasValue ? Number(m.LowerLimit.Value) : "", false) + "," +
+                Cell(m.UpperLimit.HasValue ? Number(m.UpperLimit.Value) : "", false) + "," + Csv((m.Result ?? tool.Status).ToString());
     }
 
     internal static string SourceName(byte[] bytes)

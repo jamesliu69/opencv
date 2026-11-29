@@ -41,6 +41,26 @@ internal sealed class InspectionRequestJournal : IDisposable
 
     internal sealed record Entry(string RequestJson, InspectionProtocolReply? Reply, bool Acknowledged);
 
+    // Historical inspection never opens the journal owner or runs crash recovery.
+    internal static Entry? ReadOnlyEvidence(string directory, Guid requestId)
+    {
+        if (requestId == Guid.Empty) throw new ArgumentException("Request ID 不可為空。");
+        string path = Path.Combine(Path.GetFullPath(directory), requestId.ToString("N") + ".xml");
+        for (string? parent = Path.GetDirectoryName(path); parent is not null; parent = Path.GetDirectoryName(parent))
+        {
+            try
+            {
+                if ((File.GetAttributes(parent) & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != FileAttributes.Directory)
+                    throw new InvalidDataException("通訊歷史目錄不安全。");
+            }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+        }
+        try { return Read(path, requestId); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    }
+
     internal Entry? Find(Guid id)
     {
         lock (_gate)
@@ -98,7 +118,9 @@ internal sealed class InspectionRequestJournal : IDisposable
     {
         if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
             throw new InvalidDataException("通訊紀錄不得使用重新解析點或裝置。");
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        if (stream.Length is <= 0 or > 512 * 1024)
+            throw new InvalidDataException("通訊紀錄檔案大小無效。");
         using var reader = XmlReader.Create(stream, new XmlReaderSettings
         {
             DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 128 * 1024

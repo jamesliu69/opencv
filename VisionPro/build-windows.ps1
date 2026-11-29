@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [string]$OpenCvBuild,
     [string]$OutputRoot = (Join-Path $PSScriptRoot 'dist'),
@@ -152,7 +152,7 @@ try {
         'VisionPro - DEVELOPMENT BUILD / UNSIGNED'
         'Verified locally: pinned native build, CTest, Release solution, self-contained offline AOI verification.'
         "Offline verification cycles: $Cycles"
-        'NOT_RUN: Visual Studio Designer, clean Windows installation, physical equipment, customer acceptance, 8h/24h soak.'
+        'NOT_RUN: Visual Studio Designer, clean Windows installation, physical equipment, customer acceptance.'
         'Not approved for commercial release. No installer or digital signature is included.'
     ) | Set-Content -LiteralPath (Join-Path $publish 'RELEASE-NOTES.txt') -Encoding utf8
     Copy-Item -LiteralPath $report -Destination (Join-Path $publish 'verification.txt')

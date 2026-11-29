@@ -5,6 +5,12 @@ namespace VisionPro;
 
 partial class CalibrationDialog
 {
+    private Label _boardKindLabel = null!;
+    private ComboBox _boardKind = null!;
+    private Label _markerLabel = null!;
+    private NumericUpDown _marker = null!;
+    private Label _dictionaryLabel = null!;
+    private ComboBox _dictionary = null!;
     private Label _columnsLabel = null!;
     private NumericUpDown _columns = null!;
     private Label _rowsLabel = null!;
@@ -42,6 +48,8 @@ partial class CalibrationDialog
     private SplitContainer _split = null!;
     private Label _status = null!;
     private Button _close = null!;
+    private Button _apply = null!;
+    private Button _detach = null!;
     private FlowLayoutPanel _footerRow = null!;
     private Label _hint = null!;
     private TableLayoutPanel _layout = null!;
@@ -50,6 +58,13 @@ partial class CalibrationDialog
     {
         var resources = new System.ComponentModel.ComponentResourceManager(typeof(CalibrationDialog));
         SuspendLayout();
+        _boardKindLabel = new Label();
+        _boardKind = new ComboBox();
+        _markerLabel = new Label();
+        _marker = new NumericUpDown();
+        ((System.ComponentModel.ISupportInitialize)_marker).BeginInit();
+        _dictionaryLabel = new Label();
+        _dictionary = new ComboBox();
         _columnsLabel = new Label();
         _columns = new NumericUpDown();
         ((System.ComponentModel.ISupportInitialize)_columns).BeginInit();
@@ -101,6 +116,8 @@ partial class CalibrationDialog
         _split.SuspendLayout();
         _status = new Label();
         _close = new Button();
+        _apply = new Button();
+        _detach = new Button();
         _footerRow = new FlowLayoutPanel();
         _footerRow.SuspendLayout();
         _hint = new Label();
@@ -156,7 +173,34 @@ partial class CalibrationDialog
         _boardRow.AutoSizeMode = AutoSizeMode.GrowAndShrink;
         _boardRow.WrapContents = true;
         _boardRow.Name = "_boardRow";
-        _boardRow.Controls.AddRange(new Control[] { _columnsLabel, _columns, _rowsLabel, _rows, _squareLabel, _square, _select, _solve, _stop });
+        _boardKindLabel.AutoSize = true;
+        _boardKindLabel.Margin = new Padding(4, 9, 4, 3);
+        _boardKindLabel.Name = "_boardKindLabel";
+        resources.ApplyResources(_boardKindLabel, "_boardKindLabel");
+        _boardKind.DropDownStyle = ComboBoxStyle.DropDownList;
+        _boardKind.Width = 170;
+        _boardKind.Name = "_boardKind";
+        _markerLabel.AutoSize = true;
+        _markerLabel.Margin = new Padding(4, 9, 4, 3);
+        _markerLabel.Name = "_markerLabel";
+        resources.ApplyResources(_markerLabel, "_markerLabel");
+        _marker.Minimum = 0.001m;
+        _marker.Maximum = 100000;
+        _marker.Value = 7;
+        _marker.DecimalPlaces = 3;
+        _marker.Increment = 0.1m;
+        _marker.Width = 90;
+        _marker.Name = "_marker";
+        _dictionaryLabel.AutoSize = true;
+        _dictionaryLabel.Margin = new Padding(4, 9, 4, 3);
+        _dictionaryLabel.Name = "_dictionaryLabel";
+        resources.ApplyResources(_dictionaryLabel, "_dictionaryLabel");
+        _dictionary.DropDownStyle = ComboBoxStyle.DropDownList;
+        _dictionary.Width = 145;
+        _dictionary.Name = "_dictionary";
+        _boardRow.Controls.AddRange(new Control[] { _boardKindLabel, _boardKind, _columnsLabel, _columns,
+            _rowsLabel, _rows, _squareLabel, _square, _markerLabel, _marker, _dictionaryLabel, _dictionary,
+            _select, _solve, _stop });
         _nameLabel.AutoSize = true;
         _nameLabel.Margin = new Padding(4, 9, 4, 3);
         _nameLabel.Name = "_nameLabel";
@@ -303,12 +347,20 @@ partial class CalibrationDialog
         _close.MinimumSize = new Size(90, 32);
         _close.Name = "_close";
         resources.ApplyResources(_close, "_close");
+        _apply.AutoSize = true;
+        _apply.MinimumSize = new Size(90, 32);
+        _apply.Name = "_apply";
+        resources.ApplyResources(_apply, "_apply");
+        _detach.AutoSize = true;
+        _detach.MinimumSize = new Size(90, 32);
+        _detach.Name = "_detach";
+        resources.ApplyResources(_detach, "_detach");
         _footerRow.Dock = DockStyle.Top;
         _footerRow.AutoSize = true;
         _footerRow.AutoSizeMode = AutoSizeMode.GrowAndShrink;
         _footerRow.WrapContents = true;
         _footerRow.Name = "_footerRow";
-        _footerRow.Controls.AddRange(new Control[] { _status, _close });
+        _footerRow.Controls.AddRange(new Control[] { _apply, _detach, _close, _status });
         _hint.Dock = DockStyle.Fill;
         _hint.AutoSize = true;
         _hint.Name = "_hint";
@@ -352,6 +404,7 @@ partial class CalibrationDialog
         ((System.ComponentModel.ISupportInitialize)_days).EndInit();
         _boardRow.ResumeLayout(false);
         ((System.ComponentModel.ISupportInitialize)_square).EndInit();
+        ((System.ComponentModel.ISupportInitialize)_marker).EndInit();
         ((System.ComponentModel.ISupportInitialize)_rows).EndInit();
         ((System.ComponentModel.ISupportInitialize)_columns).EndInit();
         ResumeLayout(false);

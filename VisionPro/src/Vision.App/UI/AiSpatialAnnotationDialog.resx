@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="$this.Text" xml:space="preserve"><value>AI 人工真值標註</value></data>
+  <data name="_open.Text" xml:space="preserve"><value>開啟資料集</value></data>
+  <data name="_help.Text" xml:space="preserve"><value>選擇類別後在原圖拖曳新增框，或輸入像素邊界座標。選擇清單中的框可修改、刪除。每張圖均須人工確認。</value></data>
+  <data name="_classLabel.Text" xml:space="preserve"><value>模型類別</value></data>
+  <data name="_coordinateLabel.Text" xml:space="preserve"><value>X、Y、寬、高（原圖像素邊界）</value></data>
+  <data name="_add.Text" xml:space="preserve"><value>新增框</value></data>
+  <data name="_update.Text" xml:space="preserve"><value>修改選取框</value></data>
+  <data name="_delete.Text" xml:space="preserve"><value>刪除選取框</value></data>
+  <data name="_negative.Text" xml:space="preserve"><value>確認無目標（負樣本）</value></data>
+  <data name="_maskHelp.Text" xml:space="preserve"><value>從資料集 masks 資料夾選取人工 CSV 遮罩。每個整數代表模型類別，尺寸須與模型輸出網格相符。疊圖僅供人工核對，CSV 不修改。</value></data>
+  <data name="_maskLabel.Text" xml:space="preserve"><value>選取 CSV 遮罩</value></data>
+  <data name="_confirm.Text" xml:space="preserve"><value>確認此張真值</value></data>
+  <data name="_save.Text" xml:space="preserve"><value>建立 truth.xml</value></data>
+  <data name="_cancel.Text" xml:space="preserve"><value>取消／關閉</value></data>
+</root>

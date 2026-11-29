@@ -139,6 +139,47 @@ internal static class CalibrationVerification
         Reject(() => repository.Load(id, 1), "SHA-256 tamper rejection");
         File.WriteAllBytes(version1Path, v1Bytes);
         Require(repository.Load(id, 1).Model.Rms == fit.Model.Rms, "restored verified original");
+
+        // 正式 Recipe 持有完整校正快照；匯出、匯入與 Runtime 不依賴當前最新校正版。
+        var quality = new InspectionTool(Guid.NewGuid(), "calibrated quality", ToolKind.ImageQuality, true,
+            new Roi(100, 100, 200, 200), 0, 1, 0, -1, -1, AlignmentMode.Fixed, Morphology.None, 3)
+            { Quality = new QualityLimits(8, 0, 255, 0, 0) };
+        var recipe = new Recipe(Guid.NewGuid(), 1, "calibrated", "", [quality]) { Calibration = restored };
+        string recipeRoot = Path.Combine(directory, "Recipes");
+        var recipes = new RecipeRepository(recipeRoot);
+        var published = recipes.Publish(recipe, null);
+        var loaded = recipes.LoadPublished(recipe.Id, 1);
+        Require(loaded.Recipe.Calibration is { } calibration && calibration.Id == id && calibration.Version == 1 &&
+            calibration.Model.Matrix.SequenceEqual(restored.Model.Matrix), "Recipe pinned calibration snapshot");
+        AdvancedPipelineVerification.ValidateSchema(Path.Combine(recipeRoot, "published", recipe.Id.ToString("N"), "00000001.xml"));
+        string exported = Path.Combine(directory, "calibrated.vrecipe");
+        var package = new RecipePackage(recipes, new AiModelRepository(Path.Combine(directory, "AI")));
+        package.ExportPublished(recipe.Id, 1, exported, "QA", _ => "Self-authored calibration fixture; commercial use and redistribution permitted.");
+        Require(package.ImportDraft(exported, "test", _ => true).Recipe.Calibration?.Version == 1, "portable calibration snapshot");
+        var expectedQuality = NativeQualityCodes.Measure(preview, quality.Region);
+        var results = new ResultRepository(Path.Combine(directory, "Results"));
+        var runtime = new Runtime(results);
+        InspectionOutput Inspect(PublishedRecipe snapshot, string path, bool persist = true) =>
+            runtime.InspectAsync(snapshot, path, "calibration-test", "", TimeSpan.FromSeconds(30),
+                CancellationToken.None, persist: persist).GetAwaiter().GetResult();
+        using (var output = Inspect(published, files[0]))
+        {
+            Require(output.Record.Status == InspectionStatus.OK &&
+                Math.Abs(output.Record.Tools[0].Measurements!.Single(x => x.Name == "平均亮度").Value - expectedQuality.Mean) < 1e-9,
+                "runtime must measure corrected pixels");
+            Require(results.ReadSource(output.Record.RequestId)!.SequenceEqual(File.ReadAllBytes(files[0])),
+                "original encoded image must remain unchanged");
+        }
+        using (var badSize = Inspect(published, otherSize))
+            Require(badSize.Record.Status == InspectionStatus.ERROR &&
+                badSize.Record.Tools[0].Status == InspectionStatus.NOT_INSPECTED, "runtime calibration size gate");
+        var expired = restored with { CreatedUtc = now.AddDays(-2), ExpiresUtc = now.AddDays(-1) };
+        var expiredRecipe = recipe with { Calibration = expired };
+        Reject(() => recipes.Publish(expiredRecipe, null), "expired calibration publication");
+        using (var expiredResult = Inspect(RecipeRepository.CreatePreview(expiredRecipe, null), files[0], false))
+            Require(expiredResult.Record.Status == InspectionStatus.ERROR, "runtime expired calibration gate");
+        loaded.Recipe.Calibration!.Model.Matrix[0] += 1;
+        Reject(() => RecipeRepository.VerifySnapshot(loaded, true), "calibration snapshot tamper");
     }
 
     private static PointF[] Corners((double X, double Y, double Z, double Tx, double Ty, double Tz) pose,

@@ -6,12 +6,19 @@ using static VisionPro.AtomicFileMutation;
 namespace VisionPro;
 
 /// <summary>單一寫入者、不可變檢測資料、原子目錄提交及可重建的日分區 CSV。</summary>
-internal sealed class ResultRepository
+internal sealed partial class ResultRepository
 {
     private const string Layout = "VisionPro.Results/2";
-    private const long MinimumFreeBytes = 64L * 1024 * 1024;
+    private readonly Func<StorageMaintenanceSettings> _capacitySettings;
+    private readonly Func<string, long?> _freeBytes;
+    private const string PurgedPrefix = "Purged-";
+    private const string TombstonePrefix = "PURGED/1\n";
     private readonly string _root;
     private readonly object _gate = new();
+    // MES is bound to the product's canonical <dataRoot>/Results repository.
+    // Standalone result archives cannot be paired with an unrelated MES outbox.
+    internal string? MesDataRoot => string.Equals(Path.GetFileName(_root), "Results",
+        StringComparison.OrdinalIgnoreCase) ? Path.GetDirectoryName(_root) : null;
     private string IndexRoot => Path.Combine(_root, "_index");
     private string PendingRoot => Path.Combine(_root, "_pending");
     private string RecoveryRoot => Path.Combine(_root, "_recovery");
@@ -25,9 +32,12 @@ internal sealed class ResultRepository
         internal double? Yield => OK + NG == 0 ? null : (double)OK / (OK + NG);
     }
 
-    internal ResultRepository(string directory)
+    internal ResultRepository(string directory, Func<StorageMaintenanceSettings>? settings = null,
+        Func<string, long?>? freeBytes = null)
     {
         _root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        _capacitySettings = settings ?? (() => StorageMaintenanceSettings.Default);
+        _freeBytes = freeBytes ?? StorageCapacity.ReadFreeBytes;
         Directory.CreateDirectory(_root);
         using var guard = AcquireLock(create: true);
         string marker = Path.Combine(_root, "Layout.txt");
@@ -66,15 +76,9 @@ internal sealed class ResultRepository
             throw new InvalidDataException("檢測資料目錄不完整。");
     }
 
-    internal long? FreeBytes
-    {
-        get
-        {
-            try { return new DriveInfo(Path.GetPathRoot(_root)!).AvailableFreeSpace; }
-            catch (IOException) { return null; }
-            catch (UnauthorizedAccessException) { return null; }
-        }
-    }
+    internal long? FreeBytes => _freeBytes(_root);
+    internal StorageCapacity Capacity => StorageCapacity.Evaluate(_capacitySettings(), FreeBytes);
+    internal void RequireAdmission() => Capacity.RequireAvailable();
 
     private static string Relative(InspectionRecord r)
     {
@@ -126,7 +130,15 @@ internal sealed class ResultRepository
     {
         string index = IndexPath(id);
         if (!File.Exists(index)) return null;
-        string path = ResolveRecord(ReadText(index), id);
+        string text = ReadText(index);
+        bool purged = text.StartsWith(TombstonePrefix, StringComparison.Ordinal);
+        string path = ResolveRecord(purged ? text[TombstonePrefix.Length..] : text, id);
+        if (purged)
+        {
+            if (Directory.Exists(path) || Path.GetFileName(Path.GetDirectoryName(path)!) is not ("OK" or "NG"))
+                throw new InvalidDataException("已清除 RequestId 索引不一致。");
+            return null;
+        }
         return Directory.Exists(path) ? path : throw new InvalidDataException("RequestId 索引指向不存在的檢測紀錄。");
     }
 
@@ -151,12 +163,12 @@ internal sealed class ResultRepository
             if (File.Exists(IndexPath(record.RequestId)))
                 throw new InvalidOperationException($"RequestId {record.RequestId:N} 已存在，不得重複計數。");
             long bytes = (long)(raw?.Length ?? 0) + (overlay?.Length ?? 0);
-            if (FreeBytes is long free && free < bytes + MinimumFreeBytes)
-                throw new IOException("檢測儲存空間不足，請備份並釋放空間後復原。");
+            Capacity.RequireAvailable(bytes);
 
             string relative = Relative(record);
             string destination = ResolveRecord(relative, record.RequestId);
             string day = Path.GetDirectoryName(Path.GetDirectoryName(destination)!)!;
+            RequireMutableDay(day);
             string pending = Path.Combine(PendingRoot, record.RequestId.ToString("N"));
             string payload = Path.Combine(pending, "Payload");
             Directory.CreateDirectory(payload);
@@ -177,6 +189,10 @@ internal sealed class ResultRepository
                     .Select(p => new XElement("File", new XAttribute("name", Path.GetFileName(p)),
                         new XAttribute("sha256", ResultFileCodec.HashFile(p))))));
             _ = Load(payload, verifyAll: true);
+            // 預留日 CSV 投影與索引空間；不足時保留 pending 證據、不發布 OK/NG。
+            long remaining = checked(new FileInfo(Path.Combine(payload, "Inspection.csv")).Length +
+                new FileInfo(Path.Combine(payload, "Measurements.csv")).Length + 65536);
+            Capacity.RequireAvailable(remaining);
 
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
             string index = IndexPath(record.RequestId);
@@ -206,6 +222,9 @@ internal sealed class ResultRepository
 
     private void RecoverPending()
     {
+        RecoverArtifactStages();
+        foreach (string purged in Directory.EnumerateDirectories(RecoveryRoot, PurgedPrefix + "*"))
+            CompletePurge(purged);
         foreach (string pending in Directory.EnumerateDirectories(PendingRoot))
         {
             Guid id = Guid.ParseExact(Path.GetFileName(pending), "N");
@@ -284,6 +303,7 @@ internal sealed class ResultRepository
 
     private void RebuildDay(string day)
     {
+        RequireMutableDay(day);
         string[] records = RecordDirectories(day).OrderBy(Path.GetFileName, StringComparer.Ordinal).ToArray();
         foreach (string path in records) _ = LoadCommitted(path, verifyAll: true);
         foreach ((string name, string header) in new[]
@@ -299,7 +319,8 @@ internal sealed class ResultRepository
                     stream.Write(ResultFileCodec.Utf8.GetBytes(header + "\r\n"));
                     foreach (string path in records)
                     {
-                        using var input = File.OpenRead(Path.Combine(path, name));
+                        using var retained = new RetainedArtifact.Reader(Path.Combine(path, name));
+                        using var input = retained.Open();
                         input.CopyTo(stream);
                     }
                     stream.Flush(true);
@@ -336,16 +357,25 @@ internal sealed class ResultRepository
             throw new InvalidDataException("檢測 Manifest 與影像雜湊不一致。");
         if (verifyAll)
         {
-            if (!expected.Append("Manifest.xml").ToHashSet(StringComparer.Ordinal)
-                .SetEquals(Directory.EnumerateFiles(directory).Select(Path.GetFileName)!))
+            var physical = new HashSet<string>(StringComparer.Ordinal) { "Manifest.xml" };
+            foreach (string name in expected)
+            {
+                string path = Path.Combine(directory, name);
+                if (File.Exists(path)) physical.Add(name);
+                if (RetainedArtifact.IsArchivable(name) && RetainedArtifact.HasArchive(path))
+                    physical.Add(name + RetainedArtifact.Suffix);
+            }
+            if (!physical.SetEquals(Directory.EnumerateFileSystemEntries(directory).Select(Path.GetFileName)!))
                 throw new InvalidDataException("檢測資料檔案缺少或多出。");
             foreach (var pair in files)
-                if (ResultFileCodec.HashFile(Path.Combine(directory, pair.Key)) != pair.Value)
+                if ((RetainedArtifact.IsArchivable(pair.Key)
+                        ? RetainedArtifact.Inspect(Path.Combine(directory, pair.Key), pair.Value).Sha256
+                        : ResultFileCodec.HashFile(Path.Combine(directory, pair.Key))) != pair.Value)
                     throw new InvalidDataException($"檢測檔案完整性檢查失敗：{pair.Key}");
             // 雜湊只能確認檔案未意外變更；CSV 投影仍須與同一筆 XML 的內容一致。
-            if (ReadText(Path.Combine(directory, "Inspection.csv")) !=
+            if (ResultFileCodec.Utf8.GetString(RetainedArtifact.ReadBytes(Path.Combine(directory, "Inspection.csv"), files["Inspection.csv"])) !=
                     ResultFileCodec.InspectionRow(stored, Relative(stored.Record)) + "\r\n" ||
-                ReadText(Path.Combine(directory, "Measurements.csv")) !=
+                ResultFileCodec.Utf8.GetString(RetainedArtifact.ReadBytes(Path.Combine(directory, "Measurements.csv"), files["Measurements.csv"])) !=
                     string.Concat(ResultFileCodec.MeasurementRows(stored).Select(row => row + "\r\n")))
                 throw new InvalidDataException("檢測 CSV 投影與 XML 紀錄不一致。");
         }
@@ -471,7 +501,8 @@ internal sealed class ResultRepository
         var s = LoadCommitted(path);
         string? name = overlay ? s.OverlayFile : s.SourceFile;
         if (name is null) return null;
-        byte[] data = File.ReadAllBytes(Path.Combine(path, name));
+        byte[] data = overlay ? File.ReadAllBytes(Path.Combine(path, name)) :
+            RetainedArtifact.ReadBytes(Path.Combine(path, name), s.Record.SourceHash);
         if (ResultFileCodec.Hash(data) != (overlay ? s.OverlayHash : s.Record.SourceHash))
             throw new InvalidDataException("檢測影像完整性檢查失敗。");
         return data;
@@ -519,6 +550,316 @@ internal sealed class ResultRepository
         }
     }
 
+    internal sealed record PurgeReport(long OkRecords, long NgRecords, long Bytes);
+
+    internal sealed record RetentionItem(string RelativePath, Guid? RequestId, DateTimeOffset? Timestamp,
+        InspectionStatus? Status, string Serial, string Lot, long Bytes, bool Eligible, string Reason, string ManifestHash);
+    internal sealed record RetentionPreview(string Root, RetentionPolicy Policy, DateTimeOffset AsOf,
+        IReadOnlyList<RetentionItem> Items, long? FreeBytes)
+    {
+        internal long OkRecords => Items.LongCount(x => x.Eligible && x.Status == InspectionStatus.OK);
+        internal long NgRecords => Items.LongCount(x => x.Eligible && x.Status == InspectionStatus.NG);
+        internal long Bytes => Items.Where(x => x.Eligible).Sum(x => x.Bytes);
+        internal long ProtectedCount => Items.LongCount(x => !x.Eligible);
+    }
+
+    internal RetentionPreview PreviewRetention(RetentionPolicy policy, DateTimeOffset utcNow, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        RequirePlainChain(_root);
+        RequirePlain(Path.Combine(_root, "Storage.lock"), false);
+        // Global lock order: MES production lease -> result gate -> Storage.lock.
+        // No MES enqueue or settings change can race this eligibility decision.
+        using var mes = MesDataRoot is { } dataRoot ? MesAdapter.AcquireRetentionProtection(dataRoot, token) : null;
+        lock (_gate)
+        using (AcquireLock())
+            return PreviewRetentionLocked(policy, utcNow, token, mes);
+    }
+
+    private static void RequirePlain(string path, bool directory)
+    {
+        FileAttributes attributes = File.GetAttributes(path);
+        if ((attributes & (FileAttributes.ReparsePoint | FileAttributes.Device)) != 0 ||
+            ((attributes & FileAttributes.Directory) != 0) != directory)
+            throw new InvalidDataException("不安全的重新解析點、裝置或目錄：" + path);
+    }
+
+    private static void RequirePlainChain(string path)
+    {
+        var chain = new Stack<string>();
+        for (DirectoryInfo? directory = new(path); directory is not null; directory = directory.Parent)
+            chain.Push(directory.FullName);
+        foreach (string entry in chain) RequirePlain(entry, true);
+    }
+
+    private static string[] FlatFiles(string directory)
+    {
+        RequirePlainChain(directory);
+        string[] entries = Directory.GetFileSystemEntries(directory);
+        foreach (string entry in entries) RequirePlain(entry, false);
+        return entries;
+    }
+
+    private static void EnsureNotInUse(string path)
+    {
+        using var probe = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+    }
+
+    private static bool RetentionProblem(Exception error) =>
+        error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or
+            FormatException or System.Xml.XmlException or InvalidOperationException or System.Security.SecurityException;
+
+    private RetentionPreview PreviewRetentionLocked(RetentionPolicy policy, DateTimeOffset utcNow, CancellationToken token,
+        MesAdapter.RetentionProtection? mes, bool forArchive = false)
+    {
+        RequirePlainChain(_root);
+        RequirePlainChain(IndexRoot);
+        RequirePlainChain(PendingRoot);
+        RequirePlainChain(RecoveryRoot);
+        RequirePlain(Path.Combine(_root, "Layout.txt"), false);
+        RequireLayout();
+        var items = new List<RetentionItem>();
+        var (okBefore, ngBefore) = policy.Cutoffs(utcNow);
+        var protectedIds = policy.ProtectedRequests;
+        string Rel(string path) => Path.GetRelativePath(_root, path).Replace('\\', '/');
+        void ProtectPath(string path, string reason) =>
+            items.Add(new(Rel(path), null, null, null, "", "", 0, false, reason, ""));
+        // 預覽純讀取：不觸發 Recovery、不移動或清除資料。
+        bool transactionPending = false;
+        foreach (string path in Directory.EnumerateFileSystemEntries(PendingRoot).Order(StringComparer.Ordinal))
+        {
+            transactionPending = true;
+            ProtectPath(path, "未完成交易／暫存，禁止清除");
+        }
+        foreach (string path in Directory.EnumerateFileSystemEntries(RecoveryRoot).Order(StringComparer.Ordinal))
+        {
+            if (Path.GetFileName(path).StartsWith(PurgedPrefix, StringComparison.Ordinal) ||
+                Path.GetFileName(path).StartsWith(RetainedArtifact.StagePrefix, StringComparison.Ordinal)) transactionPending = true;
+            ProtectPath(path, "復原證據／已開始交易，禁止由保留政策清除");
+        }
+
+        IEnumerable<string> Children(string directory, int width, int min, int max)
+        {
+            foreach (string path in Directory.EnumerateFileSystemEntries(directory).Order(StringComparer.Ordinal))
+            {
+                token.ThrowIfCancellationRequested();
+                string name = Path.GetFileName(path);
+                if (directory == _root && name is "_index" or "_pending" or "_recovery" or "Layout.txt" or "Storage.lock") continue;
+                if (name.Length != width || !int.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture, out int n) || n < min || n > max)
+                { ProtectPath(path, "未知資料路徑，禁止清除"); continue; }
+                try { RequirePlain(path, true); }
+                catch (Exception error) when (RetentionProblem(error))
+                { ProtectPath(path, "不安全資料路徑：" + error.Message); continue; }
+                yield return path;
+            }
+        }
+
+        foreach (string year in Children(_root, 4, 1, 9999))
+        foreach (string month in Children(year, 2, 1, 12))
+        foreach (string day in Children(month, 2, 1, DateTime.DaysInMonth(int.Parse(Path.GetFileName(year), CultureInfo.InvariantCulture),
+            int.Parse(Path.GetFileName(month), CultureInfo.InvariantCulture))))
+        {
+            token.ThrowIfCancellationRequested();
+            int start = items.Count;
+            bool blocked = false;
+            var verified = new List<string>();
+            foreach (string entry in Directory.EnumerateFileSystemEntries(day).Order(StringComparer.Ordinal))
+            {
+                string name = Path.GetFileName(entry);
+                if (name is "Inspection.csv" or "Measurements.csv" or "Inspection.csv.retained.zip" or "Measurements.csv.retained.zip")
+                {
+                    try { RequirePlain(entry, false); EnsureNotInUse(entry); }
+                    catch (Exception error) when (RetentionProblem(error)) { blocked = true; ProtectPath(entry, "日 CSV 無法安全使用：" + error.Message); }
+                    continue;
+                }
+                if (!Enum.TryParse<InspectionStatus>(name, out var status) || !Enum.IsDefined(status) || status.ToString() != name)
+                { blocked = true; ProtectPath(entry, "未知日資料，禁止清除"); continue; }
+                try { RequirePlain(entry, true); }
+                catch (Exception error) when (RetentionProblem(error))
+                { blocked = true; ProtectPath(entry, "不安全狀態目錄：" + error.Message); continue; }
+                foreach (string record in Directory.EnumerateFileSystemEntries(entry).Order(StringComparer.Ordinal))
+                {
+                    token.ThrowIfCancellationRequested();
+                    Guid? id = null;
+                    try
+                    {
+                        id = IdFromDirectory(record);
+                        string[] files = FlatFiles(record);
+                        string index = IndexPath(id.Value);
+                        RequirePlainChain(Path.GetDirectoryName(index)!);
+                        RequirePlain(index, false);
+                        foreach (string file in files) EnsureNotInUse(file);
+                        EnsureNotInUse(index);
+                        var r = LoadCommitted(record, verifyAll: true).Record;
+                        if (r.RequestId != id || r.Status != status) throw new InvalidDataException("紀錄識別或狀態不符。");
+                        verified.Add(record);
+                        var cutoff = status == InspectionStatus.OK ? okBefore : status == InspectionStatus.NG ? ngBefore : forArchive ? okBefore : null;
+                        string reason = !forArchive && status is not (InspectionStatus.OK or InspectionStatus.NG) ? "異常／未檢測紀錄，永久保留" :
+                            protectedIds.Contains(r.RequestId) ? "使用者指定保護" :
+                            !forArchive && (files.Any(f => f.EndsWith(RetainedArtifact.Suffix, StringComparison.Ordinal)) ||
+                                DayIsSealed(day)) ? "個別資料已封存，禁止整筆清除" :
+                            cutoff is null ? "此狀態已停用清除" :
+                            r.Timestamp >= cutoff.Value ? "未達保留期限" :
+                            mes?.ProtectionReason(r) ?? "符合清除期限";
+                        items.Add(new(Rel(record), id, r.Timestamp, status, r.Serial, r.Lot,
+                            files.Sum(f => new FileInfo(f).Length), reason == "符合清除期限", reason,
+                            ResultFileCodec.HashFile(Path.Combine(record, "Manifest.xml"))));
+                    }
+                    catch (Exception error) when (RetentionProblem(error))
+                    {
+                        blocked = true;
+                        items.Add(new(Rel(record), id, null, status, "", "", 0, false, "異常／鎖定，禁止清除：" + error.Message, ""));
+                    }
+                }
+            }
+            if (!blocked && items.Skip(start).Any(x => x.Eligible))
+            {
+                try { VerifyDayCsv(day, verified); }
+                catch (Exception error) when (RetentionProblem(error))
+                { blocked = true; ProtectPath(day, "日 CSV 不一致，禁止清除：" + error.Message); }
+            }
+            if (blocked || transactionPending)
+                for (int i = start; i < items.Count; i++)
+                    if (items[i].Eligible) items[i] = items[i] with { Eligible = false,
+                        Reason = transactionPending ? "尚有未完成交易，禁止清除" : "同日資料異常／鎖定，禁止清除" };
+        }
+        return new(_root, policy, utcNow, items.AsReadOnly(), FreeBytes);
+    }
+
+    private static void VerifyDayCsv(string day, IEnumerable<string> records)
+    {
+        foreach (string name in new[] { "Inspection.csv", "Measurements.csv" })
+        {
+            var expected = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (string record in records)
+                foreach (string row in ReadCsvRows(Path.Combine(record, name), false, name))
+                    expected[row] = expected.GetValueOrDefault(row) + 1;
+            foreach (string row in ReadCsvRows(Path.Combine(day, name), true, name))
+            {
+                if (!expected.TryGetValue(row, out int count)) throw new InvalidDataException("日 CSV 多出或重複紀錄。");
+                if (count == 1) expected.Remove(row); else expected[row] = count - 1;
+            }
+            if (expected.Count != 0) throw new InvalidDataException("日 CSV 缺少紀錄。");
+        }
+    }
+
+    /// <summary>只執行確認過的精確預覽；已開始的清除以原子搬移及永久 tombstone 復原。</summary>
+    internal PurgeReport ApplyRetention(RetentionPreview preview, Func<bool> authorized, bool confirmed)
+    {
+        ArgumentNullException.ThrowIfNull(preview);
+        ArgumentNullException.ThrowIfNull(authorized);
+        if (!confirmed || !authorized()) throw new UnauthorizedAccessException("清除需工程／管理權限及使用者確認。");
+        if (preview.Root != _root) throw new InvalidOperationException("預覽屬於其他資料目錄。");
+        RequirePlainChain(_root);
+        RequirePlain(Path.Combine(_root, "Storage.lock"), false);
+        using var mes = MesDataRoot is { } dataRoot ? MesAdapter.AcquireRetentionProtection(dataRoot) : null;
+        lock (_gate)
+        using (AcquireLock())
+        {
+            var current = PreviewRetentionLocked(preview.Policy, preview.AsOf, default, mes);
+            if (!preview.Items.SequenceEqual(current.Items)) throw new InvalidOperationException("資料或保護狀態已改變，請重新預覽及確認。");
+            long ok = 0, ng = 0, bytes = 0;
+            foreach (var item in current.Items.Where(x => x.Eligible))
+            {
+                if (!authorized()) throw new UnauthorizedAccessException("清除權限已失效；未開始的紀錄保留。");
+                Guid id = item.RequestId!.Value;
+                string source = ResolveRecord(item.RelativePath, id);
+                RequireMutableDay(Path.GetDirectoryName(Path.GetDirectoryName(source)!)!);
+                string holding = Path.Combine(RecoveryRoot, PurgedPrefix + id.ToString("N"));
+                foreach (string file in FlatFiles(source)) EnsureNotInUse(file);
+                RequirePlainChain(RecoveryRoot);
+                if (ResultFileCodec.HashFile(Path.Combine(source, "Manifest.xml")) != item.ManifestHash)
+                    throw new InvalidDataException("清除前紀錄已變更。");
+                _ = LoadCommitted(source, verifyAll: true);
+                MoveDirectoryAtomic(source, holding);
+                CompletePurge(holding);
+                if (item.Status == InspectionStatus.OK) ok++; else ng++;
+                bytes += item.Bytes;
+            }
+            return new(ok, ng, bytes);
+        }
+    }
+
+    private void CompletePurge(string holding)
+    {
+        string name = Path.GetFileName(holding);
+        if (!name.StartsWith(PurgedPrefix, StringComparison.Ordinal) ||
+            !Guid.TryParseExact(name[PurgedPrefix.Length..], "N", out Guid id) || id == Guid.Empty)
+            throw new InvalidDataException("清除暫存識別無效。");
+        string[] files = FlatFiles(holding);
+        string index = IndexPath(id);
+        RequirePlainChain(Path.GetDirectoryName(index)!);
+        RequirePlain(index, false);
+        string entry = ReadText(index);
+        bool tombstoned = entry.StartsWith(TombstonePrefix, StringComparison.Ordinal);
+        string relative = tombstoned ? entry[TombstonePrefix.Length..] : entry;
+        string source = ResolveRecord(relative, id);
+        string status = Path.GetFileName(Path.GetDirectoryName(source)!);
+        string day = Path.GetDirectoryName(Path.GetDirectoryName(source)!)!;
+        RequirePlainChain(day);
+        RequireMutableDay(day);
+        if (files.Any(f => f.EndsWith(RetainedArtifact.Suffix, StringComparison.Ordinal)))
+            throw new InvalidDataException("已封存資料不可執行整筆清除復原。");
+        if (status is not ("OK" or "NG") || Directory.Exists(source))
+            throw new InvalidDataException("清除復原來源與索引不一致。");
+        if (!tombstoned)
+        {
+            var r = Load(holding, verifyAll: true).Record;
+            if (r.RequestId != id || Relative(r) != relative) throw new InvalidDataException("清除復原紀錄識別不符。");
+            string temporary = index + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                WriteText(temporary, TombstonePrefix + relative);
+                RetryFileMutation(() => File.Move(temporary, index, overwrite: true));
+            }
+            finally { if (File.Exists(temporary)) RetryFileMutation(() => File.Delete(temporary)); }
+        }
+        var interruptedProjections = new List<string>();
+        foreach (string path in Directory.EnumerateFileSystemEntries(day))
+        {
+            string part = Path.GetFileName(path);
+            if (part is "Inspection.csv" or "Measurements.csv") RequirePlain(path, false);
+            else if (IsProjectionTemporary(part))
+            {
+                // 上次重建 CSV 若程序中斷，未發布的投影暫存不屬正式結果。
+                RequirePlain(path, false);
+                interruptedProjections.Add(path);
+            }
+            else
+            {
+                if (!Enum.TryParse<InspectionStatus>(part, out var s) || !Enum.IsDefined(s) || s.ToString() != part)
+                    throw new InvalidDataException("日資料存在未識別路徑。");
+                RequirePlain(path, true);
+                foreach (string record in Directory.EnumerateFileSystemEntries(path)) _ = FlatFiles(record);
+            }
+        }
+        RebuildDay(day);
+        foreach (string temporary in interruptedProjections)
+        {
+            RequirePlain(temporary, false);
+            EnsureNotInUse(temporary);
+            RetryFileMutation(() => File.Delete(temporary));
+        }
+        // tombstone 已持久化；逐個普通檔案清除，不使用遞迴刪除。
+        foreach (string file in files)
+        {
+            RequirePlain(file, false);
+            EnsureNotInUse(file);
+            RetryFileMutation(() => File.Delete(file));
+        }
+        RequirePlainChain(holding);
+        RetryFileMutation(() => Directory.Delete(holding));
+    }
+
+    private static bool IsProjectionTemporary(string name)
+    {
+        foreach (string prefix in new[] { "Inspection.csv.", "Measurements.csv." })
+            if (name.StartsWith(prefix, StringComparison.Ordinal) && name.EndsWith(".tmp", StringComparison.Ordinal) &&
+                Guid.TryParseExact(name[prefix.Length..^4], "N", out _))
+                return true;
+        return false;
+    }
+
     private void VerifyCommitted()
     {
         long records = 0, indexes = 0;
@@ -537,7 +878,7 @@ internal sealed class ResultRepository
                     foreach (string row in ReadCsvRows(Path.Combine(path, pair.Key), false, pair.Key))
                         pair.Value[row] = pair.Value.GetValueOrDefault(row) + 1;
             }
-            if (!RecordDirectories(day).Any() && !expected.Keys.Any(name => File.Exists(Path.Combine(day, name)))) continue;
+            if (!RecordDirectories(day).Any() && !expected.Keys.Any(name => RetainedArtifact.Exists(Path.Combine(day, name)))) continue;
             foreach (var pair in expected)
             {
                 foreach (string row in ReadCsvRows(Path.Combine(day, pair.Key), true, pair.Key))
@@ -552,17 +893,28 @@ internal sealed class ResultRepository
         foreach (string index in Directory.EnumerateFiles(IndexRoot, "*.txt", SearchOption.AllDirectories))
         {
             Guid id = Guid.ParseExact(Path.GetFileNameWithoutExtension(index), "N");
-            if (!string.Equals(index, IndexPath(id), StringComparison.OrdinalIgnoreCase) || !Directory.Exists(ResolveRecord(ReadText(index), id)))
+            string text = ReadText(index);
+            bool purged = text.StartsWith(TombstonePrefix, StringComparison.Ordinal);
+            string path = ResolveRecord(purged ? text[TombstonePrefix.Length..] : text, id);
+            if (!string.Equals(index, IndexPath(id), StringComparison.OrdinalIgnoreCase) ||
+                (purged ? Directory.Exists(path) : !Directory.Exists(path)) ||
+                (purged && Path.GetFileName(Path.GetDirectoryName(path)!) is not ("OK" or "NG")))
                 throw new InvalidDataException("RequestId 索引損壞。");
-            indexes++;
+            if (!purged) indexes++;
         }
         if (records != indexes) throw new InvalidDataException("RequestId 索引數量不一致。");
     }
 
     private static IEnumerable<string> ReadCsvRows(string path, bool header, string name)
     {
-        using (var stream = File.OpenRead(path))
+        using var retained = new RetainedArtifact.Reader(path);
+        if (retained.StorageState != RetainedArtifact.State.Hot)
         {
+            if (!retained.ArchiveHasCompleteTail) throw new InvalidDataException("封存 CSV 尾端不完整。");
+        }
+        else
+        {
+            using var stream = retained.Open();
             if (stream.Length > 0)
             {
                 if (stream.Length < 2) throw new InvalidDataException("CSV 尾端不完整。");
@@ -571,7 +923,8 @@ internal sealed class ResultRepository
                     throw new InvalidDataException("CSV 尾端缺少完整換行。");
             }
         }
-        using var parser = new Microsoft.VisualBasic.FileIO.TextFieldParser(path, ResultFileCodec.Utf8)
+        using var input = retained.Open();
+        using var parser = new Microsoft.VisualBasic.FileIO.TextFieldParser(input, ResultFileCodec.Utf8)
         {
             TextFieldType = Microsoft.VisualBasic.FileIO.FieldType.Delimited, HasFieldsEnclosedInQuotes = true, TrimWhiteSpace = false
         };

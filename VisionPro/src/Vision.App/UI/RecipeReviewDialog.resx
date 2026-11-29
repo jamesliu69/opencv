@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="$this.Text" xml:space="preserve"><value>配方版本與完整參數</value></data>
+  <data name="_currentLabel.Text" xml:space="preserve"><value>檢視版本</value></data>
+  <data name="_baselineLabel.Text" xml:space="preserve"><value>比較基準</value></data>
+  <data name="_queryLabel.Text" xml:space="preserve"><value>關鍵字</value></data>
+  <data name="_fieldsPage.Text" xml:space="preserve"><value>完整參數</value></data>
+  <data name="_diffPage.Text" xml:space="preserve"><value>版本差異</value></data>
+  <data name="_fieldSection.HeaderText" xml:space="preserve"><value>區段／工具</value></data>
+  <data name="_fieldName.HeaderText" xml:space="preserve"><value>參數</value></data>
+  <data name="_fieldValue.HeaderText" xml:space="preserve"><value>數值</value></data>
+  <data name="_diffSection.HeaderText" xml:space="preserve"><value>區段／工具</value></data>
+  <data name="_diffName.HeaderText" xml:space="preserve"><value>參數</value></data>
+  <data name="_before.HeaderText" xml:space="preserve"><value>基準版本</value></data>
+  <data name="_after.HeaderText" xml:space="preserve"><value>檢視版本</value></data>
+  <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
+</root>

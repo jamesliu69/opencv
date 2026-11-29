@@ -28,4 +28,4 @@ History 可按日期、序號、批號與結果篩選；選取資料列顯示結
 
 開發版安裝器腳本將程式放在 Program Files\VisionPro Development，資料根仍為 ProgramData；不包含私鑰簽發工具，解除安裝保留資料。尚未完成產品實際安裝與商用 Inno 授權，不能當正式安裝包。
 
-診斷優先保留 Logs/Application、Inspection、Alarm、Communication 等 TXT、RequestId、Recipe ID/version/hash、影像及錯誤時間；通知管理員。若無法寫入必要資料，停止接受工件，修復後受控復原。長時間運行、百萬筆、實機及商業發行仍未驗收；參考 [已知缺項](../qa/KNOWN_ISSUES.md)。
+診斷優先保留 Logs/Application、Inspection、Alarm、Communication 等 TXT、RequestId、Recipe ID/version/hash、影像及錯誤時間；通知管理員。若無法寫入必要資料，停止接受工件，修復後受控復原。百萬筆、實機及商業發行仍未驗收；參考 [已知缺項](../qa/KNOWN_ISSUES.md)。

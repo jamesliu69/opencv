@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="$this.Text" xml:space="preserve"><value>檢測流程／DAG 編輯</value></data>
+  <data name="_dag.Text" xml:space="preserve"><value>啟用 DAG（取消勾選改為線性並清除 DAG 設定）</value></data>
+  <data name="_parallelLabel.Text" xml:space="preserve"><value>最大平行數</value></data>
+  <data name="_hint.Text" xml:space="preserve"><value>選擇左側工具，再指定依賴、前處理影像、Fixture、判定分支及群組。Always 表示無條件，OnOk／OnNg 僅於指定工具結果相符時執行；NG 不會被後續分支改為 OK。變更於確認後套用。</value></data>
+  <data name="_dependencyLabel.Text" xml:space="preserve"><value>必要依賴（可複選）</value></data>
+  <data name="_imageLabel.Text" xml:space="preserve"><value>輸入影像</value></data>
+  <data name="_fixtureLabel.Text" xml:space="preserve"><value>Fixture 來源</value></data>
+  <data name="_conditionLabel.Text" xml:space="preserve"><value>執行條件</value></data>
+  <data name="_gateLabel.Text" xml:space="preserve"><value>判定來源</value></data>
+  <data name="_groupLabel.Text" xml:space="preserve"><value>工具群組名稱</value></data>
+  <data name="_ok.Text" xml:space="preserve"><value>確認設定</value></data>
+  <data name="_cancel.Text" xml:space="preserve"><value>取消</value></data>
+</root>

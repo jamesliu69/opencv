@@ -21,6 +21,18 @@ internal static class RecipeXml
                 recipe.CreatedAt is null ? null : new XElement("CreatedAt", XmlConvert.ToString(recipe.CreatedAt.Value)),
                 recipe.ModifiedBy is null ? null : new XElement("ModifiedBy", recipe.ModifiedBy),
                 recipe.ModifiedAt is null ? null : new XElement("ModifiedAt", XmlConvert.ToString(recipe.ModifiedAt.Value)),
+                recipe.PublishedBy is null ? null : new XElement("PublishedBy", recipe.PublishedBy),
+                recipe.PublishedAt is null ? null : new XElement("PublishedAt", XmlConvert.ToString(recipe.PublishedAt.Value)),
+                recipe.Calibration is null ? null : new XElement("Calibration", CalibrationRepository.Payload(recipe.Calibration)),
+                recipe.PlanarCalibration is null ? null : new XElement("PlanarCalibration",
+                    PlanarCalibrationRepository.Payload(recipe.PlanarCalibration)),
+                recipe.Acquisition is not { } acquisition ? null : new XElement("Acquisition",
+                    acquisition.CameraId is null ? null : new XElement("CameraId", acquisition.CameraId),
+                    new XElement("Width", acquisition.Width), new XElement("Height", acquisition.Height),
+                    new XElement("PixelFormat", acquisition.PixelFormat)),
+                recipe.Lighting is not { } lighting ? null : new XElement("Lighting",
+                    new XElement("Name", lighting.Name), new XElement("SetupNotes", lighting.SetupNotes)),
+                recipe.FlowParallelism is { } parallelism ? new XElement("FlowParallelism", parallelism) : null,
                 new XElement("Tools", recipe.Tools.Select(WriteTool))),
             golden is null ? null : new XElement("GoldenSample", Convert.ToBase64String(golden)));
 
@@ -35,6 +47,7 @@ internal static class RecipeXml
             new XElement("Kind", tool.Kind),
             new XElement("Enabled", tool.Enabled),
             tool.Region is null ? null : WriteRoi("Region", tool.Region),
+            tool.Shapes is null ? null : new XElement("Shapes", tool.Shapes.Select(WriteShape)),
             new XElement("Threshold", tool.Threshold),
             new XElement("MinArea", tool.MinArea),
             new XElement("MinCount", tool.MinCount),
@@ -43,6 +56,7 @@ internal static class RecipeXml
             new XElement("Alignment", tool.Alignment),
             new XElement("Morphology", tool.Morphology),
             new XElement("KernelSize", tool.KernelSize),
+            tool.UseFixture ? new XElement("UseFixture", true) : null,
             tool.Quality is not { } q ? null : new XElement("Quality",
                 new XElement("BitDepth", q.BitDepth), new XElement("MinMean", q.MinMean),
                 new XElement("MaxMean", q.MaxMean), new XElement("MinStdDev", q.MinStdDev),
@@ -52,11 +66,85 @@ internal static class RecipeXml
                 new XElement("ExpectedText", qr.ExpectedText)),
             tool.Template is not { } t ? null : new XElement("Template",
                 WriteRoi("ReferenceRegion", t.ReferenceRegion), new XElement("MinimumScore", t.MinimumScore),
-                new XElement("MinimumPeakGap", t.MinimumPeakGap)),
+                new XElement("MinimumPeakGap", t.MinimumPeakGap),
+                t.EstablishFixture ? new XElement("EstablishFixture", true) : null,
+                t.Pattern is not { } pose ? null : new XElement("Pattern",
+                    new XElement("MinimumAngle", pose.MinimumAngle), new XElement("MaximumAngle", pose.MaximumAngle),
+                    new XElement("AngleStep", pose.AngleStep), new XElement("MinimumScale", pose.MinimumScale),
+                    new XElement("MaximumScale", pose.MaximumScale), new XElement("ScaleStep", pose.ScaleStep),
+                    new XElement("AcceptedMinimumAngle", pose.AcceptedMinimumAngle),
+                    new XElement("AcceptedMaximumAngle", pose.AcceptedMaximumAngle),
+                    new XElement("AcceptedMinimumScale", pose.AcceptedMinimumScale),
+                    new XElement("AcceptedMaximumScale", pose.AcceptedMaximumScale))),
             tool.Caliper is not { } c ? null : new XElement("Caliper",
                 new XElement("Axis", c.Axis), new XElement("FirstPolarity", c.FirstPolarity),
                 new XElement("MinimumGradient", c.MinimumGradient), new XElement("MeasurePair", c.MeasurePair),
-                new XElement("MinimumPx", c.MinimumPx), new XElement("MaximumPx", c.MaximumPx)));
+                new XElement("MinimumPx", c.MinimumPx), new XElement("MaximumPx", c.MaximumPx),
+                c.World is not { } world ? null : new XElement("World",
+                    new XElement("Nominal", world.Nominal), new XElement("Minimum", world.Minimum),
+                    new XElement("Maximum", world.Maximum))),
+            tool.Advanced is not { } a ? null : new XElement("Advanced",
+                new XElement("Metric", a.Metric), new XElement("Dark", a.Dark),
+                new XElement("Nominal", a.Nominal), new XElement("Minimum", a.Minimum), new XElement("Maximum", a.Maximum)),
+            tool.Preprocessing is not { } p ? null : new XElement("Preprocessing",
+                new XElement("Kind", p.Kind), new XElement("Parameter1", p.Parameter1),
+                new XElement("Parameter2", p.Parameter2), new XElement("Kernel", p.Kernel),
+                p.ApplyToGolden ? new XElement("ApplyToGolden", true) : null),
+            tool.Ai is not { } ai ? null : new XElement("Ai",
+                new XElement("ModelId", ai.ModelId), new XElement("ModelVersion", ai.ModelVersion),
+                new XElement("ManifestSha256", ai.ManifestSha256), new XElement("AcceptedClass", ai.AcceptedClass),
+                new XElement("MinimumConfidence", ai.MinimumConfidence),
+                ai.Count is not { } count ? null : new XElement("Count",
+                    new XElement("Minimum", count.Minimum), new XElement("Maximum", count.Maximum),
+                    new XElement("NmsThreshold", count.NmsThreshold)),
+                ai.Coverage is not { } coverage ? null : new XElement("Coverage",
+                    new XElement("Minimum", coverage.Minimum), new XElement("Maximum", coverage.Maximum)),
+                ai.MaximumAnomalyScore is { } anomaly ? new XElement("MaximumAnomalyScore", anomaly) : null),
+            tool.Barcode is not { } barcode ? null : new XElement("Barcode",
+                new XElement("Kind", barcode.Kind), new XElement("Match", barcode.Match),
+                new XElement("ExpectedText", barcode.ExpectedText)),
+            tool.Ocr is not { } ocr ? null : new XElement("Ocr",
+                new XElement("Language", ocr.Language), new XElement("DataSha256", ocr.DataSha256),
+                new XElement("ManifestSha256", ocr.ManifestSha256), new XElement("Layout", ocr.Layout),
+                new XElement("ExpectedText", ocr.ExpectedText), new XElement("MinimumConfidence", ocr.MinimumConfidence),
+                new XElement("ExactText", ocr.ExactText)),
+            tool.Feature is not { } feature ? null : new XElement("Feature",
+                WriteRoi("ReferenceRegion", feature.ReferenceRegion),
+                new XElement("Detector", feature.Detector), new XElement("Matcher", feature.Matcher),
+                new XElement("MaximumFeatures", feature.MaximumFeatures), new XElement("RatioThreshold", feature.RatioThreshold),
+                new XElement("MinimumInliers", feature.MinimumInliers), new XElement("MinimumInlierRatio", feature.MinimumInlierRatio),
+                new XElement("MaximumReprojectionError", feature.MaximumReprojectionError)),
+            tool.Composite is not { } composite ? null : new XElement("Composite",
+                new XElement("World", composite.World), new XElement("MaximumRmsPx", composite.MaximumRmsPx),
+                composite.Edges is not { } edges ? null : new XElement("Edges",
+                    WriteRoi("SecondRegion", edges.SecondRegion),
+                    new XElement("FirstAxis", edges.FirstAxis), new XElement("FirstPolarity", edges.FirstPolarity),
+                    new XElement("SecondAxis", edges.SecondAxis), new XElement("SecondPolarity", edges.SecondPolarity),
+                    new XElement("MinimumGradient", edges.MinimumGradient), new XElement("Samples", edges.Samples))),
+            tool.Position is not { } position ? null : new XElement("Position",
+                new XElement("NominalX", position.NominalX), new XElement("NominalY", position.NominalY),
+                new XElement("ToleranceX", position.ToleranceX), new XElement("ToleranceY", position.ToleranceY)),
+            tool.Registration is not { } registration ? null : new XElement("Registration",
+                new XElement("Mode", registration.Mode), new XElement("MaximumShiftPx", registration.MaximumShiftPx),
+                new XElement("MinimumCorrelation", registration.MinimumCorrelation),
+                new XElement("MinimumPeakGap", registration.MinimumPeakGap),
+                new XElement("MinimumPhaseResponse", registration.MinimumPhaseResponse),
+                new XElement("AcceptedMaximumShift", registration.AcceptedMaximumShift)),
+            tool.Flow is not { } flow ? null : new XElement("Flow",
+                new XElement("Dependencies", flow.Dependencies.Select(id => new XElement("ToolId", id))),
+                flow.ImageInput is { } imageInput ? new XElement("ImageInput", imageInput) : null,
+                flow.FixtureInput is { } fixtureInput ? new XElement("FixtureInput", fixtureInput) : null,
+                new XElement("Condition", flow.Condition),
+                flow.ConditionInput is { } conditionInput ? new XElement("ConditionInput", conditionInput) : null,
+                new XElement("Group", flow.Group)));
+
+    private static XElement WriteShape(RoiShape shape) =>
+        new("Shape", new XElement("Kind", shape.Kind), new XElement("Exclude", shape.Exclude),
+            new XElement("Locked", shape.Locked), new XElement("X", shape.X), new XElement("Y", shape.Y),
+            new XElement("Width", shape.Width), new XElement("Height", shape.Height),
+            new XElement("AngleDegrees", shape.AngleDegrees),
+            shape.Points is null ? null : new XElement("Points", shape.Points.Select(p =>
+                new XElement("Point", new XElement("X", p.X), new XElement("Y", p.Y)))));
 
     internal static byte[] Serialize(XElement element)
     {
@@ -109,7 +197,19 @@ internal static class RecipeXml
                 CreatedBy = (string?)r.Element("CreatedBy"),
                 CreatedAt = (DateTimeOffset?)r.Element("CreatedAt"),
                 ModifiedBy = (string?)r.Element("ModifiedBy"),
-                ModifiedAt = (DateTimeOffset?)r.Element("ModifiedAt")
+                ModifiedAt = (DateTimeOffset?)r.Element("ModifiedAt"),
+                PublishedBy = (string?)r.Element("PublishedBy"),
+                PublishedAt = (DateTimeOffset?)r.Element("PublishedAt"),
+                Calibration = r.Element("Calibration") is { } calibration
+                    ? CalibrationRepository.Parse(Required(calibration, "Payload")) : null,
+                PlanarCalibration = r.Element("PlanarCalibration") is { } planar
+                    ? PlanarCalibrationRepository.Parse(Required(planar, "Payload")) : null,
+                Acquisition = r.Element("Acquisition") is { } acquisition ? new AcquisitionRequirement(
+                    (string?)acquisition.Element("CameraId"), (int)Required(acquisition, "Width"),
+                    (int)Required(acquisition, "Height"), ReadEnum<FramePixelFormat>(acquisition, "PixelFormat")) : null,
+                Lighting = r.Element("Lighting") is { } lighting ? new ManualLighting(
+                    (string)Required(lighting, "Name"), (string)Required(lighting, "SetupNotes")) : null,
+                FlowParallelism = (int?)r.Element("FlowParallelism")
             };
             string? golden = (string?)payload.Element("GoldenSample");
             if (golden is not null && golden.Length > ((RecipeRepository.MaxEncodedBytes + 2L) / 3) * 4)
@@ -132,28 +232,101 @@ internal static class RecipeXml
         new((int)Required(roi, "X"), (int)Required(roi, "Y"),
             (int)Required(roi, "Width"), (int)Required(roi, "Height"));
 
+    private static RoiShape ReadShape(XElement shape) =>
+        new(ReadEnum<RoiShapeKind>(shape, "Kind"), (bool)Required(shape, "Exclude"),
+            (double)Required(shape, "X"), (double)Required(shape, "Y"), (double)Required(shape, "Width"),
+            (double)Required(shape, "Height"), (double)Required(shape, "AngleDegrees"),
+            shape.Element("Points")?.Elements("Point").Take(NativeRoiMask.MaximumVerticesPerShape + 1)
+                .Select(p => new RoiVertex((double)Required(p, "X"), (double)Required(p, "Y"))).ToArray())
+        { Locked = (bool)Required(shape, "Locked") };
+
     private static InspectionTool ReadTool(XElement t)
     {
         var q = t.Element("Quality");
         var qr = t.Element("Qr");
         var template = t.Element("Template");
         var c = t.Element("Caliper");
+        var a = t.Element("Advanced");
+        var p = t.Element("Preprocessing");
+        var ai = t.Element("Ai");
+        var barcode = t.Element("Barcode");
+        var ocr = t.Element("Ocr");
         return new InspectionTool((Guid)Required(t, "Id"), (string)Required(t, "Name"), ReadEnum<ToolKind>(t, "Kind"),
             (bool)Required(t, "Enabled"), t.Element("Region") is { } region ? ReadRoi(region) : null,
             (int)Required(t, "Threshold"), (int)Required(t, "MinArea"), (int)Required(t, "MinCount"),
             (int)Required(t, "MaxCount"), (int)Required(t, "MaxItemArea"), ReadEnum<AlignmentMode>(t, "Alignment"),
             ReadEnum<Morphology>(t, "Morphology"), (int)Required(t, "KernelSize"))
         {
+            UseFixture = (bool?)t.Element("UseFixture") ?? false,
+            Shapes = t.Element("Shapes")?.Elements("Shape").Take(NativeRoiMask.MaximumShapes + 1).Select(ReadShape).ToArray(),
             Quality = q is null ? null : new QualityLimits((int)Required(q, "BitDepth"),
                 (double)Required(q, "MinMean"), (double)Required(q, "MaxMean"), (double)Required(q, "MinStdDev"),
                 (double)Required(q, "MinLaplacianVariance")),
             Qr = qr is null ? null : new QrLimits((int)Required(qr, "MinDecoded"),
                 (int)Required(qr, "MaxDecoded"), (string)Required(qr, "ExpectedText")),
             Template = template is null ? null : new TemplateLimits(ReadRoi(Required(template, "ReferenceRegion")),
-                (double)Required(template, "MinimumScore"), (double)Required(template, "MinimumPeakGap")),
+                (double)Required(template, "MinimumScore"), (double)Required(template, "MinimumPeakGap"))
+                {
+                    EstablishFixture = (bool?)template.Element("EstablishFixture") ?? false,
+                    Pattern = template.Element("Pattern") is { } pose ? new PatternSearchLimits(
+                        (double)Required(pose, "MinimumAngle"), (double)Required(pose, "MaximumAngle"),
+                        (double)Required(pose, "AngleStep"), (double)Required(pose, "MinimumScale"),
+                        (double)Required(pose, "MaximumScale"), (double)Required(pose, "ScaleStep"),
+                        (double)Required(pose, "AcceptedMinimumAngle"), (double)Required(pose, "AcceptedMaximumAngle"),
+                        (double)Required(pose, "AcceptedMinimumScale"), (double)Required(pose, "AcceptedMaximumScale")) : null
+                },
             Caliper = c is null ? null : new CaliperLimits(ReadEnum<CaliperAxis>(c, "Axis"),
                 ReadEnum<EdgePolarity>(c, "FirstPolarity"), (double)Required(c, "MinimumGradient"),
                 (bool)Required(c, "MeasurePair"), (double)Required(c, "MinimumPx"), (double)Required(c, "MaximumPx"))
+            {
+                World = c.Element("World") is { } world ? new WorldLengthLimits((double)Required(world, "Nominal"),
+                    (double)Required(world, "Minimum"), (double)Required(world, "Maximum")) : null
+            },
+            Advanced = a is null ? null : new AdvancedLimits(ReadEnum<AdvancedMetric>(a, "Metric"),
+                (bool)Required(a, "Dark"), (double)Required(a, "Nominal"), (double)Required(a, "Minimum"), (double)Required(a, "Maximum")),
+            Preprocessing = p is null ? null : new PreprocessingSettings(ReadEnum<PreprocessingKind>(p, "Kind"),
+                (double)Required(p, "Parameter1"), (double)Required(p, "Parameter2"), (int)Required(p, "Kernel"))
+                { ApplyToGolden = (bool?)p.Element("ApplyToGolden") ?? false },
+            Ai = ai is null ? null : new AiInspectionLimits((Guid)Required(ai, "ModelId"),
+                (int)Required(ai, "ModelVersion"), (string)Required(ai, "ManifestSha256"),
+                (int)Required(ai, "AcceptedClass"), (double)Required(ai, "MinimumConfidence"))
+            {
+                Count = ai.Element("Count") is { } count ? new AiCountLimits((int)Required(count, "Minimum"),
+                    (int)Required(count, "Maximum"), (double)Required(count, "NmsThreshold")) : null,
+                Coverage = ai.Element("Coverage") is { } coverage ? new AiCoverageLimits(
+                    (double)Required(coverage, "Minimum"), (double)Required(coverage, "Maximum")) : null,
+                MaximumAnomalyScore = (double?)ai.Element("MaximumAnomalyScore")
+            },
+            Barcode = barcode is null ? null : new BarcodeLimits(ReadEnum<IndustrialCodeKind>(barcode, "Kind"),
+                ReadEnum<CodeMatchMode>(barcode, "Match"), (string)Required(barcode, "ExpectedText")),
+            Ocr = ocr is null ? null : new OcrInspectionLimits((string)Required(ocr, "Language"),
+                (string)Required(ocr, "DataSha256"), (string)Required(ocr, "ManifestSha256"),
+                ReadEnum<OcrLayout>(ocr, "Layout"), (string)Required(ocr, "ExpectedText"),
+                (double)Required(ocr, "MinimumConfidence"), (bool)Required(ocr, "ExactText")),
+            Feature = t.Element("Feature") is not { } feature ? null : new FeatureLocationLimits(
+                ReadRoi(Required(feature, "ReferenceRegion")), ReadEnum<FeatureDetectorKind>(feature, "Detector"),
+                ReadEnum<FeatureMatcherKind>(feature, "Matcher"), (int)Required(feature, "MaximumFeatures"),
+                (double)Required(feature, "RatioThreshold"), (int)Required(feature, "MinimumInliers"),
+                (double)Required(feature, "MinimumInlierRatio"), (double)Required(feature, "MaximumReprojectionError")),
+            Composite = t.Element("Composite") is not { } composite ? null : new CompositeSettings(
+                (bool)Required(composite, "World"), (double)Required(composite, "MaximumRmsPx"),
+                composite.Element("Edges") is not { } edges ? null : new EdgePairSettings(
+                    ReadRoi(Required(edges, "SecondRegion")),
+                    ReadEnum<CaliperAxis>(edges, "FirstAxis"), ReadEnum<EdgePolarity>(edges, "FirstPolarity"),
+                    ReadEnum<CaliperAxis>(edges, "SecondAxis"), ReadEnum<EdgePolarity>(edges, "SecondPolarity"),
+                    (double)Required(edges, "MinimumGradient"), (int)Required(edges, "Samples"))),
+            Position = t.Element("Position") is not { } position ? null : new PositionAcceptance(
+                (double)Required(position, "NominalX"), (double)Required(position, "NominalY"),
+                (double)Required(position, "ToleranceX"), (double)Required(position, "ToleranceY")),
+            Registration = t.Element("Registration") is not { } registration ? null : new RegistrationLimits(
+                ReadEnum<RegistrationMode>(registration, "Mode"), (int)Required(registration, "MaximumShiftPx"),
+                (double)Required(registration, "MinimumCorrelation"), (double)Required(registration, "MinimumPeakGap"),
+                (double)Required(registration, "MinimumPhaseResponse"), (double)Required(registration, "AcceptedMaximumShift")),
+            Flow = t.Element("Flow") is not { } flow ? null : new FlowNode(
+                Required(flow, "Dependencies").Elements("ToolId").Take(257).Select(id => (Guid)id).ToArray(),
+                (Guid?)flow.Element("ImageInput"), (Guid?)flow.Element("FixtureInput"),
+                ReadEnum<FlowCondition>(flow, "Condition"), (Guid?)flow.Element("ConditionInput"),
+                (string)Required(flow, "Group"))
         };
     }
 }

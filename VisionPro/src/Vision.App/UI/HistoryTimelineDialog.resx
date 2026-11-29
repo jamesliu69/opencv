@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="$this.Text" xml:space="preserve"><value>VisionPro 歷史事件時間軸</value></data>
+  <data name="_categoryLabel.Text" xml:space="preserve"><value>類別</value></data>
+  <data name="_moduleLabel.Text" xml:space="preserve"><value>Module</value></data>
+  <data name="_levelLabel.Text" xml:space="preserve"><value>Level</value></data>
+  <data name="_codeLabel.Text" xml:space="preserve"><value>EventId / Code</value></data>
+  <data name="_keywordLabel.Text" xml:space="preserve"><value>內容關鍵字</value></data>
+  <data name="_searchButton.Text" xml:space="preserve"><value>搜尋／第一頁</value></data>
+  <data name="_next.Text" xml:space="preserve"><value>下一頁</value></data>
+  <data name="_cancel.Text" xml:space="preserve"><value>取消查詢</value></data>
+  <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
+  <data name="_evidenceLabel.Text" xml:space="preserve"><value>來源完整性與無時間狀態證據（不受時間軸篩選影響）</value></data>
+  <data name="_colTime.HeaderText" xml:space="preserve"><value>時間（UTC）</value></data>
+  <data name="_colCategory.HeaderText" xml:space="preserve"><value>類別</value></data>
+  <data name="_colModule.HeaderText" xml:space="preserve"><value>模組</value></data>
+  <data name="_colLevel.HeaderText" xml:space="preserve"><value>等級</value></data>
+  <data name="_colCode.HeaderText" xml:space="preserve"><value>事件代碼</value></data>
+  <data name="_colSource.HeaderText" xml:space="preserve"><value>證據來源</value></data>
+  <data name="_colMessage.HeaderText" xml:space="preserve"><value>事件內容</value></data>
+</root>

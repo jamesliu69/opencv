@@ -8,12 +8,25 @@ internal sealed partial class ToolEditor : Form
 {
 
     private readonly Dictionary<Control, (Label Label, int Row)> _rows = [];
+    private readonly string? _dataRoot;
+    private readonly string? _actor;
+    private readonly Func<bool>? _authorized;
+    private AiInspectionLimits? _aiSelection;
+    private AiTaskKind? _aiTask;
+    private OcrInspectionLimits? _ocrSelection;
+    private sealed record ClassChoice(int Index, string Label)
+    {
+        public override string ToString() => $"{Index}: {Label}";
+    }
 
     public InspectionTool Value { get; private set; }
 
-    public ToolEditor(InspectionTool tool)
+    public ToolEditor(InspectionTool tool, string? dataRoot = null, string? actor = null, Func<bool>? authorized = null)
     {
         Value = tool;
+        _dataRoot = dataRoot;
+        _actor = actor;
+        _authorized = authorized;
         InitializeComponent();
         _rows.Add(_name, (_nameLabel, 0));
         _rows.Add(_kind, (_kindLabel, 1));
@@ -51,11 +64,148 @@ internal sealed partial class ToolEditor : Form
         _rows.Add(_y, (_yLabel, 33));
         _rows.Add(_width, (_widthLabel, 34));
         _rows.Add(_height, (_heightLabel, 35));
+        _rows.Add(_establishFixture, (_establishFixtureLabel, 36));
+        _rows.Add(_useFixture, (_useFixtureLabel, 37));
+        _rows.Add(_advancedMetric, (_advancedMetricLabel, 38));
+        _rows.Add(_advancedDark, (_advancedDarkLabel, 39));
+        _rows.Add(_advancedNominal, (_advancedNominalLabel, 40));
+        _rows.Add(_advancedMinimum, (_advancedMinimumLabel, 41));
+        _rows.Add(_advancedMaximum, (_advancedMaximumLabel, 42));
+        _rows.Add(_preprocessKind, (_preprocessKindLabel, 43));
+        _rows.Add(_preprocessP1, (_preprocessP1Label, 44));
+        _rows.Add(_preprocessP2, (_preprocessP2Label, 45));
+        _rows.Add(_preprocessKernel, (_preprocessKernelLabel, 46));
+        _rows.Add(_preprocessGolden, (_preprocessGoldenLabel, 47));
+        _rows.Add(_aiModel, (_aiModelLabel, 48));
+        _rows.Add(_aiClass, (_aiClassLabel, 49));
+        _rows.Add(_aiConfidence, (_aiConfidenceLabel, 50));
+        _rows.Add(_aiMinCount, (_aiMinCountLabel, 51));
+        _rows.Add(_aiMaxCount, (_aiMaxCountLabel, 52));
+        _rows.Add(_aiNms, (_aiNmsLabel, 53));
+        _rows.Add(_aiMinCoverage, (_aiMinCoverageLabel, 54));
+        _rows.Add(_aiMaxCoverage, (_aiMaxCoverageLabel, 55));
+        _rows.Add(_worldLength, (_worldLengthLabel, 56));
+        _rows.Add(_worldNominal, (_worldNominalLabel, 57));
+        _rows.Add(_worldMinimum, (_worldMinimumLabel, 58));
+        _rows.Add(_worldMaximum, (_worldMaximumLabel, 59));
+        _rows.Add(_barcodeKind, (_barcodeKindLabel, 60));
+        _rows.Add(_barcodeMatch, (_barcodeMatchLabel, 61));
+        _rows.Add(_barcodeText, (_barcodeTextLabel, 62));
+        _rows.Add(_ocrData, (_ocrDataLabel, 63));
+        _rows.Add(_ocrLayout, (_ocrLayoutLabel, 64));
+        _rows.Add(_ocrConfidence, (_ocrConfidenceLabel, 65));
+        _rows.Add(_ocrExact, (_ocrExactLabel, 66));
+        _rows.Add(_ocrText, (_ocrTextLabel, 67));
+        _rows.Add(_patternEnabled, (_patternEnabledLabel, 68));
+        _rows.Add(_patternMinAngle, (_patternMinAngleLabel, 69));
+        _rows.Add(_patternMaxAngle, (_patternMaxAngleLabel, 70));
+        _rows.Add(_patternAngleStep, (_patternAngleStepLabel, 71));
+        _rows.Add(_patternMinScale, (_patternMinScaleLabel, 72));
+        _rows.Add(_patternMaxScale, (_patternMaxScaleLabel, 73));
+        _rows.Add(_patternScaleStep, (_patternScaleStepLabel, 74));
+        _rows.Add(_patternAcceptMinAngle, (_patternAcceptMinAngleLabel, 75));
+        _rows.Add(_patternAcceptMaxAngle, (_patternAcceptMaxAngleLabel, 76));
+        _rows.Add(_patternAcceptMinScale, (_patternAcceptMinScaleLabel, 77));
+        _rows.Add(_patternAcceptMaxScale, (_patternAcceptMaxScaleLabel, 78));
+        _rows.Add(_featureDetector, (_featureDetectorLabel, 79));
+        _rows.Add(_featureMatcher, (_featureMatcherLabel, 80));
+        _rows.Add(_featureCount, (_featureCountLabel, 81));
+        _rows.Add(_featureRatio, (_featureRatioLabel, 82));
+        _rows.Add(_featureInliers, (_featureInliersLabel, 83));
+        _rows.Add(_featureInlierRatio, (_featureInlierRatioLabel, 84));
+        _rows.Add(_featureRms, (_featureRmsLabel, 85));
+        _rows.Add(_compositeRms, (_compositeRmsLabel, 86));
+        _rows.Add(_edgeSamples, (_edgeSamplesLabel, 87));
+        _rows.Add(_secondAxis, (_secondAxisLabel, 88));
+        _rows.Add(_secondPolarity, (_secondPolarityLabel, 89));
+        _rows.Add(_positionEnabled, (_positionEnabledLabel, 90));
+        _rows.Add(_positionNominalX, (_positionNominalXLabel, 91));
+        _rows.Add(_positionNominalY, (_positionNominalYLabel, 92));
+        _rows.Add(_positionToleranceX, (_positionToleranceXLabel, 93));
+        _rows.Add(_positionToleranceY, (_positionToleranceYLabel, 94));
+        _rows.Add(_registrationMode, (_registrationModeLabel, 95));
+        _rows.Add(_registrationShift, (_registrationShiftLabel, 96));
+        _rows.Add(_registrationCorrelation, (_registrationCorrelationLabel, 97));
+        _rows.Add(_registrationPeakGap, (_registrationPeakGapLabel, 98));
+        _rows.Add(_registrationResponse, (_registrationResponseLabel, 99));
+        _rows.Add(_registrationAccept, (_registrationAcceptLabel, 100));
+        FillChoice<RegistrationMode>(_registrationMode);
+        var registration = tool.Registration ?? new RegistrationLimits(RegistrationMode.PhaseCorrelation, 16, .8, .04, .3, 2);
+        _registrationMode.SelectedItem = registration.Mode;
+        _registrationShift.Value = registration.MaximumShiftPx;
+        _registrationCorrelation.Value = (decimal)registration.MinimumCorrelation;
+        _registrationPeakGap.Value = (decimal)registration.MinimumPeakGap;
+        _registrationResponse.Value = (decimal)registration.MinimumPhaseResponse;
+        _registrationAccept.Value = (decimal)registration.AcceptedMaximumShift;
+        FillChoice<CaliperAxis>(_secondAxis);
+        FillChoice<EdgePolarity>(_secondPolarity);
+        _secondAxis.SelectedItem = tool.Composite?.Edges?.SecondAxis ?? CaliperAxis.Horizontal;
+        _secondPolarity.SelectedItem = tool.Composite?.Edges?.SecondPolarity ?? EdgePolarity.Falling;
+        _compositeRms.Value = (decimal)(tool.Composite?.MaximumRmsPx is > 0 ? tool.Composite.MaximumRmsPx : 1);
+        _edgeSamples.Value = tool.Composite?.Edges?.Samples ?? 6;
         FillChoice<ToolKind>(_kind);
+        FillChoice<FeatureDetectorKind>(_featureDetector);
+        FillChoice<FeatureMatcherKind>(_featureMatcher);
+        var feature = tool.Feature ?? new FeatureLocationLimits(new Roi(0, 0, 64, 64),
+            FeatureDetectorKind.Orb, FeatureMatcherKind.BruteForce, 2000, .8, 18, .5, 3);
+        _featureDetector.SelectedItem = feature.Detector;
+        _featureMatcher.SelectedItem = feature.Matcher;
+        _featureCount.Value = feature.MaximumFeatures;
+        _featureRatio.Value = (decimal)feature.RatioThreshold;
+        _featureInliers.Value = feature.MinimumInliers;
+        _featureInlierRatio.Value = (decimal)feature.MinimumInlierRatio;
+        _featureRms.Value = (decimal)feature.MaximumReprojectionError;
         FillChoice<AlignmentMode>(_alignment);
         FillChoice<Morphology>(_morphology);
         FillChoice<CaliperAxis>(_caliperAxis);
         FillChoice<EdgePolarity>(_edgePolarity);
+        FillChoice<PreprocessingKind>(_preprocessKind);
+        FillChoice<IndustrialCodeKind>(_barcodeKind);
+        FillChoice<CodeMatchMode>(_barcodeMatch);
+        FillChoice<OcrLayout>(_ocrLayout);
+        _barcodeKind.SelectedItem = tool.Barcode?.Kind ?? IndustrialCodeKind.Code128;
+        _barcodeMatch.SelectedItem = tool.Barcode?.Match ?? CodeMatchMode.Any;
+        _barcodeText.Text = tool.Barcode?.ExpectedText ?? "";
+        _ocrSelection = tool.Ocr;
+        _ocrLayout.SelectedItem = tool.Ocr?.Layout ?? OcrLayout.SingleLine;
+        _ocrConfidence.Value = (decimal)(tool.Ocr?.MinimumConfidence ?? .8);
+        _ocrExact.Checked = tool.Ocr?.ExactText ?? false;
+        _ocrText.Text = tool.Ocr?.ExpectedText ?? "";
+        _ocrData.Enabled = _dataRoot is not null && _actor is not null && _authorized is not null;
+        if (_ocrSelection is { } selectedOcr)
+            _ocrData.Text = $"{selectedOcr.Language} / {selectedOcr.DataSha256[..12]}";
+        _ocrData.Click += (_, _) => SelectOcrData();
+        _barcodeMatch.SelectedIndexChanged += (_, _) => UpdateTextFields();
+        _ocrExact.CheckedChanged += (_, _) => UpdateTextFields();
+        _preprocessKind.SelectedIndexChanged += (_, _) => ConfigurePreprocessing(true);
+        _preprocessKind.SelectedItem = PreprocessingKind.Gray;
+        _aiModel.Click += (_, _) => SelectAiModel();
+        _aiModel.Enabled = _dataRoot is not null && _actor is not null && _authorized is not null;
+        _aiSelection = tool.Ai;
+        _aiTask = AiToolRules.IsAi(tool.Kind) ? AiToolRules.Task(tool.Kind) : null;
+        _aiConfidence.Value = (decimal)(tool.Kind == ToolKind.AiAnomalyDetection
+            ? tool.Ai?.MaximumAnomalyScore ?? .5 : tool.Ai?.MinimumConfidence ?? .8);
+        _aiMinCount.Value = tool.Ai?.Count?.Minimum ?? 1;
+        _aiMaxCount.Value = tool.Ai?.Count?.Maximum ?? 1;
+        _aiNms.Value = (decimal)(tool.Ai?.Count?.NmsThreshold ?? .45);
+        _aiMinCoverage.Value = (decimal)(tool.Ai?.Coverage?.Minimum ?? 0);
+        _aiMaxCoverage.Value = (decimal)(tool.Ai?.Coverage?.Maximum ?? 1);
+        if (tool.Ai is { } ai)
+        {
+            _aiModel.Text = $"{ai.ModelId:N} / v{ai.ModelVersion}";
+            _aiClass.Items.Add(new ClassChoice(ai.AcceptedClass, "既有允收類別"));
+            _aiClass.SelectedIndex = 0;
+        }
+        _advancedMetric.FormattingEnabled = true;
+        _advancedMetric.Format += (_, e) =>
+        {
+            if (e.ListItem is AdvancedMetric metric && _kind.SelectedItem is ToolKind kind)
+            {
+                var description = AdvancedToolRules.Describe(metric, kind,
+                    kind is ToolKind.EdgePairMeasurement or ToolKind.ContourArea && _worldLength.Checked);
+                e.Value = $"{description.Name} ({description.Unit})";
+            }
+        };
         _ok.Click += (_, _) => Accept();
         _wholeImage.CheckedChanged += (_, _) => UpdateRegion();
         _kind.SelectedIndexChanged += (_, _) => UpdateKind();
@@ -72,6 +222,15 @@ internal sealed partial class ToolEditor : Form
 
         _name.Text = tool.Name;
         _kind.SelectedItem = tool.Kind;
+        if (tool.Preprocessing is { } preprocessing)
+        {
+            _preprocessKind.SelectedItem = preprocessing.Kind;
+            ConfigurePreprocessing(true);
+            _preprocessP1.Value = (decimal)preprocessing.Parameter1;
+            _preprocessP2.Value = (decimal)preprocessing.Parameter2;
+            _preprocessKernel.SelectedItem = preprocessing.Kernel;
+            _preprocessGolden.Checked = preprocessing.ApplyToGolden;
+        }
         _enabled.Checked = tool.Enabled;
         _alignment.SelectedItem = tool.Alignment;
         _threshold.Value = tool.Threshold;
@@ -93,21 +252,70 @@ internal sealed partial class ToolEditor : Form
         _minDecoded.Value = qr.MinDecoded;
         _maxDecoded.Value = qr.MaxDecoded;
         _expectedText.Text = qr.ExpectedText;
-        var template = tool.Template ?? new TemplateLimits(new Roi(0, 0, 16, 16), .8, .05);
+        var template = tool.Template ?? new TemplateLimits(tool.Composite?.Edges?.SecondRegion ?? feature.ReferenceRegion, .8, .05);
         _referenceX.Value = template.ReferenceRegion.X;
         _referenceY.Value = template.ReferenceRegion.Y;
         _referenceWidth.Value = template.ReferenceRegion.Width;
         _referenceHeight.Value = template.ReferenceRegion.Height;
         _matchScore.Value = (decimal)template.MinimumScore;
         _peakGap.Value = (decimal)template.MinimumPeakGap;
+        var pattern = template.Pattern ?? new PatternSearchLimits(-10, 10, 5, .9, 1.1, .1, -10, 10, .9, 1.1);
+        _patternEnabled.Checked = template.Pattern is not null;
+        _patternMinAngle.Value = (decimal)pattern.MinimumAngle;
+        _patternMaxAngle.Value = (decimal)pattern.MaximumAngle;
+        _patternAngleStep.Value = (decimal)pattern.AngleStep;
+        _patternMinScale.Value = (decimal)pattern.MinimumScale;
+        _patternMaxScale.Value = (decimal)pattern.MaximumScale;
+        _patternScaleStep.Value = (decimal)pattern.ScaleStep;
+        _patternAcceptMinAngle.Value = (decimal)pattern.AcceptedMinimumAngle;
+        _patternAcceptMaxAngle.Value = (decimal)pattern.AcceptedMaximumAngle;
+        _patternAcceptMinScale.Value = (decimal)pattern.AcceptedMinimumScale;
+        _patternAcceptMaxScale.Value = (decimal)pattern.AcceptedMaximumScale;
+        _patternEnabled.CheckedChanged += (_, _) => UpdatePatternFields();
+        _patternMinAngle.ValueChanged += (_, _) => UpdatePatternFields();
+        _patternMaxAngle.ValueChanged += (_, _) => UpdatePatternFields();
+        _patternMinScale.ValueChanged += (_, _) => UpdatePatternFields();
+        _patternMaxScale.ValueChanged += (_, _) => UpdatePatternFields();
+        _establishFixture.Checked = template.EstablishFixture;
+        _positionEnabled.Checked = tool.Position is not null;
+        _positionNominalX.Value = (decimal)(tool.Position?.NominalX ?? template.ReferenceRegion.X + (template.ReferenceRegion.Width - 1) / 2d);
+        _positionNominalY.Value = (decimal)(tool.Position?.NominalY ?? template.ReferenceRegion.Y + (template.ReferenceRegion.Height - 1) / 2d);
+        _positionToleranceX.Value = (decimal)(tool.Position?.ToleranceX ?? 2);
+        _positionToleranceY.Value = (decimal)(tool.Position?.ToleranceY ?? 2);
+        _positionEnabled.CheckedChanged += (_, _) => UpdatePositionFields();
+        _establishFixture.CheckedChanged += (_, _) => UpdatePositionFields();
+        if (tool.Advanced is { } advanced)
+        {
+            _advancedMetric.SelectedItem = advanced.Metric;
+            _advancedDark.Checked = advanced.Dark;
+            _advancedNominal.Value = (decimal)advanced.Nominal;
+            _advancedMinimum.Value = (decimal)advanced.Minimum;
+            _advancedMaximum.Value = (decimal)advanced.Maximum;
+        }
+        else
+        {
+            _advancedNominal.Value = 1;
+            _advancedMinimum.Value = 0;
+            _advancedMaximum.Value = 1;
+        }
         _matchScore.Increment = _peakGap.Increment = .01m;
         var caliper = tool.Caliper ?? new CaliperLimits(CaliperAxis.Horizontal, EdgePolarity.Rising, 20, true, 1, 100);
-        _caliperAxis.SelectedItem = caliper.Axis;
-        _edgePolarity.SelectedItem = caliper.FirstPolarity;
-        _minimumGradient.Value = (decimal)caliper.MinimumGradient;
+        _caliperAxis.SelectedItem = tool.Composite?.Edges?.FirstAxis ?? caliper.Axis;
+        _edgePolarity.SelectedItem = tool.Composite?.Edges?.FirstPolarity ?? caliper.FirstPolarity;
+        _minimumGradient.Value = (decimal)(tool.Composite?.Edges?.MinimumGradient ?? caliper.MinimumGradient);
         _measurePair.Checked = caliper.MeasurePair;
         _minimumPx.Value = (decimal)caliper.MinimumPx;
         _maximumPx.Value = (decimal)caliper.MaximumPx;
+        _worldLength.Checked = caliper.World is not null || tool.Composite?.World == true;
+        _worldNominal.Value = (decimal)(caliper.World?.Nominal ?? 1);
+        _worldMinimum.Value = (decimal)(caliper.World?.Minimum ?? 0);
+        _worldMaximum.Value = (decimal)(caliper.World?.Maximum ?? 2);
+        _worldLength.CheckedChanged += (_, _) =>
+        {
+            UpdateCaliperFields();
+            UpdateAdvancedUnits();
+        };
+        _advancedMetric.SelectedIndexChanged += (_, _) => UpdateAdvancedUnits();
         _wholeImage.Checked = tool.Region is null;
         if (tool.Region is { } region)
         {
@@ -115,6 +323,7 @@ internal sealed partial class ToolEditor : Form
             _width.Value = region.Width; _height.Value = region.Height;
         }
         UpdateRegion();
+        _useFixture.Checked = tool.UseFixture && !_wholeImage.Checked && !RecipeRepository.RequiresGolden(tool.Kind);
         UpdateKind();
     }
 
@@ -134,6 +343,14 @@ internal sealed partial class ToolEditor : Form
             CaliperAxis.Vertical => "垂直（沿 Y）",
             EdgePolarity.Rising => "暗 → 亮",
             EdgePolarity.Falling => "亮 → 暗",
+            PreprocessingKind preprocessing => PreprocessingRules.Describe(preprocessing).Name,
+            CodeMatchMode.Any => "任意非空解碼",
+            CodeMatchMode.Literal => "指定文字",
+            CodeMatchMode.Serial => "比對工件序號",
+            CodeMatchMode.Lot => "比對工件批號",
+            OcrLayout.SingleLine => "單行文字",
+            OcrLayout.SingleWord => "單字",
+            OcrLayout.Block => "多行文字區塊",
             _ => e.ListItem?.ToString()
         };
     }
@@ -146,7 +363,24 @@ internal sealed partial class ToolEditor : Form
         ToolKind.ImageQuality => "影像品質",
         ToolKind.QrCode => "QR 辨識",
         ToolKind.TemplateLocation => "模板定位",
+        ToolKind.FeatureLocation => "特徵定位（ORB／SIFT）",
+        ToolKind.Registration => "相位／ECC 影像配準",
         ToolKind.Caliper => "像素邊緣量測",
+        ToolKind.BlobAnalysis => "Blob 區域與輪廓",
+        ToolKind.LineFit => "直線擬合",
+        ToolKind.CircleFit => "圓形擬合",
+        ToolKind.EllipseFit => "橢圓擬合",
+        ToolKind.ColorDifference => "Lab 色差 ΔE76",
+        ToolKind.RingMeasurement => "環形內外徑／中心偏差",
+        ToolKind.EdgePairMeasurement => "雙邊緣線段量測",
+        ToolKind.ContourArea => "輪廓淨面積",
+        ToolKind.Preprocess => "影像前處理",
+        ToolKind.AiClassification => "AI 影像分類",
+        ToolKind.AiObjectDetection => "AI 物件偵測",
+        ToolKind.AiSegmentation => "AI 語意分割",
+        ToolKind.AiAnomalyDetection => "AI 異常檢測",
+        ToolKind.Barcode => "工業條碼辨識／比對",
+        ToolKind.OcrText => "OCR／OCV 文字檢測",
         _ => kind.ToString()
     };
 
@@ -167,24 +401,237 @@ internal sealed partial class ToolEditor : Form
         bool template = _kind.SelectedItem is ToolKind.TemplateLocation;
         bool caliper = _kind.SelectedItem is ToolKind.Caliper;
         bool blob = _kind.SelectedItem is ToolKind.Bright or ToolKind.Dark or ToolKind.GoldenDifference;
-        ShowFields(blob, _threshold, _minArea, _minCount, _maxCount, _maxArea, _morphology, _kernel);
+        var kind = _kind.SelectedItem is ToolKind selectedKind ? selectedKind : ToolKind.Bright;
+        bool advanced = AdvancedToolRules.IsAdvanced(kind);
+        bool composite = CompositeToolRules.IsComposite(kind);
+        bool edgePair = kind == ToolKind.EdgePairMeasurement;
+        bool segmented = advanced && kind is not (ToolKind.ColorDifference or ToolKind.EdgePairMeasurement);
+        ShowFields(blob || segmented, _threshold, _minArea);
+        ShowFields(blob, _minCount, _maxCount, _maxArea, _morphology, _kernel);
         ShowFields(_kind.SelectedItem is ToolKind.GoldenDifference, _alignment);
         ShowFields(quality, _qualityDepth, _minMean, _maxMean, _minContrast, _minFocus);
         ShowFields(qr, _minDecoded, _maxDecoded, _expectedText);
-        ShowFields(template, _referenceX, _referenceY, _referenceWidth, _referenceHeight, _matchScore, _peakGap);
-        ShowFields(caliper, _caliperAxis, _edgePolarity, _minimumGradient, _measurePair, _minimumPx, _maximumPx);
+        UpdateTextFields();
+        bool feature = kind == ToolKind.FeatureLocation;
+        ShowFields(template || feature || edgePair, _referenceX, _referenceY, _referenceWidth, _referenceHeight);
+        _referenceXLabel.Text = edgePair ? "第二邊檢區 X (px)" : "標準圖模板 X (px)";
+        _referenceYLabel.Text = edgePair ? "第二邊檢區 Y (px)" : "標準圖模板 Y (px)";
+        _referenceWidthLabel.Text = edgePair ? "第二邊檢區寬 (px)" : "模板寬 (px)";
+        _referenceHeightLabel.Text = edgePair ? "第二邊檢區高 (px)" : "模板高 (px)";
+        ShowFields(template, _matchScore, _peakGap);
+        ShowFields(feature, _featureDetector, _featureMatcher, _featureCount, _featureRatio, _featureInliers, _featureInlierRatio, _featureRms);
+        ShowFields(kind == ToolKind.Registration, _registrationMode, _registrationShift, _registrationCorrelation,
+            _registrationPeakGap, _registrationResponse, _registrationAccept);
+        ShowFields(caliper || edgePair, _caliperAxis, _edgePolarity, _minimumGradient);
+        ShowFields(caliper, _measurePair);
+        ShowFields(edgePair, _edgeSamples, _secondAxis, _secondPolarity);
+        ShowFields(edgePair || kind == ToolKind.RingMeasurement, _compositeRms);
+        UpdateCaliperFields();
+        ShowFields(template, _establishFixture);
+        UpdatePatternFields();
+        UpdatePositionFields();
+        ShowFields(!RecipeRepository.RequiresGolden(kind) && !composite, _useFixture);
+        ShowFields(advanced, _advancedMetric, _advancedNominal, _advancedMinimum, _advancedMaximum);
+        ShowFields(segmented, _advancedDark);
+        bool preprocessing = kind == ToolKind.Preprocess;
+        ShowFields(preprocessing, _preprocessKind, _preprocessGolden);
+        ConfigurePreprocessing(false);
+        bool ai = AiToolRules.IsAi(kind);
+        ShowFields(ai, _aiModel, _aiConfidence);
+        ShowFields(ai && kind != ToolKind.AiAnomalyDetection, _aiClass);
+        _aiConfidenceLabel.Text = kind == ToolKind.AiAnomalyDetection ? "最高允收異常分數 (0–1)" : "最低信心 (0–1)";
+        ShowFields(kind == ToolKind.AiObjectDetection, _aiMinCount, _aiMaxCount, _aiNms);
+        ShowFields(kind == ToolKind.AiSegmentation, _aiMinCoverage, _aiMaxCoverage);
+        if (ai && _aiTask != AiToolRules.Task(kind))
+        {
+            _aiSelection = null;
+            _aiTask = AiToolRules.Task(kind);
+            _aiClass.Items.Clear();
+            _aiModel.Text = "選擇／匯入 ONNX 模型";
+        }
+        if (advanced)
+        {
+            var prior = _advancedMetric.SelectedItem;
+            var available = AdvancedToolRules.Available(kind);
+            _advancedMetric.BeginUpdate();
+            try
+            {
+                _advancedMetric.Items.Clear();
+                _advancedMetric.Items.AddRange(available.Cast<object>().ToArray());
+                _advancedMetric.SelectedItem = prior is AdvancedMetric p && available.Contains(p) ? p : available[0];
+            }
+            finally { _advancedMetric.EndUpdate(); }
+        }
+        if (RecipeRepository.RequiresGolden(kind) || composite) _useFixture.Checked = false;
+        UpdateAdvancedUnits();
         if (_kind.SelectedItem is not ToolKind.GoldenDifference) _alignment.SelectedItem = AlignmentMode.Fixed;
+        UpdateRegion();
+    }
+
+    private void UpdateCaliperFields()
+    {
+        bool caliper = _kind.SelectedItem is ToolKind.Caliper;
+        bool composite = _kind.SelectedItem is ToolKind.EdgePairMeasurement or ToolKind.ContourArea;
+        ShowFields(caliper || composite, _worldLength);
+        _worldLength.Text = composite ? "使用已校正的世界座標" : "使用已校正的 mm 間距";
+        ShowFields(caliper && !_worldLength.Checked, _minimumPx, _maximumPx);
+        ShowFields(caliper && _worldLength.Checked, _worldNominal, _worldMinimum, _worldMaximum);
+        _measurePair.Enabled = !_worldLength.Checked || !caliper;
+        if (caliper && _worldLength.Checked) _measurePair.Checked = true;
+    }
+
+    private void UpdateAdvancedUnits()
+    {
+        if (_kind.SelectedItem is not ToolKind kind || _advancedMetric.SelectedItem is not AdvancedMetric metric) return;
+        var (_, unit) = AdvancedToolRules.Describe(metric, kind,
+            kind is ToolKind.EdgePairMeasurement or ToolKind.ContourArea && _worldLength.Checked);
+        _advancedNominalLabel.Text = $"標稱值 ({unit})";
+        _advancedMinimumLabel.Text = $"最小允收 ({unit})";
+        _advancedMaximumLabel.Text = $"最大允收 ({unit})";
+        _advancedMetric.Refresh();
+    }
+
+    private void UpdateTextFields()
+    {
+        bool barcode = _kind.SelectedItem is ToolKind.Barcode;
+        bool ocr = _kind.SelectedItem is ToolKind.OcrText;
+        bool barcodeLiteral = barcode && _barcodeMatch.SelectedItem is CodeMatchMode.Literal;
+        bool ocrLiteral = ocr && _ocrExact.Checked;
+        ShowFields(barcode, _barcodeKind, _barcodeMatch);
+        ShowFields(barcodeLiteral, _barcodeText);
+        ShowFields(ocr, _ocrData, _ocrLayout, _ocrConfidence, _ocrExact);
+        ShowFields(ocrLiteral, _ocrText);
+        if (barcodeLiteral) _table.RowStyles[_rows[_barcodeText].Row].Height = 80;
+        if (ocrLiteral) _table.RowStyles[_rows[_ocrText].Row].Height = 80;
+    }
+
+    private void UpdatePatternFields()
+    {
+        bool template = _kind.SelectedItem is ToolKind.TemplateLocation;
+        bool pattern = template && _patternEnabled.Checked;
+        ShowFields(template, _patternEnabled);
+        ShowFields(pattern, _patternMinAngle, _patternMaxAngle, _patternAngleStep,
+            _patternMinScale, _patternMaxScale, _patternScaleStep,
+            _patternAcceptMinAngle, _patternAcceptMaxAngle, _patternAcceptMinScale, _patternAcceptMaxScale);
+        bool translationOnly = !pattern ||
+            (_patternMinAngle.Value == 0 && _patternMaxAngle.Value == 0 &&
+             _patternMinScale.Value == 1 && _patternMaxScale.Value == 1);
+        _establishFixture.Enabled = translationOnly;
+        if (!translationOnly) _establishFixture.Checked = false;
+    }
+
+    private void UpdatePositionFields()
+    {
+        bool supported = _kind.SelectedItem is ToolKind.TemplateLocation or ToolKind.FeatureLocation;
+        bool available = supported && !(_kind.SelectedItem is ToolKind.TemplateLocation && _establishFixture.Checked);
+        ShowFields(supported, _positionEnabled);
+        _positionEnabled.Enabled = available;
+        if (!available) _positionEnabled.Checked = false;
+        ShowFields(available && _positionEnabled.Checked, _positionNominalX, _positionNominalY, _positionToleranceX, _positionToleranceY);
+    }
+
+    private void SelectOcrData()
+    {
+        if (_dataRoot is null || _actor is null || _authorized?.Invoke() != true) return;
+        using var dialog = new OcrDataDialog(new OcrDataRepository(Path.Combine(_dataRoot, "OCR")), _actor, _authorized);
+        if (dialog.ShowDialog(this) != DialogResult.OK || dialog.SelectedVersion is not { } version ||
+            _authorized?.Invoke() != true) return;
+        _ocrSelection = new OcrInspectionLimits(version.Language, version.DataSha256, version.ManifestSha256,
+            (OcrLayout)_ocrLayout.SelectedItem!, "", (double)_ocrConfidence.Value, false);
+        _ocrData.Text = $"{version.Language} / {version.DataSha256[..12]}";
     }
 
     private void UpdateRegion()
     {
+        if (Value.Shapes is { } shapes)
+        {
+            _wholeImage.Checked = true;
+            _wholeImage.Enabled = false;
+            _wholeImage.Text = $"多形狀 ROI（{shapes.Length} 個，請由流程編輯）";
+            _x.Enabled = _y.Enabled = _width.Enabled = _height.Enabled = _useFixture.Enabled = false;
+            _useFixture.Checked = false;
+            _kind.Enabled = _alignment.Enabled = false;
+            _alignment.SelectedItem = AlignmentMode.Fixed;
+            return;
+        }
+        bool wholeOnly = _kind.SelectedItem is ToolKind.Preprocess &&
+            _preprocessKind.SelectedItem is PreprocessingKind p && PreprocessingRules.WholeImageOnly(p);
+        bool edgePair = _kind.SelectedItem is ToolKind.EdgePairMeasurement;
+        _wholeImage.Enabled = !wholeOnly && !edgePair;
+        if (edgePair) _wholeImage.Checked = false;
+        if (wholeOnly) _wholeImage.Checked = true;
         _x.Enabled = _y.Enabled = _width.Enabled = _height.Enabled = !_wholeImage.Checked;
+        _useFixture.Enabled = !_wholeImage.Checked;
+        if (_wholeImage.Checked) _useFixture.Checked = false;
+    }
+
+    private void ConfigurePreprocessing(bool reset)
+    {
+        if (_preprocessKind.SelectedItem is not PreprocessingKind kind) return;
+        var definition = PreprocessingRules.Describe(kind);
+        bool visible = _kind.SelectedItem is ToolKind.Preprocess;
+        SetParameter(_preprocessP1, _preprocessP1Label, definition.First);
+        SetParameter(_preprocessP2, _preprocessP2Label, definition.Second);
+        ShowFields(visible && definition.Kernels is not null, _preprocessKernel);
+        if (reset || _preprocessKernel.Items.Count == 0)
+        {
+            _preprocessKernel.Items.Clear();
+            var kernels = definition.Kernels ?? [0];
+            _preprocessKernel.Items.AddRange(kernels.Cast<object>().ToArray());
+            _preprocessKernel.SelectedIndex = 0;
+        }
+        UpdateRegion();
+
+        void SetParameter(NumericUpDown input, Label label, PreprocessingRules.Parameter? parameter)
+        {
+            ShowFields(visible && parameter is not null, input);
+            if (parameter is null)
+            {
+                input.Minimum = input.Maximum = 0;
+                input.Value = 0;
+                return;
+            }
+            label.Text = parameter.Name;
+            input.Minimum = parameter.Minimum;
+            input.Maximum = parameter.Maximum;
+            input.DecimalPlaces = parameter.Decimals;
+            input.Increment = parameter.Decimals == 0 ? 1 : .01m;
+            if (reset) input.Value = parameter.Initial;
+        }
+    }
+
+    private void SelectAiModel()
+    {
+        if (_dataRoot is null || _actor is null || _authorized?.Invoke() != true) return;
+        if (_kind.SelectedItem is not ToolKind kind || !AiToolRules.IsAi(kind)) return;
+        var task = AiToolRules.Task(kind);
+        using var dialog = new AiModelDialog(_dataRoot, _actor, _authorized, allowRecipeBinding: true, bindingTask: task);
+        if (dialog.ShowDialog(this) != DialogResult.OK || dialog.SelectedModel is not { } model ||
+            _authorized?.Invoke() != true) return;
+        if (model.Settings.TaskKind != task)
+        {
+            MessageBox.Show(this, "請選擇與目前 AI 工具相符的模型任務。", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        var previous = _aiSelection;
+        int index = previous?.ModelId == model.Id && previous.ModelVersion == model.Version
+            ? Math.Clamp(previous.AcceptedClass, 0, model.Settings.Labels.Length - 1) : 0;
+        _aiTask = task;
+        _aiSelection = new AiInspectionLimits(model.Id, model.Version, model.ManifestSha256, index,
+            (double)_aiConfidence.Value);
+        _aiModel.Text = $"{model.Name} / v{model.Version}";
+        _aiClass.Items.Clear();
+        _aiClass.Items.AddRange(model.Settings.Labels.Select((label, i) => (object)new ClassChoice(i, label)).ToArray());
+        _aiClass.SelectedIndex = index;
     }
 
     private void Accept()
     {
         var kind = (ToolKind)_kind.SelectedItem!;
         bool blob = kind is ToolKind.Bright or ToolKind.Dark or ToolKind.GoldenDifference;
+        bool advanced = AdvancedToolRules.IsAdvanced(kind);
+        bool composite = CompositeToolRules.IsComposite(kind);
+        bool segmented = advanced && kind is not (ToolKind.ColorDifference or ToolKind.EdgePairMeasurement);
         if (string.IsNullOrWhiteSpace(_name.Text) ||
             (blob && ((_maxCount.Value != -1 && _minCount.Value > _maxCount.Value) ||
             (_maxArea.Value != -1 && _minArea.Value > _maxArea.Value))) ||
@@ -201,20 +648,74 @@ internal sealed partial class ToolEditor : Form
         }
         var region = _wholeImage.Checked ? (Roi?)null : new Roi((int)_x.Value, (int)_y.Value, (int)_width.Value, (int)_height.Value);
         var updated = new InspectionTool(Value.Id, _name.Text.Trim(), kind,
-            _enabled.Checked, region, blob ? (int)_threshold.Value : 0, blob ? (int)_minArea.Value : 1,
+            _enabled.Checked, region, blob || segmented ? (int)_threshold.Value : 0, blob || segmented ? (int)_minArea.Value : 1,
             blob ? (int)_minCount.Value : 0, blob ? (int)_maxCount.Value : -1, blob ? (int)_maxArea.Value : -1,
             (AlignmentMode)_alignment.SelectedItem!, blob ? (Morphology)_morphology.SelectedItem! : Morphology.None, (int)_kernel.SelectedItem!)
         {
+            UseFixture = !RecipeRepository.RequiresGolden(kind) && !composite && _useFixture.Checked,
+            Shapes = Value.Shapes,
+            Feature = kind == ToolKind.FeatureLocation ? new FeatureLocationLimits(
+                new Roi((int)_referenceX.Value, (int)_referenceY.Value, (int)_referenceWidth.Value, (int)_referenceHeight.Value),
+                (FeatureDetectorKind)_featureDetector.SelectedItem!, (FeatureMatcherKind)_featureMatcher.SelectedItem!,
+                (int)_featureCount.Value, (double)_featureRatio.Value, (int)_featureInliers.Value,
+                (double)_featureInlierRatio.Value, (double)_featureRms.Value) : null,
+            Position = kind is ToolKind.TemplateLocation or ToolKind.FeatureLocation && _positionEnabled.Checked
+                ? new PositionAcceptance((double)_positionNominalX.Value, (double)_positionNominalY.Value,
+                    (double)_positionToleranceX.Value, (double)_positionToleranceY.Value) : null,
+            Registration = kind == ToolKind.Registration ? new RegistrationLimits((RegistrationMode)_registrationMode.SelectedItem!,
+                (int)_registrationShift.Value, (double)_registrationCorrelation.Value, (double)_registrationPeakGap.Value,
+                (double)_registrationResponse.Value, (double)_registrationAccept.Value) : null,
             Quality = kind == ToolKind.ImageQuality ? new QualityLimits((int)_qualityDepth.SelectedItem!,
                 (double)_minMean.Value, (double)_maxMean.Value, (double)_minContrast.Value, (double)_minFocus.Value) : null,
             Qr = kind == ToolKind.QrCode ? new QrLimits((int)_minDecoded.Value,
                 (int)_maxDecoded.Value, _expectedText.Text) : null,
             Template = kind == ToolKind.TemplateLocation ? new TemplateLimits(
                 new Roi((int)_referenceX.Value, (int)_referenceY.Value, (int)_referenceWidth.Value, (int)_referenceHeight.Value),
-                (double)_matchScore.Value, (double)_peakGap.Value) : null,
+                (double)_matchScore.Value, (double)_peakGap.Value)
+                {
+                    EstablishFixture = _establishFixture.Checked,
+                    Pattern = _patternEnabled.Checked ? new PatternSearchLimits(
+                        (double)_patternMinAngle.Value, (double)_patternMaxAngle.Value, (double)_patternAngleStep.Value,
+                        (double)_patternMinScale.Value, (double)_patternMaxScale.Value, (double)_patternScaleStep.Value,
+                        (double)_patternAcceptMinAngle.Value, (double)_patternAcceptMaxAngle.Value,
+                        (double)_patternAcceptMinScale.Value, (double)_patternAcceptMaxScale.Value) : null
+                } : null,
             Caliper = kind == ToolKind.Caliper ? new CaliperLimits((CaliperAxis)_caliperAxis.SelectedItem!,
                 (EdgePolarity)_edgePolarity.SelectedItem!, (double)_minimumGradient.Value, _measurePair.Checked,
-                (double)_minimumPx.Value, (double)_maximumPx.Value) : null
+                _worldLength.Checked ? 0 : (double)_minimumPx.Value, _worldLength.Checked ? 16384 : (double)_maximumPx.Value)
+            {
+                World = _worldLength.Checked ? new WorldLengthLimits((double)_worldNominal.Value,
+                    (double)_worldMinimum.Value, (double)_worldMaximum.Value) : null
+            } : null,
+            Advanced = advanced ? new AdvancedLimits((AdvancedMetric)_advancedMetric.SelectedItem!,
+                segmented && _advancedDark.Checked, (double)_advancedNominal.Value,
+                (double)_advancedMinimum.Value, (double)_advancedMaximum.Value) : null,
+            Composite = composite ? new CompositeSettings(
+                kind != ToolKind.RingMeasurement && _worldLength.Checked,
+                kind == ToolKind.ContourArea ? 0 : (double)_compositeRms.Value,
+                kind == ToolKind.EdgePairMeasurement ? new EdgePairSettings(
+                    new Roi((int)_referenceX.Value, (int)_referenceY.Value, (int)_referenceWidth.Value, (int)_referenceHeight.Value),
+                    (CaliperAxis)_caliperAxis.SelectedItem!, (EdgePolarity)_edgePolarity.SelectedItem!,
+                    (CaliperAxis)_secondAxis.SelectedItem!, (EdgePolarity)_secondPolarity.SelectedItem!,
+                    (double)_minimumGradient.Value, (int)_edgeSamples.Value) : null) : null,
+            Preprocessing = kind == ToolKind.Preprocess ? new PreprocessingSettings(
+                (PreprocessingKind)_preprocessKind.SelectedItem!, (double)_preprocessP1.Value,
+                (double)_preprocessP2.Value, (int)_preprocessKernel.SelectedItem!) { ApplyToGolden = _preprocessGolden.Checked } : null,
+            Ai = AiToolRules.IsAi(kind) && _aiSelection is { } ai && _aiTask == AiToolRules.Task(kind) &&
+                (kind == ToolKind.AiAnomalyDetection || _aiClass.SelectedItem is ClassChoice)
+                ? ai with { AcceptedClass = kind == ToolKind.AiAnomalyDetection ? 0 : ((ClassChoice)_aiClass.SelectedItem!).Index,
+                    MinimumConfidence = kind == ToolKind.AiAnomalyDetection ? 0 : (double)_aiConfidence.Value,
+                    MaximumAnomalyScore = kind == ToolKind.AiAnomalyDetection ? (double)_aiConfidence.Value : null,
+                    Count = kind == ToolKind.AiObjectDetection ? new AiCountLimits((int)_aiMinCount.Value,
+                        (int)_aiMaxCount.Value, (double)_aiNms.Value) : null,
+                    Coverage = kind == ToolKind.AiSegmentation ? new AiCoverageLimits((double)_aiMinCoverage.Value,
+                        (double)_aiMaxCoverage.Value) : null } : null,
+            Barcode = kind == ToolKind.Barcode ? new BarcodeLimits((IndustrialCodeKind)_barcodeKind.SelectedItem!,
+                (CodeMatchMode)_barcodeMatch.SelectedItem!, _barcodeMatch.SelectedItem is CodeMatchMode.Literal ? _barcodeText.Text : "") : null,
+            Ocr = kind == ToolKind.OcrText && _ocrSelection is { } ocr
+                ? ocr with { Layout = (OcrLayout)_ocrLayout.SelectedItem!,
+                    ExpectedText = _ocrExact.Checked ? _ocrText.Text.Replace("\r\n", "\n", StringComparison.Ordinal) : "",
+                    MinimumConfidence = (double)_ocrConfidence.Value, ExactText = _ocrExact.Checked } : null
         };
         try { RecipeRepository.Validate(new Recipe(Guid.NewGuid(), 1, "工具驗證", "", [updated]), null, false); }
         catch (ArgumentException ex)
@@ -222,7 +723,63 @@ internal sealed partial class ToolEditor : Form
             MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
-        Value = updated;
+        Value = updated with { Flow = Value.Flow };
         DialogResult = DialogResult.OK;
+    }
+
+    internal static void VerifyCompositeEditors()
+    {
+        var tool = new InspectionTool(Guid.NewGuid(), "UI composite", ToolKind.EdgePairMeasurement, true,
+            new Roi(10, 5, 20, 30), 0, 1, 0, -1, -1, AlignmentMode.Fixed, Morphology.None, 3)
+        {
+            Advanced = new(AdvancedMetric.MinimumDistance, false, 4, 3.9, 4.1),
+            Composite = new(true, .01, new(new Roi(30, 5, 20, 30), CaliperAxis.Horizontal,
+                EdgePolarity.Rising, CaliperAxis.Horizontal, EdgePolarity.Falling, 20, 6))
+        };
+        var fixtures = new[]
+        {
+            tool,
+            tool with { Kind = ToolKind.RingMeasurement, Threshold = 128, MinArea = 10,
+                Advanced = new(AdvancedMetric.InnerDiameter, false, 20, 19, 21), Composite = new(false, 1, null) },
+            tool with { Kind = ToolKind.ContourArea, Threshold = 128, MinArea = 10,
+                Advanced = new(AdvancedMetric.ContourArea, false, 23.2, 23.1, 23.3), Composite = new(true, 0, null) }
+        };
+        foreach (var fixture in fixtures)
+        {
+            using var editor = new ToolEditor(fixture);
+            editor.CreateControl();
+            editor.Accept();
+            if (editor.DialogResult != DialogResult.OK || editor.Value != fixture)
+                throw new InvalidDataException("複合量測固定編輯器未完整往返設定：" + fixture.Kind);
+        }
+    }
+
+    internal static void VerifyPositionEditors()
+    {
+        var tool = new InspectionTool(Guid.NewGuid(), "UI position", ToolKind.TemplateLocation, true,
+            new Roi(0, 0, 100, 100), 0, 1, 0, -1, -1, AlignmentMode.Fixed, Morphology.None, 3)
+        {
+            Template = new TemplateLimits(new Roi(10, 10, 20, 20), .9, .05),
+            Position = new PositionAcceptance(19.5, 19.5, 1.25, 2.5)
+        };
+        using var editor = new ToolEditor(tool);
+        editor.CreateControl();
+        editor.Accept();
+        if (editor.DialogResult != DialogResult.OK || editor.Value != tool)
+            throw new InvalidDataException("中心位置允收固定編輯器未完整往返設定。");
+    }
+
+    internal static void VerifyRegistrationEditor()
+    {
+        var tool = new InspectionTool(Guid.NewGuid(), "UI registration", ToolKind.Registration, true,
+            new Roi(20, 16, 150, 128), 0, 1, 0, -1, -1, AlignmentMode.Fixed, Morphology.None, 3)
+        {
+            Registration = new RegistrationLimits(RegistrationMode.EccAffine, 12, .85, .05, .35, 3.5)
+        };
+        using var editor = new ToolEditor(tool);
+        editor.CreateControl();
+        editor.Accept();
+        if (editor.DialogResult != DialogResult.OK || editor.Value != tool)
+            throw new InvalidDataException("影像配準固定編輯器未完整往返設定。");
     }
 }

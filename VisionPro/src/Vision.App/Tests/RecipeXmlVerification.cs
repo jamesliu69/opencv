@@ -22,7 +22,7 @@ internal static class RecipeXmlVerification
                 Tool(ToolKind.GoldenDifference) with { Region = new Roi(0, 0, 2, 2), Alignment = AlignmentMode.Translation },
                 Tool(ToolKind.ImageQuality) with { Quality = new QualityLimits(16, 1.25, 65535, 2.5, 3.125) },
                 Tool(ToolKind.QrCode) with { Qr = new QrLimits(1, 3, "文字 < & \"\r\n\t") },
-                Tool(ToolKind.TemplateLocation) with { Template = new TemplateLimits(new Roi(0, 0, 2, 2), 0.75, 0.125) },
+                Tool(ToolKind.TemplateLocation) with { Template = new TemplateLimits(new Roi(0, 0, 3, 3), 0.75, 0.125) },
                 Tool(ToolKind.Caliper) with { Caliper = new CaliperLimits(CaliperAxis.Vertical, EdgePolarity.Falling, 12.5, true, 1.25, 3.75) }
             ])
         {
@@ -64,14 +64,15 @@ internal static class RecipeXmlVerification
                 repo.ListPublished().Count == 2 && repo.LoadPublished(recipe.Id, 1).Hash == v1.Hash,
                 "XML 發布歷史或不可變版本失敗");
             RecipeRepository.VerifySnapshot(v1, true);
-            var preview = RecipeRepository.CreatePreview(recipe, golden);
+            var preview = RecipeRepository.CreatePreview(v1.Recipe, golden);
             Require(preview.Hash == v1.Hash && !ReferenceEquals(preview.Recipe.Tools, recipe.Tools) &&
                 !ReferenceEquals(preview.GoldenSample, golden), "快照雜湊或深複製失敗");
             preview.GoldenSample![0] ^= 1;
             ExpectFailure(() => RecipeRepository.VerifySnapshot(preview, false));
             string export = Path.Combine(directory, "export.vrecipe");
-            repo.ExportPublished(recipe.Id, 1, export);
-            var imported = repo.ImportDraft(export, "匯入者");
+            var package = new RecipePackage(repo, new AiModelRepository(Path.Combine(directory, "AI")));
+            package.ExportPublished(recipe.Id, 1, export, "QA", _ => "Self-authored fixture; commercial use and redistribution permitted.");
+            var imported = package.ImportDraft(export, "匯入者", _ => true);
             Require(imported.Recipe.Id != recipe.Id && imported.Recipe.Tools.Select(t => t.Id).Intersect(recipe.Tools.Select(t => t.Id)).Any() == false &&
                 imported.GoldenSample!.SequenceEqual(golden), "XML 匯出匯入未保留資源或未隔離識別碼");
             var restored = repo.RestoreDraft(recipe.Id, 1, "還原者", true);

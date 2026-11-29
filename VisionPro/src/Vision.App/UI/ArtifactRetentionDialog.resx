@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="$this.Text" xml:space="preserve"><value>個別原圖與 CSV 保留政策</value></data>
+  <data name="_header.Text" xml:space="preserve"><value>0 = 永久保留熱檔；其餘為 UTC 整日的熱檔保留期限。僅明確確認後無損 ZIP 封存，原始位元組、正式 XML、SHA-256 與歷史查詢均保留。&#13;&#10;日 CSV 封存須同日所有紀錄通過 MES 與保護檢查；封存後禁止背日期追加或整筆清除。</value></data>
+  <data name="_summary.Text" xml:space="preserve"><value>請先儲存政策並預覽，封存前須明確確認。</value></data>
+  <data name="_okLabel.Text" xml:space="preserve"><value>OK 原始影像 熱檔天數</value></data>
+  <data name="_ngLabel.Text" xml:space="preserve"><value>NG 原始影像 熱檔天數</value></data>
+  <data name="_inspectionLabel.Text" xml:space="preserve"><value>Inspection CSV 熱檔天數</value></data>
+  <data name="_measurementLabel.Text" xml:space="preserve"><value>Measurement CSV 熱檔天數</value></data>
+  <data name="_suggested.Text" xml:space="preserve"><value>套用建議值</value></data>
+  <data name="_forever.Text" xml:space="preserve"><value>全部永久</value></data>
+  <data name="_save.Text" xml:space="preserve"><value>儲存政策</value></data>
+  <data name="_previewButton.Text" xml:space="preserve"><value>重新預覽</value></data>
+  <data name="_archive.Text" xml:space="preserve"><value>確認封存</value></data>
+  <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
+  <data name="_actionCol.HeaderText" xml:space="preserve"><value>處置</value></data>
+  <data name="_pathCol.HeaderText" xml:space="preserve"><value>邏輯路徑</value></data>
+  <data name="_stateCol.HeaderText" xml:space="preserve"><value>保留狀態</value></data>
+  <data name="_bytesCol.HeaderText" xml:space="preserve"><value>原始位元組</value></data>
+  <data name="_reasonCol.HeaderText" xml:space="preserve"><value>原因</value></data>
+</root>

@@ -5,6 +5,7 @@ namespace VisionPro;
 
 internal static partial class QualityStatistics
 {
+    internal const int CsvFileCount = 9;
     /// <summary>將同一次計算的完整報表原子發布至新目錄，避免覆蓋或留下部分報表。</summary>
     internal static void ExportCsv(string directory, Report report)
     {
@@ -44,6 +45,21 @@ internal static partial class QualityStatistics
                     .. MeasurementCells(x.Key), p.Id, p.Start, p.End, p.Count, p.Mean, p.Range,
                     x.Chart.XBarCenter, x.Chart.XBarLower, x.Chart.XBarUpper, x.Chart.RangeCenter, x.Chart.RangeLower, x.Chart.RangeUpper
                 ])));
+            WriteTable(temporary, "ProductionTrend.csv",
+                "TimeZone,RecipeId,RecipeVersion,RecipeHash,Granularity,LocalBucketDate,LocalHour,UtcOffsetMinutes,Completed,Total,OK,NG,Error,Timeout,NotInspected,YieldFraction",
+                report.ProductionTrend.Select(x => (object?[])[report.TimeZoneId, x.Recipe.RecipeId, x.Recipe.RecipeVersion,
+                    x.Recipe.RecipeHash, x.Granularity.ToString(), x.Date, x.Hour, x.OffsetMinutes, x.Completed, .. CountCells(x.Counts)]));
+            WriteTable(temporary, "Histogram.csv",
+                "HistogramId," + HistogramHeader + ",ValidSamples,InvalidParts,RequestedBins,BinIndex,Lower,Upper,UpperInclusive,Count",
+                report.Histograms.SelectMany((h, index) => h.Bins.Count == 0
+                    ? new object?[][] { [index + 1, .. HistogramCells(h.Key), h.Samples.Count, h.InvalidParts,
+                        HistogramBinCount, null, null, null, null, 0] }
+                    : h.Bins.Select((bin, i) => (object?[])[index + 1, .. HistogramCells(h.Key), h.Samples.Count,
+                        h.InvalidParts, HistogramBinCount, i + 1, bin.Lower, bin.Upper, bin.UpperInclusive ? 1 : 0, bin.Count])));
+            WriteTable(temporary, "HistogramSamples.csv",
+                "HistogramId,RequestId,Timestamp,Serial,Value",
+                report.Histograms.SelectMany((h, i) => h.Samples.Select(s => (object?[])
+                    [i + 1, s.RequestId, s.Timestamp, s.Serial, s.Value])));
             Directory.Move(temporary, destination);
         }
         finally
@@ -53,12 +69,17 @@ internal static partial class QualityStatistics
     }
 
     private const string MeasurementHeader = "RecipeId,RecipeVersion,RecipeHash,ToolId,ToolName,Measurement,Unit";
+    private const string HistogramHeader = MeasurementHeader +
+        ",Lot,CameraId,ToolVersion,PixelFormat,Width,Height,Stride,Nominal,LowerLimit,UpperLimit,InvalidLimits,MetadataComplete";
     private static object?[] CountCells(Counts x) => [x.Total, x.OK, x.NG, x.Error, x.Timeout, x.NotInspected, x.Yield];
     private static object?[] DistributionCells(Distribution x) =>
         [x.Count, x.Mean, x.Minimum, x.Maximum, x.SampleStandardDeviation];
     private static object?[] ToolCells(ToolKey x) =>
         [x.Recipe.RecipeId, x.Recipe.RecipeVersion, x.Recipe.RecipeHash, x.ToolId, x.ToolName];
     private static object?[] MeasurementCells(MeasurementKey x) => [.. ToolCells(x.Tool), x.Measurement, x.Unit];
+    private static object?[] HistogramCells(HistogramKey x) => [.. MeasurementCells(x.Measurement), x.Lot, x.CameraId,
+        x.ToolVersion, x.PixelFormat, x.Width, x.Height, x.Stride, x.Nominal, x.LowerLimit, x.UpperLimit,
+        x.InvalidLimits ? 1 : 0, x.MetadataComplete ? 1 : 0];
 
     private static void WriteTable(string directory, string name, string header, IEnumerable<object?[]> rows)
     {

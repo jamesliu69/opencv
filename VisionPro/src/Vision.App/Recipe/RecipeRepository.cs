@@ -8,21 +8,49 @@ internal sealed class RecipeRepository
 {
     internal const int MaxEncodedBytes = 128 * 1024 * 1024;
     private readonly string _root;
+    private readonly AiModelRepository? _models;
+    private readonly OcrDataRepository? _ocr;
 
-    internal RecipeRepository(string root)
+    internal RecipeRepository(string root, AiModelRepository? models = null, OcrDataRepository? ocr = null)
     {
         _root = Path.GetFullPath(root);
+        _models = models;
+        _ocr = ocr;
         Directory.CreateDirectory(_root);
     }
 
     internal void SaveDraft(Recipe recipe, byte[]? golden)
     {
+        recipe = recipe with { PublishedBy = null, PublishedAt = null };
         Validate(recipe, golden, false);
         Directory.CreateDirectory(DraftDirectory);
         WriteAtomic(DraftPath(recipe.Id), Encode(recipe, golden), true);
     }
 
     internal PublishedRecipe LoadDraft(Guid id) => Read(DraftPath(id), false, id);
+    internal bool HasDraft(Guid id) => File.Exists(DraftPath(id));
+
+    /// <summary>Idle draft autosave under the application's exclusive data-root ownership.
+    /// A changed or pre-existing draft is never silently overwritten.</summary>
+    internal PublishedRecipe SaveDraftChecked(Recipe recipe, byte[]? golden, string? expectedHash)
+    {
+        recipe = recipe with { PublishedBy = null, PublishedAt = null };
+        Validate(recipe, golden, false);
+        Directory.CreateDirectory(DraftDirectory);
+        string path = DraftPath(recipe.Id);
+        if (expectedHash is null)
+        {
+            if (File.Exists(path)) throw new InvalidOperationException("已有其他草稿；請載入原草稿，或手動確認覆寫。");
+            WriteAtomic(path, Encode(recipe, golden), false);
+        }
+        else
+        {
+            if (!File.Exists(path) || !string.Equals(Read(path, false, recipe.Id).Hash, expectedHash, StringComparison.Ordinal))
+                throw new InvalidOperationException("草稿已變更或遺失；請重新載入，或手動確認覆寫。");
+            WriteAtomic(path, Encode(recipe, golden), true);
+        }
+        return LoadDraft(recipe.Id);
+    }
 
     internal IReadOnlyList<RecipeSummary> ListDrafts() => Directory.Exists(DraftDirectory)
         ? Directory.EnumerateFiles(DraftDirectory, "*.xml").Select(path =>
@@ -30,17 +58,42 @@ internal sealed class RecipeRepository
             .OrderBy(x => x.Product, StringComparer.CurrentCulture).ToArray()
         : [];
 
-    internal PublishedRecipe Publish(Recipe recipe, byte[]? golden)
+    internal PublishedRecipe Publish(Recipe recipe, byte[]? golden, string? actor = null)
     {
         Validate(recipe, golden, true);
+        foreach (var tool in recipe.Tools.Where(t => t.Enabled && AiToolRules.IsAi(t.Kind)))
+            _ = AiToolRules.Resolve(_models, tool);
+        foreach (var tool in recipe.Tools.Where(t => t.Enabled && t.Kind == ToolKind.OcrText))
+            _ = IndustrialTextRules.Resolve(_ocr, tool.Ocr!);
+        if (recipe.Calibration is { } calibration &&
+            (DateTimeOffset.UtcNow < calibration.CreatedUtc || DateTimeOffset.UtcNow >= calibration.ExpiresUtc))
+            throw new InvalidOperationException("校正尚未生效或已過期，不能發布。");
+        if (recipe.PlanarCalibration is { } planar &&
+            (DateTimeOffset.UtcNow < planar.CreatedUtc || DateTimeOffset.UtcNow >= planar.ExpiresUtc))
+            throw new InvalidOperationException("平面校正尚未生效或已過期，不能發布。");
         if (golden is not null)
         {
-            using var image = NativeInspector.Open(golden);
-            foreach (var tool in recipe.Tools.Where(x => x.Enabled && (x.Kind is ToolKind.GoldenDifference or ToolKind.TemplateLocation)))
+            using var original = NativeInspector.Open(golden);
+            using var corrected = recipe.Calibration?.Undistort(original, DateTimeOffset.UtcNow);
+            var image = corrected ?? original;
+            foreach (var tool in recipe.Tools.Where(x => x.Enabled && RequiresGolden(x.Kind)))
             {
-                var region = tool.Kind == ToolKind.TemplateLocation ? tool.Template!.ReferenceRegion : tool.Region;
+                var region = tool.Kind switch
+                {
+                    ToolKind.TemplateLocation => tool.Template!.ReferenceRegion,
+                    ToolKind.FeatureLocation => tool.Feature!.ReferenceRegion,
+                    _ => tool.Region
+                };
                 if (region is not null && !region.Fits(image.Width, image.Height))
                     throw new ArgumentException($"工具「{tool.Name}」檢區超出基準圖。");
+                if (tool.Kind == ToolKind.FeatureLocation && image.BitDepth != 8)
+                    throw new ArgumentException($"工具「{tool.Name}」需要 8-bit 基準圖。");
+                if (tool.Kind == ToolKind.Registration)
+                    RegistrationRules.ValidateRegion(tool.Region ?? new Roi(0, 0, image.Width, image.Height), tool.Registration!);
+                if (tool.Shapes is { } shapes)
+                {
+                    using var mask = NativeRoiMask.Rasterize(image.Width, image.Height, shapes);
+                }
                 if (tool.Kind == ToolKind.GoldenDifference && tool.Threshold > (image.BitDepth == 16 ? 65535 : 255))
                     throw new ArgumentException($"工具「{tool.Name}」門檻超過基準圖位元深度。");
             }
@@ -53,7 +106,9 @@ internal sealed class RecipeRepository
         int latest = Directory.EnumerateFiles(directory, "*.xml")
             .Select(path => int.Parse(Path.GetFileNameWithoutExtension(path), System.Globalization.CultureInfo.InvariantCulture))
             .DefaultIfEmpty(0).Max();
-        var next = recipe with { Version = checked(latest + 1) };
+        var next = recipe with { Version = checked(latest + 1), PublishedBy = actor ?? recipe.ModifiedBy,
+            PublishedAt = DateTimeOffset.UtcNow };
+        Validate(next, golden, true);
         string path = PublishedPath(next.Id, next.Version);
         WriteAtomic(path, Encode(next, golden), false);
         return Read(path, true, next.Id, next.Version);
@@ -84,33 +139,58 @@ internal sealed class RecipeRepository
     private static RecipeSummary Summarize(PublishedRecipe item) =>
         new(item.Recipe.Id, item.Recipe.Version, item.Recipe.Product, item.Recipe.PartNumber);
 
-    internal void ExportPublished(Guid id, int version, string destinationPath)
+    internal IReadOnlyList<RecipeSummary> ListVersions(Guid id)
     {
-        string path = Path.GetFullPath(destinationPath);
-        if (!string.Equals(Path.GetExtension(path), ".vrecipe", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("配方匯出副檔名須為 .vrecipe。");
-        var published = LoadPublished(id, version);
-        WriteAtomic(path, Encode(published.Recipe, published.GoldenSample), false);
+        if (id == Guid.Empty) throw new ArgumentException("配方識別碼不可為空。");
+        string directory = PublishedDirectory(id);
+        return Directory.Exists(directory) ? Directory.EnumerateFiles(directory, "*.xml")
+            .Select(path => Summarize(Read(path, true, id, int.Parse(Path.GetFileNameWithoutExtension(path),
+                System.Globalization.CultureInfo.InvariantCulture))))
+            .OrderByDescending(x => x.Version).ToArray() : [];
     }
 
-    internal PublishedRecipe ImportDraft(string sourcePath, string actor)
+    internal PublishedRecipe ImportSnapshotAsDraft(PublishedRecipe snapshot, string actor)
     {
-        var imported = Read(Path.GetFullPath(sourcePath), true, null);
+        VerifySnapshot(snapshot, true);
+        return CopyDraft(snapshot.Recipe, snapshot.GoldenSample, actor, snapshot.Recipe.Product);
+    }
+
+    internal PublishedRecipe CopyDraft(Recipe source, byte[]? golden, string actor, string product)
+    {
+        if (string.IsNullOrWhiteSpace(actor) || actor.Length > 64)
+            throw new ArgumentException("複製配方需要有效操作者。");
+        Validate(source, golden, false);
+        var copy = RecipeXml.ParsePayload(RecipeXml.CreatePayload(source, golden));
+        var ids = copy.Recipe.Tools.ToDictionary(tool => tool.Id, _ => Guid.NewGuid());
+        Guid? Remap(Guid? id) => id.HasValue ? ids[id.Value] : null;
         var now = DateTimeOffset.UtcNow;
-        var recipe = imported.Recipe with
+        var recipe = copy.Recipe with
         {
-            Id = Guid.NewGuid(), Version = 1,
-            Tools = imported.Recipe.Tools.Select(t => t with { Id = Guid.NewGuid() }).ToArray(),
-            CreatedBy = actor, CreatedAt = now, ModifiedBy = actor, ModifiedAt = now
+            Id = Guid.NewGuid(), Version = 1, Product = product,
+            Tools = copy.Recipe.Tools.Select(t => t with
+            {
+                Id = ids[t.Id],
+                Flow = t.Flow is { } node ? node with
+                {
+                    Dependencies = node.Dependencies.Select(id => ids[id]).ToArray(),
+                    ImageInput = Remap(node.ImageInput), FixtureInput = Remap(node.FixtureInput),
+                    ConditionInput = Remap(node.ConditionInput)
+                } : null
+            }).ToArray(),
+            CreatedBy = actor, CreatedAt = now, ModifiedBy = actor, ModifiedAt = now,
+            PublishedBy = null, PublishedAt = null
         };
-        SaveDraft(recipe, imported.GoldenSample);
+        Validate(recipe, copy.GoldenSample, false);
+        Directory.CreateDirectory(DraftDirectory);
+        WriteAtomic(DraftPath(recipe.Id), Encode(recipe, copy.GoldenSample), false);
         return LoadDraft(recipe.Id);
     }
 
     internal PublishedRecipe RestoreDraft(Guid id, int version, string actor, bool overwriteDraft = false)
     {
         var published = LoadPublished(id, version);
-        var recipe = published.Recipe with { ModifiedBy = actor, ModifiedAt = DateTimeOffset.UtcNow };
+        var recipe = published.Recipe with { ModifiedBy = actor, ModifiedAt = DateTimeOffset.UtcNow,
+            PublishedBy = null, PublishedAt = null };
         Validate(recipe, published.GoldenSample, false);
         Directory.CreateDirectory(DraftDirectory);
         WriteAtomic(DraftPath(id), Encode(recipe, published.GoldenSample), overwriteDraft);
@@ -122,7 +202,7 @@ internal sealed class RecipeRepository
         ArgumentNullException.ThrowIfNull(snapshot);
         if (production && !snapshot.IsPublished)
             throw new InvalidOperationException("量產必須使用已發布的配方版本。");
-        Validate(snapshot.Recipe, snapshot.GoldenSample, true);
+        Validate(snapshot.Recipe, snapshot.GoldenSample, true, requireJudgment: production);
         if (!string.Equals(snapshot.Hash, Hash(RecipeXml.Serialize(RecipeXml.CreatePayload(snapshot.Recipe, snapshot.GoldenSample))),
                 StringComparison.Ordinal))
             throw new InvalidDataException("配方快照完整性驗證失敗。");
@@ -130,13 +210,13 @@ internal sealed class RecipeRepository
 
     internal static PublishedRecipe CreatePreview(Recipe recipe, byte[]? golden)
     {
-        Validate(recipe, golden, true);
+        Validate(recipe, golden, true, requireJudgment: false);
         XElement payload = RecipeXml.CreatePayload(recipe, golden);
         var copy = RecipeXml.ParsePayload(payload);
         return new(copy.Recipe, Hash(RecipeXml.Serialize(payload)), copy.GoldenSample);
     }
 
-    internal static void Validate(Recipe recipe, byte[]? golden, bool ready)
+    internal static void Validate(Recipe recipe, byte[]? golden, bool ready, bool requireJudgment = true)
     {
         ArgumentNullException.ThrowIfNull(recipe);
         if (recipe.Id == Guid.Empty || recipe.Version < 1 || string.IsNullOrWhiteSpace(recipe.Product) ||
@@ -146,11 +226,30 @@ internal sealed class RecipeRepository
         if (golden is { Length: 0 or > MaxEncodedBytes })
             throw new ArgumentException("基準圖檔案不可為空或超過 128 MiB。");
         if (recipe.CreatedBy is { Length: > 64 } || recipe.ModifiedBy is { Length: > 64 } ||
+            recipe.PublishedBy is { Length: > 64 } ||
+            (recipe.PublishedBy is not null && recipe.PublishedAt is null) ||
             (recipe.CreatedAt.HasValue && recipe.ModifiedAt.HasValue && recipe.CreatedAt > recipe.ModifiedAt))
             throw new ArgumentException("配方作者或時間欄位無效。");
         if (ready && !recipe.Tools.Any(t => t is { Enabled: true }))
-            throw new ArgumentException("至少啟用一個檢測工具。");
+            throw new ArgumentException("至少啟用一個工具。");
+        if (ready && requireJudgment && !recipe.Tools.Any(t => t is { Enabled: true } && t.Kind != ToolKind.Preprocess))
+            throw new ArgumentException("至少啟用一個具有工件判定能力的檢測工具，前處理不算檢測。");
+        if (recipe.Calibration is { } calibration)
+        {
+            CalibrationRepository.Validate(calibration);
+        }
+        if (recipe.PlanarCalibration is { } planar)
+        {
+            PlanarCalibrationRepository.Validate(planar);
+            if (planar.Plane != (recipe.Calibration is null ? PlanarImagePlane.Raw : PlanarImagePlane.Undistorted) ||
+                (recipe.Calibration is { } intrinsics &&
+                    (planar.PlaneIdentity != PlanarCalibrationRepository.Hash(CalibrationRepository.Payload(intrinsics)) ||
+                     planar.Model.Width != intrinsics.Model.Width || planar.Model.Height != intrinsics.Model.Height)))
+                throw new ArgumentException("平面校正與 Recipe 影像平面或內參版本不符。");
+        }
+        AcquisitionRules.Validate(recipe);
         var ids = new HashSet<Guid>();
+        bool fixtureEstablished = false;
         foreach (var t in recipe.Tools)
         {
             if (t is null || t.Id == Guid.Empty || !ids.Add(t.Id) ||
@@ -163,7 +262,7 @@ internal sealed class RecipeRepository
                 (t.Region is { } r && !r.Fits(int.MaxValue, int.MaxValue)) ||
                 (t.Kind != ToolKind.GoldenDifference && t.Alignment != AlignmentMode.Fixed))
                 throw new ArgumentException($"工具「{t?.Name}」的設定無效。請檢查 ROI、門檻、面積、件數與配準。");
-            if (ready && t.Enabled && (t.Kind is ToolKind.GoldenDifference or ToolKind.TemplateLocation) && golden is null)
+            if (ready && t.Enabled && RequiresGolden(t.Kind) && golden is null)
                 throw new ArgumentException($"工具「{t.Name}」需要基準圖。");
             if (t.Kind == ToolKind.ImageQuality)
             {
@@ -194,14 +293,33 @@ internal sealed class RecipeRepository
                 if (m is null || m.ReferenceRegion is null ||
                     !m.ReferenceRegion.Fits(int.MaxValue, int.MaxValue) ||
                     !m.ReferenceRegion.Fits(16384, 16384) ||
-                    m.ReferenceRegion.Width < 2 || m.ReferenceRegion.Height < 2 ||
-                    !double.IsFinite(m.MinimumScore) || m.MinimumScore is < 0 or > 1 ||
+                    m.ReferenceRegion.Width < 3 || m.ReferenceRegion.Height < 3 ||
+                    !double.IsFinite(m.MinimumScore) || m.MinimumScore is <= 0 or > 1 ||
                     !double.IsFinite(m.MinimumPeakGap) || m.MinimumPeakGap is <= 0 or > 2 ||
-                    (t.Region is { } search && (search.Width < m.ReferenceRegion.Width ||
+                    (m.Pattern is null && t.Region is { } search && (search.Width < m.ReferenceRegion.Width ||
                         search.Height < m.ReferenceRegion.Height)))
                     throw new ArgumentException($"工具「{t.Name}」的模板範圍或相似度設定無效。");
+                ValidatePattern(t, m);
             }
             else if (t.Template is not null) throw new ArgumentException("模板設定與工具類型不符。");
+            if (t.Kind == ToolKind.FeatureLocation)
+            {
+                var f = t.Feature;
+                static bool ValidRegion(Roi? r) => r is not null && r.Fits(16384, 16384) &&
+                    r.Width >= 64 && r.Height >= 64 && (long)r.Width * r.Height <= 4000000;
+                if (f is null || !ValidRegion(f.ReferenceRegion) ||
+                    (t.Region is not null && !ValidRegion(t.Region)) ||
+                    !Enum.IsDefined(f.Detector) || !Enum.IsDefined(f.Matcher) ||
+                    (f.Detector == FeatureDetectorKind.Orb && f.Matcher == FeatureMatcherKind.Flann) ||
+                    f.MaximumFeatures is < 200 or > 3000 ||
+                    f.MinimumInliers < 12 || f.MinimumInliers > f.MaximumFeatures ||
+                    !double.IsFinite(f.RatioThreshold) || f.RatioThreshold is < .5 or > .9 ||
+                    !double.IsFinite(f.MinimumInlierRatio) || f.MinimumInlierRatio is < .5 or > 1 ||
+                    !double.IsFinite(f.MaximumReprojectionError) || f.MaximumReprojectionError is < .5 or > 5 ||
+                    t.UseFixture)
+                    throw new ArgumentException($"工具「{t.Name}」特徵定位設定無效：需 64×64 至 4MP 檢區、有效特徵門檻；ORB 不支援 FLANN，且不可用作平移 Fixture。");
+            }
+            else if (t.Feature is not null) throw new ArgumentException("特徵定位設定與工具類型不符。");
             if (t.Kind == ToolKind.Caliper)
             {
                 var m = t.Caliper;
@@ -210,10 +328,76 @@ internal sealed class RecipeRepository
                     !double.IsFinite(m.MinimumPx) || !double.IsFinite(m.MaximumPx) ||
                     m.MinimumPx < 0 || m.MaximumPx < m.MinimumPx || m.MaximumPx > 16384)
                     throw new ArgumentException($"工具「{t.Name}」的邊緣梯度或像素允收設定無效。");
+                if (m.World is { } world &&
+                    (!m.MeasurePair || !double.IsFinite(world.Nominal) || !double.IsFinite(world.Minimum) ||
+                     !double.IsFinite(world.Maximum) || world.Minimum < 0 || world.Maximum > 3000000 ||
+                     world.Nominal < world.Minimum || world.Nominal > world.Maximum ||
+                     (ready && t.Enabled && recipe.PlanarCalibration is null)))
+                    throw new ArgumentException($"工具「{t.Name}」的 mm 量測需要有效平面校正、雙邊緣及允收規格。");
             }
             else if (t.Caliper is not null) throw new ArgumentException("Caliper 設定與工具類型不符。");
+            AdvancedToolRules.Validate(t);
+            CompositeToolRules.Validate(t, recipe, ready);
+            PositionRules.Validate(t);
+            RegistrationRules.Validate(t);
+            PreprocessingRules.Validate(t, golden, ready);
+            AiToolRules.Validate(t);
+            IndustrialTextRules.Validate(t);
+            if (t.Shapes is { } shapes)
+            {
+                if (t.Region is not null || !SupportsGeometricRoi(t.Kind) || t.Alignment != AlignmentMode.Fixed || t.UseFixture)
+                    throw new ArgumentException($"工具「{t.Name}」的幾何 ROI 僅可用於固定座標亮區、暗區或基準差異，不可與矩形 ROI、配準、Fixture 並用。");
+                NativeRoiMask.ValidateShapes(shapes);
+            }
+            if (t.UseFixture)
+            {
+                if (t.Region is null || RequiresGolden(t.Kind))
+                    throw new ArgumentException($"工具「{t.Name}」的 Fixture 僅支援具有 ROI 的非基準差異／非定位工具。");
+                if (recipe.FlowParallelism is null && ready && t.Enabled && !fixtureEstablished)
+                    throw new ArgumentException($"工具「{t.Name}」前方必須有已啟用且建立 Fixture 的模板定位。");
+            }
+            if (t.Enabled && t.Template?.EstablishFixture == true)
+            {
+                if (recipe.FlowParallelism is null && ready && fixtureEstablished) throw new ArgumentException("每個線性流程只可建立一組平移 Fixture。");
+                fixtureEstablished = true;
+            }
         }
+        FlowRules.Validate(recipe, ready && requireJudgment);
     }
+
+    internal static void ValidatePattern(InspectionTool tool, TemplateLimits template)
+    {
+        if (template.Pattern is not { } p) return;
+        static int Count(double min, double max, double step, double lower, double upper)
+        {
+            if (!double.IsFinite(min) || !double.IsFinite(max) || !double.IsFinite(step) ||
+                min < lower || max > upper || min > max || step <= 0)
+                return 0;
+            double intervals = (max - min) / step;
+            if (!double.IsFinite(intervals) || intervals > 80 + 1e-8 ||
+                Math.Abs(intervals - Math.Round(intervals)) > 1e-8 ||
+                (Math.Round(intervals) == 0 && min != max))
+                return 0;
+            return (int)Math.Round(intervals) + 1;
+        }
+        static bool Accepted(double min, double max, double lower, double upper) =>
+            double.IsFinite(min) && double.IsFinite(max) && min >= lower && max <= upper && min <= max;
+        int angles = Count(p.MinimumAngle, p.MaximumAngle, p.AngleStep, -180, 180);
+        int scales = Count(p.MinimumScale, p.MaximumScale, p.ScaleStep, .25, 4);
+        if (angles == 0 || scales == 0 || angles * scales > 81 || p.MaximumAngle - p.MinimumAngle >= 360 ||
+            !Accepted(p.AcceptedMinimumAngle, p.AcceptedMaximumAngle, p.MinimumAngle, p.MaximumAngle) ||
+            !Accepted(p.AcceptedMinimumScale, p.AcceptedMaximumScale, p.MinimumScale, p.MaximumScale) ||
+            (long)template.ReferenceRegion.Width * template.ReferenceRegion.Height > 262144 ||
+            (tool.Region is { } search && (long)search.Width * search.Height > 4000000))
+            throw new ArgumentException($"工具「{tool.Name}」的角度/比例搜尋或允收範圍無效。");
+        if (template.EstablishFixture && !p.IsTranslationOnly)
+            throw new ArgumentException($"工具「{tool.Name}」的旋轉或縮放定位不可建立平移 Fixture。");
+    }
+
+    internal static bool RequiresGolden(ToolKind kind) => kind is ToolKind.GoldenDifference or ToolKind.TemplateLocation or ToolKind.ColorDifference or ToolKind.FeatureLocation or ToolKind.Registration;
+
+    internal static bool SupportsGeometricRoi(ToolKind kind) =>
+        kind is ToolKind.Bright or ToolKind.Dark or ToolKind.GoldenDifference;
 
     private string DraftDirectory => Path.Combine(_root, "drafts");
     private string DraftPath(Guid id) => Path.Combine(DraftDirectory, $"{id:N}.xml");

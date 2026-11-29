@@ -20,6 +20,14 @@ internal static class Program
         }
         if (args.Length == 2 && args[0] == "--ui-test")
             return MainForm.VerifyUi(args[1]);
+        if (args.Length == 5 && args[0] == "--ocr-self-test")
+        {
+            AppLog.Initialize(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!, "ocr-test-logs"));
+            int status;
+            try { status = Verification.RunOcr(args[1], args[2], args[3], args[4]); }
+            finally { AppLog.Close(); }
+            return CheckLogResult(args[1], status);
+        }
         if (args.Length == 3 && args[0] == "--soak-test")
         {
             AppLog.Initialize(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!, "soak-logs"));
@@ -34,9 +42,15 @@ internal static class Program
             return 0;
         }
         string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "VisionPro");
+        FileStream? applicationLease = null;
+        bool loggingInitialized = false;
         try
         {
+            // Exclusive application ownership of the active data root prevents another
+            // instance from running production or maintenance concurrently.
+            applicationLease = AcquireApplicationLease(root);
             AppLog.Initialize(root);
+            loggingInitialized = true;
             AppLog.For("Application", "Program", "APP_START").Information("VisionPro 啟動，版本 {Version}", typeof(Program).Assembly.GetName().Version);
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             var license = LicensePolicy.Open(root);
@@ -50,14 +64,51 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            AppLog.For("Alarm", "Program", "APP_FATAL").Fatal(ex, "應用程式啟動或執行失敗");
+            if (loggingInitialized)
+                AppLog.For("Alarm", "Program", "APP_FATAL").Fatal(ex, "應用程式啟動或執行失敗");
             MessageBox.Show(ex.Message, "VisionPro 啟動失敗", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
         finally
         {
-            AppLog.For("Application", "Program", "APP_STOP").Information("VisionPro 關閉");
-            AppLog.Close();
+            try
+            {
+                if (loggingInitialized)
+                {
+                    try { AppLog.For("Application", "Program", "APP_STOP").Information("VisionPro 關閉"); }
+                    finally { AppLog.Close(); }
+                }
+            }
+            finally { applicationLease?.Dispose(); }
+        }
+    }
+
+    internal static FileStream AcquireApplicationLease(string root)
+    {
+        root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        var chain = new Stack<string>();
+        for (DirectoryInfo? directory = new(root); directory is not null; directory = directory.Parent)
+            chain.Push(directory.FullName);
+        foreach (string path in chain)
+        {
+            if (!Directory.Exists(path)) Directory.CreateDirectory(path);
+            if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != FileAttributes.Directory)
+                throw new InvalidDataException("應用程式資料根不得包含重新解析點或裝置：" + path);
+        }
+        string lockPath = Path.Combine(root, "Application.lock");
+        CheckLockPath();
+        var lease = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        try { CheckLockPath(); return lease; }
+        catch { lease.Dispose(); throw; }
+
+        void CheckLockPath()
+        {
+            try
+            {
+                if ((File.GetAttributes(lockPath) & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
+                    throw new InvalidDataException("Application.lock 必須是一般檔案。");
+            }
+            catch (FileNotFoundException) { }
         }
     }
 

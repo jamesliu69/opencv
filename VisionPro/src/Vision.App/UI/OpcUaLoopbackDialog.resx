@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="_actorLabel.Text" xml:space="preserve"><value>操作者</value></data>
+  <data name="_recipeLabel.Text" xml:space="preserve"><value>已發布配方</value></data>
+  <data name="_stationLabel.Text" xml:space="preserve"><value>固定 Station ID</value></data>
+  <data name="_sourceLabel.Text" xml:space="preserve"><value>固定本機影像</value></data>
+  <data name="_portLabel.Text" xml:space="preserve"><value>監聽埠（0 = 自動）</value></data>
+  <data name="_endpointLabel.Text" xml:space="preserve"><value>實際服務位址</value></data>
+  <data name="_sequenceLabel.Text" xml:space="preserve"><value>目前序號</value></data>
+  <data name="_registerLabel.Text" xml:space="preserve"><value>OPC UA 交握狀態（唯讀）</value></data>
+  <data name="_logLabel.Text" xml:space="preserve"><value>操作紀錄</value></data>
+  <data name="_choose.Text" xml:space="preserve"><value>選擇影像</value></data>
+  <data name="_start.Text" xml:space="preserve"><value>啟動服務</value></data>
+  <data name="_stop.Text" xml:space="preserve"><value>停止服務</value></data>
+  <data name="_refresh.Text" xml:space="preserve"><value>讀取狀態</value></data>
+  <data name="_trigger.Text" xml:space="preserve"><value>Trigger 下一序號</value></data>
+  <data name="_ack.Text" xml:space="preserve"><value>ACK 目前序號</value></data>
+  <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
+  <data name="_stationText.Text" xml:space="preserve"><value>尚未綁定</value></data>
+  <data name="_endpoint.Text" xml:space="preserve"><value>尚未啟動</value></data>
+  <data name="_sequenceText.Text" xml:space="preserve"><value>未知</value></data>
+  <data name="_registerText.Text" xml:space="preserve"><value>服務未啟動。</value></data>
+  <data name="$this.Text" xml:space="preserve"><value>OPC UA TCP 本機離線模擬器（不寫入量產）</value></data>
+</root>

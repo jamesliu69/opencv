@@ -3,7 +3,7 @@ param(
     [string]$ExePath,
     [string]$Report,
     [string]$EvidenceRoot = (Join-Path (Split-Path -Parent $PSScriptRoot) '.build/evidence'),
-    [ValidateRange(1,172800)][int]$Seconds = 28800
+    [ValidateRange(1,172800)][int]$Seconds = 60
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')

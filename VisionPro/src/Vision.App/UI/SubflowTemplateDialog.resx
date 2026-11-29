@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="$this.Text" xml:space="preserve"><value>VisionPro | 可重用子流程</value></data>
+  <data name="_sourceLabel.Text" xml:space="preserve"><value>目前配方：選取封閉工具組</value></data>
+  <data name="_libraryLabel.Text" xml:space="preserve"><value>不可變 XML 模板庫</value></data>
+  <data name="_nameLabel.Text" xml:space="preserve"><value>新模板名稱</value></data>
+  <data name="_selectAll.Text" xml:space="preserve"><value>全選</value></data>
+  <data name="_clear.Text" xml:space="preserve"><value>清除選取</value></data>
+  <data name="_save.Text" xml:space="preserve"><value>保存新模板</value></data>
+  <data name="_refresh.Text" xml:space="preserve"><value>重新載入</value></data>
+  <data name="_insert.Text" xml:space="preserve"><value>插入至目前配方</value></data>
+  <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
+  <data name="_status.Text" xml:space="preserve"><value>只會展開至草稿，不自動發布。</value></data>
+</root>

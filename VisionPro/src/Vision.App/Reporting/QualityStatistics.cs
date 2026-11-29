@@ -37,12 +37,20 @@ internal static partial class QualityStatistics
     internal sealed record Report(string TimeZoneId, Counts Totals, Distribution CycleTimeMs,
         long UnclassifiedNgParts, long UnidentifiedMeasurements, IReadOnlyList<Daily> DailyYield,
         IReadOnlyList<ParetoItem> NgPareto, IReadOnlyList<MeasurementSummary> Measurements,
-        IReadOnlyList<Capability> Capabilities);
+        IReadOnlyList<Capability> Capabilities)
+    {
+        // 保存此次篩選的有效工件，設定視窗與重新計算使用同一快照。
+        internal IReadOnlyDictionary<MeasurementKey, IReadOnlyList<SpcSample>> SpcSamples { get; init; } =
+            new System.Collections.ObjectModel.ReadOnlyDictionary<MeasurementKey, IReadOnlyList<SpcSample>>(
+                new Dictionary<MeasurementKey, IReadOnlyList<SpcSample>>());
+        internal IReadOnlyList<ProductionPeriod> ProductionTrend { get; init; } = [];
+        internal IReadOnlyList<Histogram> Histograms { get; init; } = [];
+    }
 
-    private sealed record Observation(Guid RequestId, DateTimeOffset Timestamp, double Value);
+    internal sealed record SpcSample(Guid RequestId, DateTimeOffset Timestamp, string Serial, string Lot, double Value);
     private sealed class Series
     {
-        internal readonly List<Observation> Observations = [];
+        internal readonly List<SpcSample> Observations = [];
         internal long InvalidParts;
     }
 
@@ -85,6 +93,8 @@ internal static partial class QualityStatistics
         var pareto = new Dictionary<ToolKey, (long Ng, long Defects)>();
         var recipeCounts = new Dictionary<RecipeKey, long>();
         var series = new Dictionary<MeasurementKey, Series>();
+        var trends = new ProductionAccumulator(timeZone);
+        var histograms = new HistogramAccumulator();
         long unclassified = 0, unidentified = 0;
 
         foreach (var record in filteredRecords)
@@ -98,6 +108,8 @@ internal static partial class QualityStatistics
             if (!daily.TryGetValue(date, out var day)) daily.Add(date, day = new());
             totals[(int)record.Status]++;
             day.Status[(int)record.Status]++;
+            var recipe = new RecipeKey(record.RecipeId, record.RecipeVersion, record.RecipeHash);
+            trends.Add(recipe, record.Timestamp, record.Status);
             if (record.Status is not (InspectionStatus.OK or InspectionStatus.NG)) continue;
             if (double.IsFinite(record.ElapsedMs) && record.ElapsedMs >= 0)
             {
@@ -105,9 +117,8 @@ internal static partial class QualityStatistics
                 day.Cycle.Add(record.ElapsedMs);
             }
 
-            var recipe = new RecipeKey(record.RecipeId, record.RecipeVersion, record.RecipeHash);
             recipeCounts[recipe] = recipeCounts.GetValueOrDefault(recipe) + 1;
-            var measured = new Dictionary<MeasurementKey, List<double>>();
+            var measured = new Dictionary<MeasurementKey, List<(ImageMeasurement Value, string? ToolVersion)>>();
             var toolIds = new HashSet<Guid>();
             bool hasNg = false;
             foreach (var tool in record.Tools)
@@ -133,7 +144,7 @@ internal static partial class QualityStatistics
                     }
                     var metric = new MeasurementKey(key, measurement.Name, measurement.Unit);
                     if (!measured.TryGetValue(metric, out var values)) measured.Add(metric, values = []);
-                    values.Add(measurement.Value);
+                    values.Add((measurement, tool.ToolVersion));
                 }
             }
             if (record.Status == InspectionStatus.NG && !hasNg) unclassified++;
@@ -141,8 +152,11 @@ internal static partial class QualityStatistics
             {
                 if (!series.TryGetValue(key, out var data)) series.Add(key, data = new());
                 // 每個工件只可有一個相同量測特徵值，不能把重複讀值當獨立樣本。
-                if (values.Count != 1 || !double.IsFinite(values[0])) data.InvalidParts++;
-                else data.Observations.Add(new(record.RequestId, record.Timestamp, values[0]));
+                bool valid = values.Count == 1 && double.IsFinite(values[0].Value.Value);
+                SpcSample? sample = valid ? new(record.RequestId, record.Timestamp, record.Serial, record.Lot, values[0].Value.Value) : null;
+                if (sample is null) data.InvalidParts++;
+                else data.Observations.Add(sample);
+                histograms.Add(key, record, values, sample);
             }
         }
 
@@ -175,7 +189,31 @@ internal static partial class QualityStatistics
         }
         return new(timeZone.Id, ToCounts(totals), cycle.Result(), unclassified, unidentified,
             daily.Select(x => new Daily(x.Key, ToCounts(x.Value.Status), x.Value.Cycle.Result())).ToArray(),
-            paretoRows, measurements.AsReadOnly(), capabilities.AsReadOnly());
+            paretoRows, measurements.AsReadOnly(), capabilities.AsReadOnly())
+        {
+            SpcSamples = new System.Collections.ObjectModel.ReadOnlyDictionary<MeasurementKey, IReadOnlyList<SpcSample>>(
+                series.ToDictionary(x => x.Key, x => (IReadOnlyList<SpcSample>)x.Value.Observations.AsReadOnly())),
+            ProductionTrend = trends.Build(token),
+            Histograms = histograms.Build(token)
+        };
+    }
+
+    /// <summary>只套用本次報表的量測特徵，不重新查詢資料、不改變篩選範圍。</summary>
+    internal static Report ApplySpecifications(Report report, IEnumerable<CapabilitySpecification> specifications,
+        CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        ArgumentNullException.ThrowIfNull(specifications);
+        var specs = specifications.ToDictionary(s => s.Key);
+        var capabilities = new List<Capability>();
+        foreach (var summary in report.Measurements)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!report.SpcSamples.TryGetValue(summary.Key, out var samples) || samples.Count != summary.Values.Count)
+                throw new InvalidDataException("報表缺少原始 SPC 樣本快照，請重新計算品質報表。");
+            capabilities.Add(CalculateCapability(summary, samples, specs.GetValueOrDefault(summary.Key)));
+        }
+        return report with { Capabilities = capabilities.AsReadOnly() };
     }
 
     private static Counts ToCounts(long[] counts) => new(counts[(int)InspectionStatus.OK], counts[(int)InspectionStatus.NG],
@@ -191,7 +229,7 @@ internal static partial class QualityStatistics
         (2.847, 0.373, 0.136, 1.864), (2.970, 0.337, 0.184, 1.816), (3.078, 0.308, 0.223, 1.777)
     ];
 
-    private static Capability CalculateCapability(MeasurementSummary summary, List<Observation> observations,
+    private static Capability CalculateCapability(MeasurementSummary summary, IReadOnlyList<SpcSample> observations,
         CapabilitySpecification? spec)
     {
         var result = new Capability(summary.Key, spec?.LowerLimit, spec?.UpperLimit,
@@ -216,6 +254,11 @@ internal static partial class QualityStatistics
             return Reject("缺少完整且經確認的合理子組識別，不能從時間或序號推測。");
         var groups = observations.GroupBy(o => spec.Subgroups[o.RequestId]).ToArray();
         result = result with { SubgroupCount = groups.Length };
+        // 篩選若切掉子組的一部分，不能將剩下的工件誤當完整合理子組。
+        var assignedCounts = spec.Subgroups.Values.GroupBy(id => id, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        if (groups.Any(g => assignedCounts[g.Key] != g.Count()))
+            return Reject("目前篩選切割了合理子組，請包含所選子組的全部工件。");
         if (groups.Length < MinimumSubgroups)
             return Reject($"合理子組不足，至少需 {MinimumSubgroups} 組。");
         int size = groups[0].Count();

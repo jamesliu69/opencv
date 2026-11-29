@@ -1,0 +1,153 @@
+namespace VisionPro;
+
+internal sealed record HistoryReviewPage(IReadOnlyList<InspectionRecord> Records, int Offset, int Limit, bool HasMore);
+
+/// <summary>Caller-owned review data; the service independently reloads the committed record for replay.</summary>
+internal sealed record HistoryReviewDetails(InspectionRecord Record, PublishedRecipe Recipe,
+    byte[]? SourceBytes, byte[]? OverlayBytes, string? ReplayBlockedReason)
+{
+    internal byte[]? GoldenBytes => Recipe.GoldenSample is { } bytes ? (byte[])bytes.Clone() : null;
+    internal bool CanReplay => ReplayBlockedReason is null;
+}
+
+/// <summary>Explicitly non-production output. The caller owns and must dispose Output.</summary>
+internal sealed record HistoryReplayResult(Guid OriginalRequestId, InspectionOutput Output) : IDisposable
+{
+    internal bool IsProduction => false;
+    internal string Notice => "歷史離線重檢；未保存為量產紀錄、不計入品質統計、不發送 MES。";
+    public void Dispose() => Output.Dispose();
+}
+
+/// <summary>
+/// Bounded, cancellable background history reads. Reinspection uses the existing runtime admission
+/// gate and never commits a result. Published recipe identity includes its exact historical hash.
+/// </summary>
+internal sealed class HistoryReviewService
+{
+    private const int MaximumPageSize = 1000;
+    private readonly ResultRepository _results;
+    private readonly RecipeRepository _recipes;
+    private readonly Runtime _runtime;
+
+    internal HistoryReviewService(ResultRepository results, RecipeRepository recipes, Runtime runtime)
+    {
+        _results = results ?? throw new ArgumentNullException(nameof(results));
+        _recipes = recipes ?? throw new ArgumentNullException(nameof(recipes));
+        _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
+    }
+
+    internal Task<HistoryReviewPage> QueryAsync(ResultRepository.Filter filter, int limit = 200,
+        int offset = 0, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        if (limit is < 1 or > MaximumPageSize) throw new ArgumentOutOfRangeException(nameof(limit));
+        if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
+        return Task.Run(() =>
+        {
+            var records = _results.Query(filter, limit + 1, offset, token);
+            token.ThrowIfCancellationRequested();
+            // Do not count the entire repository for every page. HasMore is a hint for
+            // this query; subsequent pages may change if production is appending records.
+            return new HistoryReviewPage(Array.AsReadOnly(records.Take(limit).ToArray()), offset, limit,
+                records.Count > limit);
+        }, token);
+    }
+
+    internal Task<ResultRepository.Aggregate> CountAsync(ResultRepository.Filter filter,
+        CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        return Task.Run(() =>
+        {
+            var result = _results.Count(filter, token);
+            token.ThrowIfCancellationRequested();
+            return result;
+        }, token);
+    }
+
+    internal Task<HistoryReviewDetails> LoadAsync(Guid requestId, CancellationToken token = default) =>
+        Task.Run(() => Load(requestId, includeOverlay: true, token), token);
+
+    private HistoryReviewDetails Load(Guid requestId, bool includeOverlay, CancellationToken token)
+    {
+        if (requestId == Guid.Empty) throw new ArgumentException("Request ID 不可為空。", nameof(requestId));
+        token.ThrowIfCancellationRequested();
+        var records = _results.Query(new ResultRepository.Filter(RequestId: requestId), limit: 1, token: token);
+        if (records.Count != 1 || records[0].RequestId != requestId)
+            throw new FileNotFoundException("找不到已提交的歷史檢測紀錄：" + requestId.ToString("D"));
+        var record = records[0];
+        var recipe = _recipes.LoadPublished(record.RecipeId, record.RecipeVersion);
+        RecipeRepository.VerifySnapshot(recipe, true);
+        if (recipe.Recipe.Id != record.RecipeId || recipe.Recipe.Version != record.RecipeVersion ||
+            !string.Equals(recipe.Hash, record.RecipeHash, StringComparison.Ordinal))
+            throw new InvalidDataException("已發布配方版本的 SHA-256 與原始檢測紀錄不符，禁止替換或重檢。");
+
+        token.ThrowIfCancellationRequested();
+        byte[]? source = _results.ReadSource(requestId);
+        if (source is null)
+        {
+            if (!string.IsNullOrEmpty(record.SourceHash))
+                throw new InvalidDataException("歷史原圖遺失或已無法讀取。");
+        }
+        else if (source.Length is <= 0 or > RecipeRepository.MaxEncodedBytes ||
+            !string.Equals(ResultFileCodec.Hash(source), record.SourceHash, StringComparison.Ordinal))
+            throw new InvalidDataException("歷史原圖大小或 SHA-256 與原始紀錄不符。");
+
+        token.ThrowIfCancellationRequested();
+        byte[]? overlay = includeOverlay ? _results.ReadOverlay(requestId) : null;
+        token.ThrowIfCancellationRequested();
+
+        // A retention operation may remove a record between individual repository reads.
+        // Recheck presence before returning; this is not a global storage snapshot lock.
+        if (_results.Query(new ResultRepository.Filter(RequestId: requestId), limit: 1, token: token).Count != 1)
+            throw new FileNotFoundException("歷史紀錄於讀取期間已不存在，請重新查詢。");
+
+        string? blocked = source is null ? "原始檢測沒有保存影像，無法離線重檢。" :
+            AcquisitionRules.HistoryBlockReason(recipe.Recipe.Acquisition, record.CameraId, record.Frame) ??
+            CalibrationBlockReason(recipe.Recipe, DateTimeOffset.UtcNow);
+        return new(record, recipe, source, overlay, blocked);
+    }
+
+    internal async Task<HistoryReplayResult> ReplayAsync(Guid originalRequestId, TimeSpan timeout,
+        CancellationToken token = default, bool render = true, string? actor = null)
+    {
+        if (timeout <= TimeSpan.Zero || timeout.TotalMilliseconds > uint.MaxValue - 1L)
+            throw new ArgumentOutOfRangeException(nameof(timeout));
+        var details = await Task.Run(() => Load(originalRequestId, includeOverlay: false, token), token)
+            .ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        string? blocked = details.ReplayBlockedReason ?? CalibrationBlockReason(details.Recipe.Recipe, DateTimeOffset.UtcNow);
+        if (blocked is not null) throw new InvalidOperationException(blocked);
+        var original = details.Record;
+        var source = new HistoryReplayImageSource(original, details.SourceBytes!);
+        Guid requestId = Guid.NewGuid(), triggerId = Guid.NewGuid();
+        token.ThrowIfCancellationRequested();
+        // Do not create a second Runtime; its existing single-workpiece gate prevents
+        // concurrent production/replay. persist:false bypasses storage and MES.
+        var output = await _runtime.InspectAsync(details.Recipe, source, source.Source,
+            original.Serial, original.Lot, timeout, token, persist: false, render: render,
+            actor: actor, requestId: requestId, triggerId: triggerId).ConfigureAwait(false);
+        try
+        {
+            if (output.Record.RequestId != requestId || output.Record.TriggerId != triggerId ||
+                output.Record.RecipeId != original.RecipeId || output.Record.RecipeVersion != original.RecipeVersion ||
+                output.Record.RecipeHash != original.RecipeHash ||
+                (output.Record.Status is InspectionStatus.OK or InspectionStatus.NG &&
+                 output.Record.SourceHash != original.SourceHash))
+                throw new InvalidDataException("歷史重檢回傳的工件或配方識別不符。");
+            return new HistoryReplayResult(originalRequestId, output);
+        }
+        catch { output.Dispose(); throw; }
+    }
+
+    // Current-time validation matches Runtime's unchanged semantics. Viewing the original
+    // record and its historical settings remains possible after calibration expiry.
+    internal static string? CalibrationBlockReason(Recipe recipe, DateTimeOffset now)
+    {
+        if (recipe.Calibration is { } intrinsics && (now < intrinsics.CreatedUtc || now >= intrinsics.ExpiresUtc))
+            return "原始配方內參校正目前未生效或已過期；可回顧原紀錄，但禁止使用此校正重檢。";
+        if (recipe.PlanarCalibration is { } planar && (now < planar.CreatedUtc || now >= planar.ExpiresUtc))
+            return "原始配方平面校正目前未生效或已過期；可回顧原紀錄，但禁止使用此校正重檢。";
+        return null;
+    }
+}

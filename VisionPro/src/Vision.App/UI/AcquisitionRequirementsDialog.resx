@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="_enforce.Text" xml:space="preserve"><value>量產檢查取像規格</value></data>
+  <data name="_cameraLabel.Text" xml:space="preserve"><value>邏輯相機 ID（可留空）</value></data>
+  <data name="_widthLabel.Text" xml:space="preserve"><value>寬度 (px)</value></data>
+  <data name="_heightLabel.Text" xml:space="preserve"><value>高度 (px)</value></data>
+  <data name="_formatLabel.Text" xml:space="preserve"><value>解碼後像素格式</value></data>
+  <data name="_useSample.Text" xml:space="preserve"><value>套用已載入測試圖規格</value></data>
+  <data name="_recordLight.Text" xml:space="preserve"><value>記錄人工光源設定</value></data>
+  <data name="_nameLabel.Text" xml:space="preserve"><value>光源名稱</value></data>
+  <data name="_notesLabel.Text" xml:space="preserve"><value>設定／操作說明</value></data>
+  <data name="_hint.Text" xml:space="preserve"><value>相機 ID 為邏輯名稱，留空接受任何來源。量產檢查尺寸、格式及指定 ID；工程預覽仍檢查尺寸與格式。光源僅人工記錄，程式不控制或證實實際光照。</value></data>
+  <data name="_ok.Text" xml:space="preserve"><value>確認</value></data>
+  <data name="_cancel.Text" xml:space="preserve"><value>取消</value></data>
+  <data name="$this.Text" xml:space="preserve"><value>配方取像與光源</value></data>
+</root>

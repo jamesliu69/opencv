@@ -17,8 +17,16 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private const string ImageFilter = "影像檔案|*.png;*.bmp;*.jpg;*.jpeg;*.pgm;*.ppm|所有檔案|*.*";
 
     private readonly RecipeRepository _recipes;
+    private readonly RecipePackage _recipePackage;
+    private readonly OcrDataRepository _ocrData;
     private readonly ResultRepository _results;
     private readonly Runtime _runtime;
+    private readonly MesProductionOutbox _mesOutbox;
+    private readonly HistoryReviewService _historyReview;
+    private readonly StorageMaintenanceStore _maintenanceStore;
+    private readonly AutoBackupCoordinator _autoBackup;
+    private long _lastAutoBackupCheck;
+    private StorageCapacityLevel? _lastCapacityLevel;
     private readonly string _dataRoot;
     private readonly SecurityStore _security;
     private readonly LicensePolicy _license;
@@ -32,14 +40,26 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private readonly List<InspectionRecord> _history = [];
 
     private ResultRepository.Filter _appliedFilter = new();
+    private const int HistoryPageSize = 200;
+    private int _historyOffset;
+    private bool _historyHasMore, _historyQueryActive, _loadingHistory;
+    private ResultRepository.Aggregate? _historyCounts;
 
     private Recipe _recipe = NewRecipe();
     private readonly List<InspectionTool> _tools = [];
+    private readonly List<InspectionTool[]> _toolUndo = [];
+    private readonly List<InspectionTool[]> _toolRedo = [];
+    private const int ToolHistoryLimit = 50;
+    private Point? _toolDragStart;
+    private Guid? _toolDragId;
     private byte[]? _golden;
     private string? _previewSource;
     private CancellationTokenSource? _job;
     private bool _loading;
     private bool _dirty;
+    private string? _draftBaselineHash;
+    private long _draftEditTimestamp;
+    private bool _autoSavePending;
     private bool _closeRequested;
     private bool _productionJob;
     private TaskCompletionSource<bool>? _pauseGate;
@@ -57,23 +77,49 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _session = session;
         _security.Require(_session, SecurityPermission.View);
         var root = _dataRoot = Path.GetFullPath(dataRoot);
-        _recipes = new RecipeRepository(Path.Combine(root, "Recipes"));
-        _results = new ResultRepository(Path.Combine(root, "Results"));
-        _runtime = new Runtime(_results);
+        var models = new AiModelRepository(Path.Combine(root, "AI"));
+        _ocrData = new OcrDataRepository(Path.Combine(root, "OCR"));
+        _recipes = new RecipeRepository(Path.Combine(root, "Recipes"), models, _ocrData);
+        _recipePackage = new RecipePackage(_recipes, models, _ocrData);
+        _maintenanceStore = new StorageMaintenanceStore(root);
+        _autoBackup = new AutoBackupCoordinator(_maintenanceStore);
+        _results = new ResultRepository(Path.Combine(root, "Results"), _maintenanceStore.Load);
+        _mesOutbox = new MesProductionOutbox(root, _results);
+        _runtime = new Runtime(_results, models, _mesOutbox, _ocrData);
+        _historyReview = new HistoryReviewService(_results, _recipes, _runtime);
 
         _engineInputs.AddRange([_loadDraftButton, _editCopyButton, _newRecipeButton, _wizardButton, _saveDraftButton, _publishButton, _loadPreviewButton, _loadGoldenButton, _clearGoldenButton, _importRecipeButton, _exportRecipeButton, _restoreRecipeButton, _addToolButton, _editToolButton, _removeToolButton, _moveUpButton, _moveDownButton, _wholeImageButton, _previewButton, _drafts, _enginePublished, _product, _part, _toolGrid]);
         _productionInputs.AddRange([_productionRecipes, _serial, _lot, _timeout, _inspectFileButton, _inspectFolderButton, _loopbackButton, _refreshRecipesButton]);
         _engineInputs.Add(_calibrationButton);
+        _engineInputs.Add(_cameraButton);
+        _engineInputs.Add(_acquisitionRequirementsButton);
+        _engineInputs.Add(_aiModelsButton);
+        _engineInputs.Add(_ocrDataButton);
+        _engineInputs.Add(_planarCalibrationButton);
+        _engineInputs.Add(_detachPlanarButton);
+        _engineInputs.Add(_flowEditorButton);
+        _engineInputs.Add(_subflowButton);
+        _engineInputs.AddRange([_copyToolButton, _undoToolButton, _redoToolButton, _previewThroughButton, _previewSingleButton, _geometricRoiButton,
+            _copyRecipeButton, _compareRecipeButton, _autoSaveDraft]);
         _productionInputs.Add(_modbusButton);
+        _productionInputs.Add(_serialPortButton);
+        _productionInputs.Add(_inspectSimulatorButton);
         _historyStatus.Items.Add("全部判定");
         foreach (var status in Enum.GetValues<InspectionStatus>()) _historyStatus.Items.Add(status);
         _historyStatus.SelectedIndex = 0;
+        _historyRecipe.Items.Add("全部配方");
+        _historyRecipe.SelectedIndex = 0;
         LoadRecipe(_recipe, null);
         _product.TextChanged += (_, _) => MarkDirty();
         _part.TextChanged += (_, _) => MarkDirty();
-        _engineImage.RegionDrawn += region => SetSelectedRegion(region);
+        _engineImage.RegionDrawn += region => Safe(() => SetSelectedRegion(region));
         _toolGrid.SelectionChanged += (_, _) => ShowSelectedRegion();
         _toolGrid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) Safe(EditTool); };
+        _toolGrid.AllowDrop = true;
+        _toolGrid.MouseDown += ToolGridMouseDown;
+        _toolGrid.MouseMove += ToolGridMouseMove;
+        _toolGrid.DragOver += ToolGridDragOver;
+        _toolGrid.DragDrop += ToolGridDragDrop;
         _previewStop.Click += (_, _) => _job?.Cancel();
         _batchStop.Click += (_, _) => _job?.Cancel();
         _recover.Click += async (_, _) =>
@@ -91,7 +137,10 @@ internal sealed partial class MainForm : Form, IMessageFilter
             catch (Exception ex) { ReportError(ex); }
             finally { UpdateBusy(); }
         };
-        _historyGrid.SelectionChanged += (_, _) => ShowHistorySelection(false);
+        _historyGrid.SelectionChanged += (_, _) =>
+        {
+            if (!_loadingHistory) Safe(() => ShowHistorySelection(false));
+        };
 
         _sessionButton.Click += (_, _) => Safe(ChangeSession);
         _usersButton.Click += (_, _) => Safe(() =>
@@ -100,7 +149,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
             SecurityDialogs.ManageUsers(this, _security, _session!);
             CheckSession();
         });
-        _sessionTimer.Tick += (_, _) => Safe(() => { CheckSession(); UpdateSystemStatus(); });
+        _sessionTimer.Tick += async (_, _) =>
+        {
+            Safe(() => { CheckSession(); UpdateSystemStatus(); TryAutoSaveDraft(); });
+            try { await TryAutoBackupAsync(); }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { ReportError(ex); }
+        };
         Shown += (_, _) => Safe(() =>
         {
             Application.AddMessageFilter(this);
@@ -123,6 +177,17 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private void _editCopyButton_Click(object? sender, EventArgs e) => Safe(() => { Require(SecurityPermission.View); Require(SecurityPermission.EditRecipes); LoadChoice(_enginePublished, false); });
 
     private void _newRecipeButton_Click(object? sender, EventArgs e) => Safe(() => { Require(SecurityPermission.View); Require(SecurityPermission.EditRecipes); NewDraft(); });
+
+    private void _copyRecipeButton_Click(object? sender, EventArgs e) => Safe(CopyRecipe);
+
+    private void _compareRecipeButton_Click(object? sender, EventArgs e) => Safe(() =>
+    {
+        Require(SecurityPermission.View);
+        Require(SecurityPermission.EditRecipes);
+        if (_job is not null) return;
+        var selected = SelectedRecipe(_enginePublished) ?? throw new InvalidOperationException("請選擇已發佈配方。");
+        ShowRecipeReview(_recipes.LoadPublished(selected.Id, selected.Version));
+    });
 
     private void _wizardButton_Click(object? sender, EventArgs e) => Safe(() => { Require(SecurityPermission.View); Require(SecurityPermission.EditRecipes); RunWizard(); });
 
@@ -148,11 +213,74 @@ internal sealed partial class MainForm : Form, IMessageFilter
         var session = _session!;
         using var dialog = new CalibrationDialog(_dataRoot, session.Username, () =>
             ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.EditRecipes) &&
-            _security.IsAuthorized(session, SecurityPermission.EditRecipes));
-        dialog.ShowDialog(this);
+            _security.IsAuthorized(session, SecurityPermission.EditRecipes), allowRecipeBinding: true);
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        Require(SecurityPermission.EditRecipes);
+        var calibration = dialog.RecipeCalibration;
+        // 校正會改變影像座標系統，要求重新載入影像及檢查 ROI，避免顯示原座標。
+        if (_golden is not null)
+        {
+            using var original = NativeInspector.Open(_golden);
+            calibration?.RequireApplicable(original, DateTimeOffset.UtcNow);
+        }
+        var prior = _recipe.Calibration;
+        bool planeChanged = (prior is null) != (calibration is null) ||
+            (prior is not null && calibration is not null &&
+             PlanarCalibrationRepository.Hash(CalibrationRepository.Payload(prior)) !=
+             PlanarCalibrationRepository.Hash(CalibrationRepository.Payload(calibration)));
+        _recipe = _recipe with { Calibration = calibration, PlanarCalibration = planeChanged ? null : _recipe.PlanarCalibration };
+        _previewSource = null;
+        _engineImage.SetImage(null);
+        _previewImage.SetImage(null);
+        _engineResult.Clear();
+        _sourceLabel.Text = "請重新載入測試影像並確認所有 ROI。";
+        MarkDirty();
+        _security.Audit(session, "RecipeCalibration", _recipe.Id.ToString("N"),
+            calibration is null ? "Detached" : $"{calibration.Id:N}/v{calibration.Version}");
+        SetFooter((calibration is null ? "已解除校正，請重新確認 ROI。" : $"已套用 {calibration.Name} v{calibration.Version}，請重新確認 ROI。") +
+            (planeChanged ? " 平面 mm 校正需重新綁定。" : ""));
     });
 
     private void _addToolButton_Click(object? sender, EventArgs e) => Safe(() => { Require(SecurityPermission.View); Require(SecurityPermission.EditRecipes); AddTool(); });
+
+    private void _planarCalibrationButton_Click(object? sender, EventArgs e) => Safe(() =>
+    {
+        Require(SecurityPermission.EditRecipes);
+        if (_job is not null) throw new InvalidOperationException("請先停止檢測。");
+        byte[] bytes = _previewSource is not null ? Runtime.ReadImageBytes(_previewSource) :
+            _golden ?? throw new InvalidOperationException("請先載入平面校正影像或基準圖，確認影像尺寸及座標。");
+        using var image = NativeInspector.Open(bytes);
+        var now = DateTimeOffset.UtcNow;
+        var intrinsic = _recipe.Calibration;
+        intrinsic?.RequireApplicable(image, now);
+        var plane = intrinsic is null ? PlanarImagePlane.Raw : PlanarImagePlane.Undistorted;
+        string identity = intrinsic is null ? _recipe.PlanarCalibration?.PlaneIdentity ?? "" :
+            PlanarCalibrationRepository.Hash(CalibrationRepository.Payload(intrinsic));
+        var session = _session!;
+        var repository = new PlanarCalibrationRepository(Path.Combine(_dataRoot, "PlanarCalibration"));
+        using var dialog = new PlanarCalibrationDialog(repository, session.Username, image.Width, image.Height,
+            plane, identity, _recipe.PlanarCalibration?.Id,
+            () => ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.EditRecipes) &&
+                _security.IsAuthorized(session, SecurityPermission.EditRecipes));
+        if (dialog.ShowDialog(this) != DialogResult.OK || dialog.SelectedVersion is not { } planar) return;
+        Require(SecurityPermission.EditRecipes);
+        _recipe = _recipe with { PlanarCalibration = planar };
+        MarkDirty();
+        UpdateBusy();
+        _security.Audit(session, "RecipePlanarCalibration", _recipe.Id.ToString("N"), $"{planar.Id:N}/v{planar.Version}");
+        SetFooter($"已綁定 {planar.Name} v{planar.Version}；校正凸包外禁止 mm 量測。");
+    });
+
+    private void _detachPlanarButton_Click(object? sender, EventArgs e) => Safe(() =>
+    {
+        Require(SecurityPermission.EditRecipes);
+        if (_job is not null) throw new InvalidOperationException("請先停止檢測。");
+        _recipe = _recipe with { PlanarCalibration = null };
+        MarkDirty();
+        UpdateBusy();
+        Audit("recipe-planar-calibration", _recipe.Id.ToString("N"), "detached");
+        SetFooter("已解除平面校正；設定 mm 的工具需重新綁定校正才可發布。");
+    });
 
     private void _editToolButton_Click(object? sender, EventArgs e) => Safe(() => { Require(SecurityPermission.View); Require(SecurityPermission.EditRecipes); EditTool(); });
 
@@ -164,15 +292,98 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private void _wholeImageButton_Click(object? sender, EventArgs e) => Safe(() => { Require(SecurityPermission.View); Require(SecurityPermission.EditRecipes); SetSelectedRegion(null); });
 
+    private void _geometricRoiButton_Click(object? sender, EventArgs e) => Safe(EditGeometricRoi);
+
+    private void _flowEditorButton_Click(object? sender, EventArgs e) => Safe(() =>
+    {
+        Require(SecurityPermission.EditRecipes);
+        if (_job is not null) return;
+        using var dialog = new FlowEditorDialog(Snapshot());
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        Require(SecurityPermission.EditRecipes);
+        _recipe = _recipe with { FlowParallelism = dialog.Value.FlowParallelism };
+        int selected = SelectedToolIndex();
+        _tools.Clear();
+        _tools.AddRange(dialog.Value.Tools);
+        _toolUndo.Clear();
+        _toolRedo.Clear();
+        RefreshToolGrid(selected);
+        MarkDirty();
+        SetFooter(_recipe.FlowParallelism.HasValue ? "DAG 依賴、輸入及分支已套用；請預覽及驗證後發佈。" :
+            "已切換線性流程；請預覽及驗證後發佈。");
+    });
+
+    private void _subflowButton_Click(object? sender, EventArgs e) => Safe(() =>
+    {
+        Require(SecurityPermission.EditRecipes);
+        if (_job is not null) return;
+        var session = _session!;
+        using var dialog = new SubflowTemplateDialog(_dataRoot, Snapshot(), _golden, session.Username,
+            () => ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.EditRecipes) &&
+                _security.IsAuthorized(session, SecurityPermission.EditRecipes));
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        Require(SecurityPermission.EditRecipes);
+        _recipe = _recipe with { FlowParallelism = dialog.Value.FlowParallelism };
+        _tools.Clear();
+        _tools.AddRange(dialog.Value.Tools);
+        _toolUndo.Clear();
+        _toolRedo.Clear();
+        RefreshToolGrid(_tools.Count - 1);
+        MarkDirty();
+        _security.Audit(session, "InsertSubflow", _recipe.Id.ToString("N"), "展開獨立 DAG 工具");
+        SetFooter("子流程已展開至草稿，請預覽並驗證後發佈。");
+    });
+
     private void _engineFitButton_Click(object? sender, EventArgs e) => Safe(() => { Require(SecurityPermission.View); CurrentEngineCanvas().FitImage(); });
 
     private void _engineActualButton_Click(object? sender, EventArgs e) => Safe(() => { Require(SecurityPermission.View); CurrentEngineCanvas().ActualSize(); });
+
+    private void _histogramButton_Click(object? sender, EventArgs e) => Safe(() =>
+    {
+        Require(SecurityPermission.View);
+        if (_job is not null) return;
+        using var image = CurrentEngineCanvas().RetainNativeImage() ??
+            throw new InvalidOperationException("請先載入具備原始像素資料的影像。");
+        var selected = _engineViews.SelectedIndex == 0 && SelectedToolIndex() >= 0 ?
+            _tools[SelectedToolIndex()] : null;
+        if (selected?.Shapes is not null)
+            throw new InvalidOperationException("幾何 ROI 直方圖尚未支援遮罩；請選擇矩形 ROI 或全幅影像。");
+        var roi = selected?.Region;
+        using var dialog = new HistogramDialog(image, roi);
+        dialog.ShowDialog(this);
+    });
+
+    private void _imageGeometryButton_Click(object? sender, EventArgs e) => Safe(() =>
+    {
+        Require(SecurityPermission.View);
+        Require(SecurityPermission.EditRecipes);
+        if (_job is not null) return;
+        using var image = CurrentEngineCanvas().RetainNativeImage();
+        using var dialog = new ImageGeometryDialog(image);
+        dialog.ShowDialog(this);
+    });
 
     private async void _previewButton_Click(object? sender, EventArgs e)
     {
         try { Require(SecurityPermission.View); Require(SecurityPermission.EditRecipes); await PreviewAsync(); }
         catch (Exception ex) { ReportError(ex); }
     }
+
+    private async void _previewThroughButton_Click(object? sender, EventArgs e)
+    {
+        try { await PreviewSelectedAsync(single: false); }
+        catch (Exception ex) { ReportError(ex); }
+    }
+
+    private async void _previewSingleButton_Click(object? sender, EventArgs e)
+    {
+        try { await PreviewSelectedAsync(single: true); }
+        catch (Exception ex) { ReportError(ex); }
+    }
+
+    private void _copyToolButton_Click(object? sender, EventArgs e) => Safe(CopySelectedTool);
+    private void _undoToolButton_Click(object? sender, EventArgs e) => Safe(() => RestoreToolEdit(_toolUndo, _toolRedo));
+    private void _redoToolButton_Click(object? sender, EventArgs e) => Safe(() => RestoreToolEdit(_toolRedo, _toolUndo));
 
     private void _refreshRecipesButton_Click(object? sender, EventArgs e) => Safe(() => { Require(SecurityPermission.View); RefreshRecipes(); });
 
@@ -185,6 +396,27 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private async void _inspectFolderButton_Click(object? sender, EventArgs e)
     {
         try { Require(SecurityPermission.View); await SelectProductionAsync(true); }
+        catch (Exception ex) { ReportError(ex); }
+    }
+
+    private async void _inspectSimulatorButton_Click(object? sender, EventArgs e)
+    {
+        try
+        {
+            Require(SecurityPermission.Inspect);
+            _license.Require(LicenseFeature.Camera);
+            if (_job is not null || _runtime.State != RuntimeState.Ready)
+                throw new InvalidOperationException("執行核心未就緒。");
+            var selected = SelectedRecipe(_productionRecipes) ?? throw new InvalidOperationException("請先選擇已發佈配方。");
+            var settings = new CameraSettingsStore(_dataRoot).Load() ??
+                throw new InvalidOperationException("請先於工程模式設定模擬相機。");
+            if (settings.Mode is not (CameraMode.SimulatorFile or CameraMode.SimulatorFolder))
+                throw new InvalidOperationException("量產僅允許明確設定的離線模擬來源；Windows Preview 非正式硬觸發來源。");
+            var recipe = _recipes.LoadPublished(selected.Id, selected.Version);
+            await using var device = new SimulatorCameraDevice(settings);
+            await RunProductionAsync(recipe, device, [], _serial.Text.Trim(), _lot.Text.Trim(),
+                TimeSpan.FromSeconds((double)_timeout.Value));
+        }
         catch (Exception ex) { ReportError(ex); }
     }
 
@@ -214,6 +446,31 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private void _productionFitButton_Click(object? sender, EventArgs e) => Safe(() => { Require(SecurityPermission.View); _productionImage.FitImage(); });
 
+    private void _serialPortButton_Click(object? sender, EventArgs e) => Safe(() =>
+    {
+        Require(SecurityPermission.EditRecipes);
+        Require(SecurityPermission.Inspect);
+        _license.Require(LicenseFeature.Communication);
+        if (_job is not null || _runtime.State != RuntimeState.Ready)
+            throw new InvalidOperationException("目前執行核心無法開始新的 Serial 工作階段。");
+        var selected = SelectedRecipe(_productionRecipes);
+        var recipe = selected is null ? null : _recipes.LoadPublished(selected.Id, selected.Version);
+        var session = _session!;
+        BeginJob();
+        try
+        {
+            using var dialog = new SerialDialog(_dataRoot, recipe, _runtime,
+                () => ReferenceEquals(_session, session) &&
+                    _license.Allows(LicenseFeature.EditRecipes) && _license.Allows(LicenseFeature.Inspect) &&
+                    _license.Allows(LicenseFeature.Communication) &&
+                    _security.IsAuthorized(session, SecurityPermission.EditRecipes, false) &&
+                    _security.IsAuthorized(session, SecurityPermission.Inspect, false));
+            dialog.ShowDialog(this);
+        }
+        finally { EndJob(); }
+        if (_session is not null) RefreshHistory();
+    });
+
     private void _productionActualButton_Click(object? sender, EventArgs e) => Safe(() => { Require(SecurityPermission.View); _productionImage.ActualSize(); });
 
     private void _queryHistoryButton_Click(object? sender, EventArgs e) => Safe(() => { Require(SecurityPermission.View); ApplyHistoryFilter(); });
@@ -221,6 +478,215 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private void _resetHistoryButton_Click(object? sender, EventArgs e) => Safe(() => { Require(SecurityPermission.View); ResetHistoryFilter(); });
 
     private void _refreshHistoryButton_Click(object? sender, EventArgs e) => Safe(() => { Require(SecurityPermission.View); RefreshHistory(); });
+
+    private async void _historyPreviousButton_Click(object? sender, EventArgs e)
+    {
+        try { await RefreshHistoryAsync(_appliedFilter, Math.Max(0, _historyOffset - HistoryPageSize), recount: false); }
+        catch (Exception ex) { ReportError(ex); }
+    }
+
+    private async void _historyNextButton_Click(object? sender, EventArgs e)
+    {
+        try
+        {
+            if (_historyHasMore) await RefreshHistoryAsync(_appliedFilter, checked(_historyOffset + HistoryPageSize), recount: false);
+        }
+        catch (Exception ex) { ReportError(ex); }
+    }
+
+    private void _historyCancelButton_Click(object? sender, EventArgs e)
+    {
+        if (_historyQueryActive) _job?.Cancel();
+    }
+
+    private async void _historyRecipeButton_Click(object? sender, EventArgs e)
+    {
+        try
+        {
+            if (_job is not null) return;
+            var record = _historyGrid.CurrentRow?.Tag as InspectionRecord ??
+                throw new InvalidOperationException("請選擇歷史紀錄。");
+            await LoadHistoryDetailsAsync(showGolden: false);
+            Require(SecurityPermission.View);
+            var snapshot = _recipes.LoadPublished(record.RecipeId, record.RecipeVersion);
+            if (snapshot.Hash != record.RecipeHash) throw new InvalidDataException("歷史配方快照不符。");
+            ShowRecipeReview(snapshot);
+        }
+        catch (Exception ex) { ReportError(ex); }
+    }
+
+    private async void _historyGoldenButton_Click(object? sender, EventArgs e)
+    {
+        try { await LoadHistoryDetailsAsync(showGolden: true); }
+        catch (Exception ex) { ReportError(ex); }
+    }
+
+    private async void _historyReplayButton_Click(object? sender, EventArgs e)
+    {
+        try { await ReplayHistoryAsync(); }
+        catch (Exception ex) { ReportError(ex); }
+    }
+
+    private void _historyTimelineButton_Click(object? sender, EventArgs e) => Safe(() =>
+    {
+        Require(SecurityPermission.View);
+        if (_job is not null) return;
+        var record = _historyGrid.CurrentRow?.Tag as InspectionRecord ??
+            throw new InvalidOperationException("請選擇歷史紀錄。");
+        var session = _session!;
+        using var dialog = new HistoryTimelineDialog(_dataRoot, record, category =>
+            ReferenceEquals(_session, session) && _license.IsValid && _security.IsAuthorized(session,
+                category == "Audit" ? SecurityPermission.ManageUsers : SecurityPermission.View, false));
+        dialog.ShowDialog(this);
+    });
+
+    private void _dataRootBackupButton_Click(object? sender, EventArgs e) => Safe(() =>
+    {
+        Require(SecurityPermission.ManageUsers);
+        if (_job is not null || _runtime.State != RuntimeState.Ready)
+            throw new InvalidOperationException("完整備份需停止所有檢測及通訊作業。");
+        var session = _session!;
+        BeginJob();
+        var maintenance = _job;
+        _sessionTimer.Stop();
+        try
+        {
+            using var dialog = new BackupDialog(_dataRoot,
+                () => ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.UserManagement) &&
+                    _security.IsAuthorized(session, SecurityPermission.ManageUsers),
+                () => ReferenceEquals(_job, maintenance) && _runtime.State == RuntimeState.Ready &&
+                    maintenance?.IsCancellationRequested == false,
+                (action, target, outcome) => _security.Audit(session, action, target, outcome),
+                suspendLogging: AppLog.SuspendForBackup);
+            dialog.ShowDialog(this);
+        }
+        finally
+        {
+            EndJob();
+            if (!IsDisposed) _sessionTimer.Start();
+        }
+    });
+
+    private void _storageMaintenanceButton_Click(object? sender, EventArgs e) => Safe(() =>
+    {
+        Require(SecurityPermission.ManageUsers);
+        if (_job is not null || _runtime.State is not (RuntimeState.Ready or RuntimeState.Faulted))
+            throw new InvalidOperationException("請先停止所有檢測及通訊。");
+        var session = _session!;
+        BeginJob();
+        try
+        {
+            using var dialog = new StorageMaintenanceDialog(_maintenanceStore, () =>
+                ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.UserManagement) &&
+                _security.IsAuthorized(session, SecurityPermission.ManageUsers, false));
+            if (dialog.ShowDialog(this) == DialogResult.OK)
+            {
+                Audit("storage-maintenance", "settings", "success");
+                _lastAutoBackupCheck = 0;
+                UpdateSystemStatus();
+                SetFooter("已儲存容量及自動備份設定；不會自動刪除既有資料。");
+            }
+        }
+        finally { EndJob(); }
+    });
+
+    private void _logRetentionButton_Click(object? sender, EventArgs e) => Safe(() =>
+    {
+        Require(SecurityPermission.ManageUsers);
+        if (_job is not null || _runtime.State != RuntimeState.Ready)
+            throw new InvalidOperationException("Log 維護需停止所有檢測與通訊作業。");
+        var session = _session!;
+        BeginJob();
+        var maintenance = _job;
+        _sessionTimer.Stop();
+        try
+        {
+            var store = new LogRetentionPolicyStore(_dataRoot);
+            using var dialog = new LogRetentionDialog(store, new LogRetentionService(store),
+                () => ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.UserManagement) &&
+                    _security.IsAuthorized(session, SecurityPermission.ManageUsers),
+                () => ReferenceEquals(_job, maintenance) && _runtime.State == RuntimeState.Ready &&
+                    maintenance?.IsCancellationRequested == false,
+                (action, target, outcome) => _security.Audit(session, action, target, outcome),
+                AppLog.SuspendForBackup);
+            dialog.ShowDialog(this);
+        }
+        finally
+        {
+            EndJob();
+            if (!IsDisposed) _sessionTimer.Start();
+        }
+    });
+
+    private sealed class HostMaintenanceLease : IDisposable
+    {
+        public void Dispose() { }
+    }
+
+    private void _artifactRetentionButton_Click(object? sender, EventArgs e) => Safe(() =>
+    {
+        Require(SecurityPermission.ManageUsers);
+        if (_job is not null || _runtime.State != RuntimeState.Ready)
+            throw new InvalidOperationException("資料封存需停止所有檢測與通訊作業。");
+        var session = _session!;
+        BeginJob();
+        var maintenance = _job;
+        _sessionTimer.Stop();
+        try
+        {
+            using var dialog = new ArtifactRetentionDialog(_results, new ArtifactRetentionPolicyStore(_dataRoot),
+                () => ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.UserManagement) &&
+                    _security.IsAuthorized(session, SecurityPermission.ManageUsers),
+                () => ReferenceEquals(_job, maintenance) && _runtime.State == RuntimeState.Ready &&
+                    maintenance?.IsCancellationRequested == false,
+                (action, target, outcome) => _security.Audit(session, action, target, outcome));
+            dialog.ShowDialog(this);
+        }
+        finally
+        {
+            EndJob();
+            if (!IsDisposed) _sessionTimer.Start();
+        }
+    });
+
+    private async Task TryAutoBackupAsync()
+    {
+        if (_job is not null || _closeRequested || _dirty || _runtime.State != RuntimeState.Ready ||
+            _session?.Role != SecurityRole.Administrator || Form.ActiveForm != this || !AppLog.IsInitialized) return;
+        if (_lastAutoBackupCheck != 0 && Stopwatch.GetElapsedTime(_lastAutoBackupCheck) < TimeSpan.FromSeconds(30)) return;
+        _lastAutoBackupCheck = Stopwatch.GetTimestamp();
+        var session = _session!;
+        bool Authorized() => ReferenceEquals(_session, session) &&
+            _license.Allows(LicenseFeature.UserManagement) &&
+            _security.IsAuthorized(session, SecurityPermission.ManageUsers, false);
+        if (!Authorized() || !_autoBackup.IsDue) return;
+        BeginJob();
+        var maintenance = _job!;
+        _sessionTimer.Stop();
+        _rootLayout.Enabled = false;
+        try
+        {
+            Audit("automatic-backup", "data-root", "requested");
+            SetFooter("自動完整備份進行中；所有寫入作業已暫停，關閉視窗可取消。");
+            var result = await Task.Run(() => _autoBackup.TryRunDue(Authorized,
+                () => new HostMaintenanceLease(),
+                () => ReferenceEquals(_job, maintenance) && _runtime.State == RuntimeState.Ready &&
+                    !maintenance.IsCancellationRequested, AppLog.SuspendForBackup, maintenance.Token));
+            if (result is not null)
+            {
+                if (Authorized())
+                    _security.Audit(session, "automatic-backup", "data-root", result.Succeeded ? "success" : "failed");
+                SetFooter(result.Detail);
+                if (!result.Succeeded) _footer.ForeColor = Color.Firebrick;
+            }
+        }
+        finally
+        {
+            _rootLayout.Enabled = true;
+            EndJob();
+            if (!IsDisposed && !_closeRequested) _sessionTimer.Start();
+        }
+    }
 
     private void _exportHistoryButton_Click(object? sender, EventArgs e) => Safe(() => { Require(SecurityPermission.View); ExportHistory(); });
 
@@ -258,6 +724,33 @@ internal sealed partial class MainForm : Form, IMessageFilter
         catch (OperationCanceledException) { SetFooter("品質報表已取消"); }
         catch (Exception ex) { ReportError(ex); }
     }
+
+    private void _retentionButton_Click(object? sender, EventArgs e) => Safe(() =>
+    {
+        Require(SecurityPermission.ManageUsers);
+        if (_job is not null || _runtime.State != RuntimeState.Ready)
+            throw new InvalidOperationException("資料維護只允許於 Runtime Ready 且沒有執行中作業時操作。");
+        var session = _session!;
+        using var dialog = new RetentionDialog(_results, new RetentionPolicyStore(Path.Combine(_dataRoot, "Config")),
+            () => ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.UserManagement) &&
+                _security.IsAuthorized(session, SecurityPermission.ManageUsers),
+            (action, target, outcome) => _security.Audit(session, action, target, outcome));
+        dialog.ShowDialog(this);
+        RefreshHistory();
+    });
+
+    private void _mesButton_Click(object? sender, EventArgs e) => Safe(() =>
+    {
+        Require(SecurityPermission.EditRecipes);
+        _license.Require(LicenseFeature.Communication);
+        if (_job is not null) throw new InvalidOperationException("請先停止檢測。");
+        var session = _session!;
+        using var dialog = new MesDialog(_dataRoot, _results, () => ReferenceEquals(_session, session) &&
+            _license.Allows(LicenseFeature.Communication) && _license.Allows(LicenseFeature.EditRecipes) &&
+            _security.IsAuthorized(session, SecurityPermission.EditRecipes),
+            (action, target, outcome) => _security.Audit(session, action, target, outcome));
+        dialog.ShowDialog(this);
+    });
 
     private void _auditExportButton_Click(object? sender, EventArgs e) => Safe(() =>
     {
@@ -355,11 +848,32 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _lastProcessorTime = cpu;
         var recipe = SelectedRecipe(_productionRecipes);
         string cycle = _lastCycleMs is double ms ? $"{ms:F1} ms" : "—";
-        string disk = _results.FreeBytes is long free ? $"{free / (1024d * 1024 * 1024):F1} GiB" : "未知";
+        StorageCapacityLevel capacityLevel = StorageCapacityLevel.Unknown;
+        string disk;
+        try
+        {
+            var capacity = _results.Capacity;
+            capacityLevel = capacity.Level;
+            disk = capacity.FreeBytes is long free ? $"{free / (1024d * 1024 * 1024):F1} GiB" : "未知";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            disk = "容量設定異常";
+        }
+        if (_lastCapacityLevel != capacityLevel)
+        {
+            _lastCapacityLevel = capacityLevel;
+            if (capacityLevel != StorageCapacityLevel.Normal)
+                AppLog.For("Alarm", nameof(MainForm), "STORAGE_CAPACITY").Warning("磁碟容量狀態 {Level}", capacityLevel);
+        }
+        disk += capacityLevel switch { StorageCapacityLevel.Warning => "（預警）", StorageCapacityLevel.Critical => "（不足）",
+            StorageCapacityLevel.Unknown => "（禁止接收新工件）", _ => "" };
         string cpuText = percent is double usage ? $"{usage:F1}%" : "—";
         _systemStatus.Text = $"相機：離線檔案 | PLC/MES：未連接 | Runtime：{_runtime.State} | Recipe：{(recipe is null ? "—" : $"v{recipe.Version}")} | Cycle：{cycle} | 程序 CPU：{cpuText} | RAM：{process.WorkingSet64 / (1024d * 1024):F0} MiB | 磁碟：{disk} | {DateTime.Now:HH:mm:ss}";
         if (AppLog.WriteFailures != 0) _systemStatus.Text += $" | Log 寫入異常：{AppLog.WriteFailures}";
-        _systemStatus.ForeColor = AppLog.WriteFailures != 0 || _runtime.State == RuntimeState.Faulted ? Color.Firebrick : Color.DarkSlateGray;
+        _systemStatus.ForeColor = AppLog.WriteFailures != 0 || _runtime.State == RuntimeState.Faulted ||
+            capacityLevel is StorageCapacityLevel.Critical or StorageCapacityLevel.Unknown ? Color.Firebrick :
+            capacityLevel == StorageCapacityLevel.Warning ? Color.DarkOrange : Color.DarkSlateGray;
     }
 
     private void Require(SecurityPermission permission)
@@ -418,9 +932,15 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _historyGrid.Rows.Clear();
         _historySerial.Clear();
         _historyLot.Clear();
+        _historyRequest.Clear();
+        _historyCamera.Clear();
+        _historyRecipe.SelectedIndex = _historyRecipe.Items.Count > 0 ? 0 : -1;
         _historyFrom.Checked = _historyTo.Checked = false;
         _historyStatus.SelectedIndex = 0;
         _appliedFilter = new();
+        _historyOffset = 0;
+        _historyHasMore = false;
+        _historyCounts = null;
         _historySummary.Text = "";
     }
 
@@ -465,10 +985,14 @@ internal sealed partial class MainForm : Form, IMessageFilter
     {
         if (_loading) return;
         _dirty = true;
+        _draftEditTimestamp = Stopwatch.GetTimestamp();
+        _autoSavePending = true;
         UpdateVersion();
     }
 
-    private void UpdateVersion() => _version.Text = $"草稿 v{_recipe.Version} / {_recipe.Id.ToString("N")[..8]}" + (_dirty ? " · 未儲存" : "");
+    private void UpdateVersion() => _version.Text = $"草稿 v{_recipe.Version} / {_recipe.Id.ToString("N")[..8]}" +
+        (_recipe.Calibration is { } calibration ? $" · 內參 v{calibration.Version}" : "") +
+        (_recipe.PlanarCalibration is { } planar ? $" · 平面 v{planar.Version}" : "") + (_dirty ? " · 未儲存" : "");
     private Recipe Snapshot() => _recipe with { Product = _product.Text.Trim(), PartNumber = _part.Text.Trim(), Tools = _tools.ToArray() };
 
     private Recipe Stamp(Recipe recipe)
@@ -482,17 +1006,24 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private bool CanReplaceDraft() => !_dirty || MessageBox.Show(this, "目前有未儲存變更，確定捨棄？",
         "配方編輯", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
 
-    private void LoadRecipe(Recipe recipe, byte[]? golden)
+    private void LoadRecipe(Recipe recipe, byte[]? golden, string? draftHash = null)
     {
         _loading = true;
         try
         {
             _recipe = recipe;
+            _draftBaselineHash = draftHash;
+            _autoSavePending = false;
             _product.Text = recipe.Product;
             _part.Text = recipe.PartNumber;
             _tools.Clear();
             _tools.AddRange(recipe.Tools);
+            _toolUndo.Clear();
+            _toolRedo.Clear();
             _golden = golden?.ToArray();
+            _previewSource = null;
+            _engineImage.SetImage(null);
+            _sourceLabel.Text = "請載入測試影像。";
             UpdateGoldenLabel();
             RefreshToolGrid();
             _previewImage.SetImage(null);
@@ -506,6 +1037,34 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private void NewDraft()
     {
         if (CanReplaceDraft()) LoadRecipe(NewRecipe(), null);
+    }
+
+    private void CopyRecipe()
+    {
+        Require(SecurityPermission.EditRecipes);
+        if (_job is not null) return;
+        var source = Snapshot();
+        string product = source.Product.Length <= 196 ? source.Product + " 副本" : source.Product[..196] + " 副本";
+        if (string.IsNullOrWhiteSpace(source.Product)) throw new ArgumentException("請先設定產品名稱。");
+        if (MessageBox.Show(this, $"將目前編輯內容複製為獨立產品「{product}」，保留原配方及其版本。確定？",
+            "複製配方", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        Require(SecurityPermission.EditRecipes);
+        Audit("recipe-copy", source.Id.ToString("N"), "requested");
+        var copy = _recipes.CopyDraft(source, _golden, _session!.Username, product);
+        Audit("recipe-copy", copy.Recipe.Id.ToString("N"), "success");
+        LoadRecipe(copy.Recipe, copy.GoldenSample, copy.Hash);
+        RefreshRecipes();
+        SetFooter("已建立獨立配方草稿，尚未發佈。");
+    }
+
+    private void ShowRecipeReview(PublishedRecipe snapshot)
+    {
+        Require(SecurityPermission.View);
+        var session = _session!;
+        using var dialog = new RecipeReviewDialog(_recipes, snapshot,
+            () => ReferenceEquals(_session, session) && _license.IsValid &&
+                _security.IsAuthorized(session, SecurityPermission.View, false));
+        dialog.ShowDialog(this);
     }
 
     private void RunWizard()
@@ -526,11 +1085,32 @@ internal sealed partial class MainForm : Form, IMessageFilter
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         Require(SecurityPermission.EditRecipes);
         Audit("recipe-import", "portable-recipe", "requested");
-        var item = _recipes.ImportDraft(dialog.FileName, _session!.Username);
+        var session = _session!;
+        PublishedRecipe item;
+        try
+        {
+            item = _recipePackage.ImportDraft(dialog.FileName, session.Username, info =>
+            {
+                foreach (var resource in info.Resources.Where(r => !r.Path.EndsWith("/manifest.xml", StringComparison.Ordinal)))
+                {
+                    if (!ReferenceEquals(_session, session)) return false;
+                    Require(SecurityPermission.EditRecipes);
+                    if (MessageBox.Show(this, $"資源：{resource.Path}\r\nSHA-256：{resource.Sha256}\r\n" +
+                        $"原始權利聲明：{resource.LicenseDeclaration}\r\n匯出者聲明：{resource.RedistributionDeclaration}\r\n\r\n" +
+                        "完整性驗證不代表授權已獲法律審查。請確認來源、授權及商用使用權，並履行其授權及 NOTICE 義務。\r\n" +
+                        "只有您已確認具備合法匯入與使用權時才選擇「是」。",
+                        "確認配方資源授權", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                        MessageBoxDefaultButton.Button2) != DialogResult.Yes) return false;
+                }
+                Require(SecurityPermission.EditRecipes);
+                return ReferenceEquals(_session, session);
+            });
+        }
+        catch (OperationCanceledException) { SetFooter("已取消配方套件匯入。"); return; }
         Audit("recipe-import", item.Recipe.Id.ToString("N"), "success");
-        LoadRecipe(item.Recipe, item.GoldenSample);
+        LoadRecipe(item.Recipe, item.GoldenSample, item.Hash);
         RefreshRecipes();
-        SetFooter("配方完整性驗證通過，已匯入為新識別碼的草稿；尚未發佈。");
+        SetFooter("配方套件及所需資源完整性驗證通過，已匯入為新草稿；尚未發佈。");
     }
 
     private void ExportRecipe()
@@ -540,9 +1120,28 @@ internal sealed partial class MainForm : Form, IMessageFilter
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         Require(SecurityPermission.EditRecipes);
         Audit("recipe-export", $"{item.Id:N}/v{item.Version}", "requested");
-        _recipes.ExportPublished(item.Id, item.Version, dialog.FileName);
+        var session = _session!;
+        try
+        {
+            _recipePackage.ExportPublished(item.Id, item.Version, dialog.FileName, session.Username, resource =>
+            {
+                if (!ReferenceEquals(_session, session)) return null;
+                Require(SecurityPermission.EditRecipes);
+                if (MessageBox.Show(this, $"資源：{resource.Path}\r\nSHA-256：{resource.Sha256}\r\n" +
+                    $"權利聲明：{resource.LicenseDeclaration}\r\n\r\n" +
+                    "請確認此資源的來源及合法商用、再散布權利，並履行授權及 NOTICE 義務。權利不明或受限的資料不得匯出。\r\n" +
+                    "選擇「是」即記錄您的明確權利聲明，不代表軟體已代為審查授權。",
+                    "確認資源商用及再散布權利", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes) return null;
+                Require(SecurityPermission.EditRecipes);
+                return ReferenceEquals(_session, session)
+                    ? $"操作者 {session.Username} 於 {DateTimeOffset.UtcNow:O} 確認本資源具備合法商用及再散布權利，並負責履行授權及 NOTICE 義務。"
+                    : null;
+            });
+        }
+        catch (OperationCanceledException) { SetFooter("已取消配方套件匯出。"); return; }
         Audit("recipe-export", $"{item.Id:N}/v{item.Version}", "success");
-        SetFooter("已匯出含 SHA-256 與內嵌標準樣本的配方。");
+        SetFooter("已匯出含 SHA-256、標準樣本、校正及鎖定 AI／OCR 資源的 ZIP 配方套件。");
     }
 
     private void RestoreRecipe()
@@ -555,7 +1154,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         Audit("recipe-restore", $"{item.Id:N}/v{item.Version}", "requested");
         var restored = _recipes.RestoreDraft(item.Id, item.Version, _session!.Username, overwriteDraft: true);
         Audit("recipe-restore", $"{item.Id:N}/v{item.Version}", "success");
-        LoadRecipe(restored.Recipe, restored.GoldenSample);
+        LoadRecipe(restored.Recipe, restored.GoldenSample, restored.Hash);
         RefreshRecipes();
         SetFooter("已還原草稿；生產版本未變更。");
     }
@@ -589,6 +1188,18 @@ internal sealed partial class MainForm : Form, IMessageFilter
         FillRecipes(_drafts, drafts);
         FillRecipes(_enginePublished, published);
         FillRecipes(_productionRecipes, published);
+        var previous = SelectedRecipe(_historyRecipe);
+        _historyRecipe.BeginUpdate();
+        try
+        {
+            _historyRecipe.Items.Clear();
+            _historyRecipe.Items.Add("全部配方");
+            foreach (var item in published) _historyRecipe.Items.Add(new RecipeChoice(item));
+            int match = previous is null ? -1 : published.ToList().FindIndex(x =>
+                x.Id == previous.Id && x.Version == previous.Version);
+            _historyRecipe.SelectedIndex = match < 0 ? 0 : match + 1;
+        }
+        finally { _historyRecipe.EndUpdate(); }
     }
 
     private void LoadChoice(ComboBox source, bool draft)
@@ -598,29 +1209,66 @@ internal sealed partial class MainForm : Form, IMessageFilter
         Require(SecurityPermission.EditRecipes);
         var item = draft ? _recipes.LoadDraft(selected.Id)
             : _recipes.LoadPublished(selected.Id, selected.Version);
-        LoadRecipe(item.Recipe, item.GoldenSample);
+        LoadRecipe(item.Recipe, item.GoldenSample, draft ? item.Hash : null);
         SetFooter(draft ? "已載入草稿" : "已載入已發佈版本的編輯副本");
     }
 
-    private PublishedRecipe StoreDraft()
+    private PublishedRecipe? StoreDraft(bool automatic = false)
     {
         Require(SecurityPermission.EditRecipes);
         var recipe = Stamp(Snapshot());
-        Audit("recipe-save", recipe.Id.ToString("N"), "requested");
-        _recipes.SaveDraft(recipe, _golden);
-        var saved = _recipes.LoadDraft(recipe.Id);
+        string? expectedHash = _draftBaselineHash;
+        if (!automatic)
+        {
+            string? actualHash = _recipes.HasDraft(recipe.Id) ? _recipes.LoadDraft(recipe.Id).Hash : null;
+            if (!string.Equals(expectedHash, actualHash, StringComparison.Ordinal))
+            {
+                if (MessageBox.Show(this, "已有另一份草稿或原草稿已變更。確定以目前內容儲存？已發佈版本不受影響。",
+                    "草稿覆寫", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes) return null;
+                Require(SecurityPermission.EditRecipes);
+                expectedHash = actualHash;
+            }
+        }
+        string action = automatic ? "recipe-autosave" : "recipe-save";
+        Audit(action, recipe.Id.ToString("N"), "requested");
+        var saved = _recipes.SaveDraftChecked(recipe, _golden, expectedHash);
         _recipe = saved.Recipe;
+        _draftBaselineHash = saved.Hash;
         _dirty = false;
+        _autoSavePending = false;
         UpdateVersion();
-        Audit("recipe-save", recipe.Id.ToString("N"), "success");
+        Audit(action, recipe.Id.ToString("N"), "success");
         return saved;
     }
 
     private void SaveDraft()
     {
-        StoreDraft();
+        if (StoreDraft() is null) return;
         RefreshRecipes();
         SetFooter("草稿已儲存");
+    }
+
+    private void TryAutoSaveDraft()
+    {
+        if (!_autoSaveDraft.Checked || !_dirty || !_autoSavePending || _job is not null ||
+            _session is null || _tabs.SelectedTab != _enginePage || Form.ActiveForm != this ||
+            !_license.Allows(LicenseFeature.EditRecipes) ||
+            !_security.IsAuthorized(_session, SecurityPermission.EditRecipes, false) ||
+            Stopwatch.GetElapsedTime(_draftEditTimestamp) < TimeSpan.FromSeconds(10)) return;
+        _autoSavePending = false;
+        if (string.IsNullOrWhiteSpace(_product.Text)) return;
+        try
+        {
+            if (StoreDraft(automatic: true) is null) return;
+            RefreshRecipes();
+            SetFooter("已自動儲存有效草稿；未發佈。");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            SetFooter("草稿尚未自動儲存：" + ex.Message);
+            // Retry only after another user edit, not every UI timer tick.
+        }
     }
 
     private void Publish()
@@ -637,7 +1285,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _license.Require(LicenseFeature.PublishRecipes);
         recipe = Stamp(recipe);
         Audit("recipe-publish", recipe.Id.ToString("N"), "requested");
-        var published = _recipes.Publish(recipe, _golden);
+        var published = _recipes.Publish(recipe, _golden, _session!.Username);
         Audit("recipe-publish", $"{recipe.Id:N}/v{published.Recipe.Version}", "success");
         LoadRecipe(published.Recipe, published.GoldenSample);
         RefreshRecipes();
@@ -647,14 +1295,127 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private int SelectedToolIndex() => _toolGrid.CurrentRow?.Index ?? -1;
 
+    private void RememberToolEdit()
+    {
+        PushToolHistory(_toolUndo, _tools.ToArray());
+        _toolRedo.Clear();
+    }
+
+    private static void PushToolHistory(List<InspectionTool[]> history, InspectionTool[] state)
+    {
+        if (history.Count >= ToolHistoryLimit) history.RemoveAt(0);
+        history.Add(state);
+    }
+
+    private void RestoreToolEdit(List<InspectionTool[]> source, List<InspectionTool[]> destination)
+    {
+        Require(SecurityPermission.EditRecipes);
+        if (_job is not null || source.Count == 0) return;
+        int selected = SelectedToolIndex();
+        PushToolHistory(destination, _tools.ToArray());
+        _tools.Clear();
+        _tools.AddRange(source[^1]);
+        source.RemoveAt(source.Count - 1);
+        RefreshToolGrid(selected);
+        MarkDirty();
+    }
+
+    private void CopySelectedTool()
+    {
+        Require(SecurityPermission.EditRecipes);
+        if (_job is not null) return;
+        int index = SelectedToolIndex();
+        if (index < 0 || index >= _tools.Count) return;
+        if (_tools.Count >= 256) throw new InvalidOperationException("每份配方最多 256 個工具。");
+        var original = _tools[index];
+        string name = original.Name.Length > 95 ? original.Name[..95] : original.Name;
+        var copy = original with { Id = Guid.NewGuid(), Name = name + " 副本" };
+        // Copy the inspection settings; a copied locator must not create a second
+        // coordinate system implicitly.
+        if (copy.Template is { } location) copy = copy with { Template = location with { EstablishFixture = false } };
+        RememberToolEdit();
+        _tools.Insert(index + 1, copy);
+        RefreshToolGrid(index + 1);
+        MarkDirty();
+    }
+
+    private void UpdateToolHistoryButtons()
+    {
+        bool editable = _job is null && _session is not null &&
+            _session.Role is SecurityRole.Administrator or SecurityRole.Engineer &&
+            _license.Allows(LicenseFeature.EditRecipes);
+        int index = SelectedToolIndex();
+        bool selected = index >= 0 && index < _tools.Count;
+        _copyToolButton.Enabled = editable && selected && _tools.Count < 256;
+        _undoToolButton.Enabled = editable && _toolUndo.Count > 0;
+        _redoToolButton.Enabled = editable && _toolRedo.Count > 0;
+        _previewThroughButton.Enabled = _previewSingleButton.Enabled =
+            editable && selected && _tools[index].Enabled && _previewSource is not null;
+        _geometricRoiButton.Enabled = editable && selected && _previewSource is not null &&
+            RecipeRepository.SupportsGeometricRoi(_tools[index].Kind) &&
+            _tools[index].Alignment == AlignmentMode.Fixed && !_tools[index].UseFixture;
+    }
+
+    private void ToolGridMouseDown(object? sender, MouseEventArgs e)
+    {
+        _toolDragStart = null;
+        _toolDragId = null;
+        int index = _toolGrid.HitTest(e.X, e.Y).RowIndex;
+        if (e.Button == MouseButtons.Left && _job is null && _toolGrid.Enabled && index >= 0 && index < _tools.Count)
+        {
+            _toolDragStart = e.Location;
+            _toolDragId = _tools[index].Id;
+        }
+    }
+
+    private void ToolGridMouseMove(object? sender, MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left || _toolDragStart is not { } start || _toolDragId is not { } id) return;
+        var threshold = new Rectangle(start.X - SystemInformation.DragSize.Width / 2,
+            start.Y - SystemInformation.DragSize.Height / 2, SystemInformation.DragSize.Width, SystemInformation.DragSize.Height);
+        if (threshold.Contains(e.Location)) return;
+        _toolDragStart = null;
+        _toolDragId = null;
+        _toolGrid.DoDragDrop(new DataObject("VisionPro.ToolId", id.ToString("N")), DragDropEffects.Move);
+    }
+
+    private void ToolGridDragOver(object? sender, DragEventArgs e)
+    {
+        var point = _toolGrid.PointToClient(new Point(e.X, e.Y));
+        e.Effect = _job is null && _toolGrid.Enabled && e.Data?.GetDataPresent("VisionPro.ToolId") == true &&
+            _toolGrid.HitTest(point.X, point.Y).RowIndex >= 0 ? DragDropEffects.Move : DragDropEffects.None;
+    }
+
+    private void ToolGridDragDrop(object? sender, DragEventArgs e) => Safe(() =>
+    {
+        Require(SecurityPermission.EditRecipes);
+        if (_job is not null || e.Data?.GetData("VisionPro.ToolId") is not string value ||
+            !Guid.TryParseExact(value, "N", out Guid id)) return;
+        var point = _toolGrid.PointToClient(new Point(e.X, e.Y));
+        int from = _tools.FindIndex(t => t.Id == id);
+        int target = _toolGrid.HitTest(point.X, point.Y).RowIndex;
+        if (from < 0 || target < 0 || target >= _tools.Count || from == target) return;
+        RememberToolEdit();
+        var tool = _tools[from];
+        _tools.RemoveAt(from);
+        _tools.Insert(target, tool);
+        RefreshToolGrid(target);
+        MarkDirty();
+    });
+
     private void RefreshToolGrid(int selection = -1)
     {
+        _toolTitle.Text = _recipe.FlowParallelism is { } parallelism ? $"檢測流程 · DAG（最多 {parallelism} 工具平行）" : "檢測流程 · 線性";
         _toolGrid.Rows.Clear();
         for (int i = 0; i < _tools.Count; i++)
         {
             var tool = _tools[i];
-            var roi = tool.Region is { } r ? $"{r.X},{r.Y} / {r.Width}×{r.Height}" : "全圖";
-            _toolGrid.Rows.Add(i + 1, tool.Name, ToolEditor.DisplayKind(tool.Kind), tool.Enabled ? "是" : "否", roi);
+            var roi = tool.Shapes is { } shapes ? $"{shapes.Length} 個幾何 ROI" :
+                tool.Region is { } r ? $"{r.X},{r.Y} / {r.Width}×{r.Height}" + (tool.UseFixture ? " (Fixture)" : "") : "全圖";
+            string kind = tool.Preprocessing is { } p ? PreprocessingRules.Describe(p.Kind).Name : ToolEditor.DisplayKind(tool.Kind);
+            if (tool.Flow is { } node)
+                kind += (node.Group.Length == 0 ? "" : $" [{node.Group}]") + $" · {node.Condition}";
+            _toolGrid.Rows.Add(i + 1, tool.Name, kind, tool.Enabled ? "是" : "否", roi);
         }
         if (_tools.Count > 0)
         {
@@ -668,18 +1429,76 @@ internal sealed partial class MainForm : Form, IMessageFilter
     {
         var index = SelectedToolIndex();
         _engineImage.InspectionRegion = index >= 0 && index < _tools.Count ? _tools[index].Region : null;
+        _engineImage.SetRoiShapes(index >= 0 && index < _tools.Count ? _tools[index].Shapes : null);
         _engineImage.EditRegion = _session?.Role is SecurityRole.Administrator or SecurityRole.Engineer &&
-            _job is null && index >= 0 && index < _tools.Count;
+            _job is null && index >= 0 && index < _tools.Count &&
+            _tools[index].Shapes is null &&
+            !(_tools[index].Preprocessing is { } preprocessing && PreprocessingRules.WholeImageOnly(preprocessing.Kind));
+        UpdateToolHistoryButtons();
     }
+
+    private void _cameraButton_Click(object? sender, EventArgs e) => Safe(() =>
+    {
+        Require(SecurityPermission.EditRecipes);
+        _license.Require(LicenseFeature.Camera);
+        if (_job is not null) throw new InvalidOperationException("請先停止檢測。");
+        var session = _session!;
+        using var dialog = new CameraDialog(_dataRoot, () => ReferenceEquals(_session, session) &&
+            _license.Allows(LicenseFeature.Camera) && _license.Allows(LicenseFeature.EditRecipes) &&
+            _security.IsAuthorized(session, SecurityPermission.EditRecipes));
+        dialog.ShowDialog(this);
+    });
+
+    private void _acquisitionRequirementsButton_Click(object? sender, EventArgs e) => Safe(() =>
+    {
+        Require(SecurityPermission.EditRecipes);
+        if (_job is not null) throw new InvalidOperationException("請先停止檢測。");
+        AcquisitionRequirement? sample = null;
+        if (_previewSource is not null)
+        {
+            using var image = NativeInspector.Open(Runtime.ReadImageBytes(_previewSource));
+            sample = new(null, image.Width, image.Height, AcquisitionRules.FormatOf(image));
+        }
+        using var dialog = new AcquisitionRequirementsDialog(Snapshot(), sample);
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        Require(SecurityPermission.EditRecipes);
+        _recipe = _recipe with { Acquisition = dialog.Acquisition, Lighting = dialog.Lighting };
+        MarkDirty();
+        SetFooter("已設定配方取像規格／人工光源；發布後才會套用至量產。");
+    });
+
+    private void _aiModelsButton_Click(object? sender, EventArgs e) => Safe(() =>
+    {
+        Require(SecurityPermission.EditRecipes);
+        if (_job is not null) throw new InvalidOperationException("請先停止檢測。");
+        var session = _session!;
+        using var dialog = new AiModelDialog(_dataRoot, session.Username, () => ReferenceEquals(_session, session) &&
+            _license.Allows(LicenseFeature.EditRecipes) && _security.IsAuthorized(session, SecurityPermission.EditRecipes));
+        dialog.ShowDialog(this);
+    });
+
+    private void _ocrDataButton_Click(object? sender, EventArgs e) => Safe(() =>
+    {
+        Require(SecurityPermission.EditRecipes);
+        if (_job is not null) throw new InvalidOperationException("請先停止檢測。");
+        var session = _session!;
+        using var dialog = new OcrDataDialog(_ocrData, session.Username, () => ReferenceEquals(_session, session) &&
+            _license.Allows(LicenseFeature.EditRecipes) && _security.IsAuthorized(session, SecurityPermission.EditRecipes));
+        dialog.ShowDialog(this);
+    });
 
     private void AddTool()
     {
+        if (_tools.Count >= 256) throw new InvalidOperationException("每份配方最多 256 個工具。");
         var tool = new InspectionTool(Guid.NewGuid(), $"工具 {_tools.Count + 1}", ToolKind.Bright,
             true, null, 128, 5, 0, 0, -1, AlignmentMode.Fixed, Morphology.None, 3);
-        using var dialog = new ToolEditor(tool);
+        using var dialog = CreateToolEditor(tool);
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         Require(SecurityPermission.EditRecipes);
-        _tools.Add(dialog.Value);
+        RememberToolEdit();
+        _tools.Add(_recipe.FlowParallelism.HasValue
+            ? dialog.Value with { Flow = new FlowNode([], null, null, FlowCondition.Always, null, "") }
+            : dialog.Value);
         RefreshToolGrid(_tools.Count - 1);
         MarkDirty();
     }
@@ -690,18 +1509,31 @@ internal sealed partial class MainForm : Form, IMessageFilter
         Require(SecurityPermission.EditRecipes);
         int index = SelectedToolIndex();
         if (index < 0 || index >= _tools.Count) return;
-        using var dialog = new ToolEditor(_tools[index]);
+        using var dialog = CreateToolEditor(_tools[index]);
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         Require(SecurityPermission.EditRecipes);
+        if (dialog.Value == _tools[index]) return;
+        RememberToolEdit();
         _tools[index] = dialog.Value;
         RefreshToolGrid(index);
         MarkDirty();
+    }
+
+    private ToolEditor CreateToolEditor(InspectionTool tool)
+    {
+        Require(SecurityPermission.EditRecipes);
+        var session = _session!;
+        return new ToolEditor(tool, _dataRoot, session.Username, () => ReferenceEquals(_session, session) &&
+            _license.Allows(LicenseFeature.EditRecipes) && _security.IsAuthorized(session, SecurityPermission.EditRecipes));
     }
 
     private void RemoveTool()
     {
         int index = SelectedToolIndex();
         if (index < 0 || index >= _tools.Count) return;
+        if (_tools.Any(t => t.Flow?.Dependencies.Contains(_tools[index].Id) == true))
+            throw new InvalidOperationException("此工具仍被 DAG 依賴；請先在流程編輯器解除依賴。");
+        RememberToolEdit();
         _tools.RemoveAt(index);
         RefreshToolGrid(index);
         MarkDirty();
@@ -712,6 +1544,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         int index = SelectedToolIndex();
         int target = index + delta;
         if (index < 0 || target < 0 || target >= _tools.Count) return;
+        RememberToolEdit();
         (_tools[index], _tools[target]) = (_tools[target], _tools[index]);
         RefreshToolGrid(target);
         MarkDirty();
@@ -723,9 +1556,55 @@ internal sealed partial class MainForm : Form, IMessageFilter
         if (!_license.Allows(LicenseFeature.EditRecipes) || !_security.IsAuthorized(_session, SecurityPermission.EditRecipes, touch: true)) return;
         int index = SelectedToolIndex();
         if (index < 0 || index >= _tools.Count) return;
-        _tools[index] = _tools[index] with { Region = region };
+        if (_tools[index].Region == region && _tools[index].Shapes is null) return;
+        if (_tools[index].Shapes is { } shapes && shapes.Any(s => s.Locked))
+            throw new InvalidOperationException("幾何 ROI 仍有鎖定形狀；請先在 ROI 編輯器解鎖。");
+        if (region is null && _tools[index].UseFixture)
+            throw new InvalidOperationException("使用 Fixture 的工具必須保留 ROI。");
+        if (region is not null && _tools[index].Preprocessing is { } preprocessing && PreprocessingRules.WholeImageOnly(preprocessing.Kind))
+            throw new InvalidOperationException("此通道處理僅支援全圖。");
+        RememberToolEdit();
+        _tools[index] = _tools[index] with { Region = region, Shapes = null };
         RefreshToolGrid(index);
         MarkDirty();
+    }
+
+    private void EditGeometricRoi()
+    {
+        Require(SecurityPermission.EditRecipes);
+        if (_job is not null) return;
+        int index = SelectedToolIndex();
+        if (index < 0 || index >= _tools.Count) return;
+        var tool = _tools[index];
+        if (!RecipeRepository.SupportsGeometricRoi(tool.Kind) || tool.UseFixture || tool.Alignment != AlignmentMode.Fixed)
+            throw new InvalidOperationException("幾何 ROI 目前支援固定座標亮區、暗區、基準差異，不可與 Fixture 或平移配準並用。");
+        using var image = _engineImage.RetainNativeImage() ??
+            throw new InvalidOperationException("請先載入實際測試影像。");
+        var plane = _recipe.Calibration is null ? PlanarImagePlane.Raw : PlanarImagePlane.Undistorted;
+        using var dialog = new RoiEditorDialog(image, tool.Region, tool.Shapes, _recipe.PlanarCalibration,
+            plane, PlaneIdentity(_recipe, plane));
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        Require(SecurityPermission.EditRecipes);
+        var updated = tool with { Region = null, Shapes = dialog.Result };
+        RecipeRepository.Validate(new Recipe(Guid.NewGuid(), 1, "ROI 設定", "", [updated]), null, false);
+        RememberToolEdit();
+        _tools[index] = updated;
+        RefreshToolGrid(index);
+        MarkDirty();
+    }
+
+    private static string? PlaneIdentity(Recipe recipe, PlanarImagePlane plane) =>
+        plane == PlanarImagePlane.Undistorted && recipe.Calibration is { } calibration
+            ? PlanarCalibrationRepository.Hash(CalibrationRepository.Payload(calibration))
+            : plane == PlanarImagePlane.Raw && recipe.PlanarCalibration is { Plane: PlanarImagePlane.Raw } planar
+                ? planar.PlaneIdentity : null; // Explicit engineer declaration, not a physical optical measurement.
+
+    private static void ShowOutputImage(ImageCanvas canvas, InspectionOutput output, Recipe recipe)
+    {
+        if (output.DisplayImage is { } image)
+            canvas.SetNativeImage(image, output.Overlay, recipe.PlanarCalibration, output.DisplayPlane,
+                PlaneIdentity(recipe, output.DisplayPlane), output.Record.Timestamp, output.DisplayProcessed);
+        else canvas.SetImage(output.Overlay is { } overlay ? new Bitmap(overlay) : null);
     }
 
     private static string? SelectImage(IWin32Window owner)
@@ -741,7 +1620,10 @@ internal sealed partial class MainForm : Form, IMessageFilter
         Require(SecurityPermission.EditRecipes);
         var bytes = Runtime.ReadImageBytes(file);
         using var native = NativeInspector.Open(bytes);
-        _engineImage.SetImage(NativeInspector.Preview(native));
+        using var corrected = _recipe.Calibration?.Undistort(native, DateTimeOffset.UtcNow);
+        var plane = corrected is null ? PlanarImagePlane.Raw : PlanarImagePlane.Undistorted;
+        _engineImage.SetNativeImage(corrected ?? native, calibration: _recipe.PlanarCalibration,
+            plane: plane, planeIdentity: PlaneIdentity(_recipe, plane));
         _previewImage.SetImage(null);
         _engineViews.SelectedIndex = 0;
         _engineResult.Clear();
@@ -757,6 +1639,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         Require(SecurityPermission.EditRecipes);
         var bytes = Runtime.ReadImageBytes(file);
         using var native = NativeInspector.Open(bytes);
+        _recipe.Calibration?.RequireApplicable(native, DateTimeOffset.UtcNow);
         _golden = bytes;
         UpdateGoldenLabel();
         MarkDirty();
@@ -800,32 +1683,79 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _sessionButton.Enabled = idle;
         _usersButton.Enabled = idle;
         _qualityReportButton.Enabled = idle && _session is not null && _license.Allows(LicenseFeature.ExportResults);
+        _cameraButton.Enabled = idle && canEdit && _license.Allows(LicenseFeature.Camera);
+        _inspectSimulatorButton.Enabled = idle && canInspect && _runtime.State == RuntimeState.Ready &&
+            _license.Allows(LicenseFeature.Camera);
+        _serialPortButton.Enabled = idle && canInspect && canEdit && _runtime.State == RuntimeState.Ready &&
+            _license.Allows(LicenseFeature.Communication);
+        _detachPlanarButton.Enabled = idle && canEdit && _recipe.PlanarCalibration is not null;
+        _retentionButton.Enabled = idle && _runtime.State == RuntimeState.Ready && _session?.Role == SecurityRole.Administrator &&
+            _license.Allows(LicenseFeature.UserManagement);
+        _logRetentionButton.Enabled = _retentionButton.Enabled;
+        _artifactRetentionButton.Enabled = _retentionButton.Enabled;
+        _imageGeometryButton.Enabled = idle && canEdit;
+        _mesButton.Enabled = idle && canEdit && _license.Allows(LicenseFeature.Communication);
         _auditExportButton.Enabled = idle && _session?.Role == SecurityRole.Administrator && _license.Allows(LicenseFeature.ExportResults);
         _backupHistoryButton.Enabled = idle && _session?.Role == SecurityRole.Administrator;
         _restoreHistoryButton.Enabled = idle && _session?.Role == SecurityRole.Administrator;
+        bool history = idle && _session is not null && _license.IsValid;
+        foreach (Control control in _historyFilters.Controls) control.Enabled = history;
+        _historyPreviousButton.Enabled = history && _historyOffset > 0;
+        _historyNextButton.Enabled = history && _historyHasMore;
+        _historyCancelButton.Enabled = _historyQueryActive && _job is not null;
+        _historyGrid.Enabled = history;
+        _refreshHistoryButton.Enabled = history;
+        _exportHistoryButton.Enabled = history && _license.Allows(LicenseFeature.ExportResults);
+        _dataRootBackupButton.Enabled = history && _session?.Role == SecurityRole.Administrator &&
+            _license.Allows(LicenseFeature.UserManagement) && _runtime.State == RuntimeState.Ready;
+        _storageMaintenanceButton.Enabled = history && _session?.Role == SecurityRole.Administrator &&
+            _license.Allows(LicenseFeature.UserManagement) && _runtime.State is RuntimeState.Ready or RuntimeState.Faulted;
+        UpdateHistorySelectionButtons();
         _batchPause.Enabled = _productionJob && !idle && _job?.IsCancellationRequested == false;
         _previewStop.Enabled = !idle && _tabs.SelectedTab == _enginePage;
         _batchStop.Enabled = !idle;
         ShowSelectedRegion();
     }
 
-    private async Task PreviewAsync()
+    private Task PreviewSelectedAsync(bool single)
+    {
+        Require(SecurityPermission.EditRecipes);
+        int index = SelectedToolIndex();
+        if (index < 0 || index >= _tools.Count || !_tools[index].Enabled)
+            throw new InvalidOperationException("請選擇已啟用的工具。");
+        var selected = _tools[index];
+        if (single && selected.UseFixture)
+            throw new InvalidOperationException("使用 Fixture 的工具需要上游定位；請使用逐步預覽。");
+        var recipe = Snapshot();
+        if (recipe.FlowParallelism.HasValue)
+        {
+            if (single && selected.Flow!.Dependencies.Length != 0)
+                throw new InvalidOperationException("DAG 工具有上游依賴；請使用逐步預覽。");
+            recipe = single ? recipe with { FlowParallelism = null, Tools = [selected with { Flow = null }] }
+                : recipe with { Tools = FlowRules.PreviewThrough(recipe, selected.Id) };
+        }
+        else recipe = recipe with { Tools = single ? [selected] : _tools.Take(index + 1).ToArray() };
+        return PreviewAsync(recipe, selected.Id, single ? $"單工具 {selected.Name}" : $"逐步至 {selected.Name}");
+    }
+
+    private async Task PreviewAsync(Recipe? selectedRecipe = null, Guid? selectedTool = null, string mode = "完整流程")
     {
         Require(SecurityPermission.EditRecipes);
         _license.Require(LicenseFeature.Inspect);
         if (_previewSource is null) throw new InvalidOperationException("請先載入測試影像。");
-        var draft = RecipeRepository.CreatePreview(Snapshot(), _golden);
+        var draft = RecipeRepository.CreatePreview(selectedRecipe ?? Snapshot(), _golden);
         BeginJob();
-        _engineResult.Text = "預覽中（不儲存草稿、不寫入生產歷史）…";
+        _engineResult.Text = $"{mode}預覽中（不儲存草稿、不寫入生產歷史）…";
         _previewImage.SetImage(null);
         try
         {
             using var output = await _runtime.InspectAsync(draft, _previewSource, "PREVIEW", "", TimeSpan.FromSeconds(30),
-                _job!.Token, persist: false, render: true);
-            _previewImage.SetImage(output.Overlay is null ? null : new Bitmap(output.Overlay));
+                _job!.Token, persist: false, render: true, renderToolId: selectedTool);
+            Require(SecurityPermission.EditRecipes);
+            ShowOutputImage(_previewImage, output, draft.Recipe);
             _engineViews.SelectedIndex = 1;
-            _engineResult.Text = FormatRecord(output.Record);
-            SetFooter($"預覽完成：{output.Record.Status}");
+            _engineResult.Text = $"{mode} · 離線工程預覽，不代表量產結果\r\n" + FormatRecord(output.Record);
+            SetFooter($"{mode}預覽完成：{output.Record.Status}");
         }
         catch (OperationCanceledException) when (_job!.IsCancellationRequested)
         {
@@ -904,6 +1834,15 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _productionStatus.Text = "檢測中";
         try
         {
+            if (source is SimulatorCameraDevice camera)
+            {
+                _license.Require(LicenseFeature.Camera);
+                _batchInfo.Text = $"連線離線模擬相機 · {camera.CameraId}";
+                await camera.ConnectAsync(token);
+                files = camera.CopyPaths();
+                _progress.Maximum = files.Length;
+            }
+            if (files.Length == 0) throw new InvalidOperationException("沒有可檢測的影像。");
             for (int i = 0; i < files.Length; i++)
             {
                 token.ThrowIfCancellationRequested();
@@ -921,6 +1860,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                     token.ThrowIfCancellationRequested();
                 }
                 _license.Require(LicenseFeature.Inspect);
+                if (source is SimulatorCameraDevice) _license.Require(LicenseFeature.Camera);
                 _security.Require(_session, SecurityPermission.Inspect, touch: false);
                 _batchInfo.Text = $"執行 {i + 1}/{files.Length} · {Path.GetFileName(files[i])}";
                 var fileSerial = string.IsNullOrEmpty(serialPrefix) ? Path.GetFileNameWithoutExtension(files[i])
@@ -936,7 +1876,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 if (status == InspectionStatus.OK) ok++;
                 else if (status == InspectionStatus.NG) ng++;
                 else error++;
-                _productionImage.SetImage(output.Overlay is null ? null : new Bitmap(output.Overlay));
+                ShowOutputImage(_productionImage, output, recipe.Recipe);
                 _productionResult.Text = FormatRecord(output.Record);
                 _productionStatus.Text = status.ToString();
                 _productionStatus.ForeColor = StatusColor(status);
@@ -974,12 +1914,21 @@ internal sealed partial class MainForm : Form, IMessageFilter
         }
         finally
         {
+            if (source is SimulatorCameraDevice camera)
+            {
+                try { await camera.DisconnectAsync(); }
+                catch (Exception disconnectError) { ReportError(disconnectError); }
+            }
             _productionJob = false;
             _pauseGate = null;
             _batchPause.Text = "暫停";
             _batchInfo.Text = $"{done}/{files.Length} · OK {ok} / NG {ng} / 錯誤 {error}";
             EndJob();
-            if (_session is not null) Safe(RefreshHistory);
+            if (_session is not null && !_closeRequested)
+            {
+                try { await RefreshHistoryAsync(_appliedFilter, 0, recount: true); }
+                catch (Exception historyError) { ReportError(historyError); }
+            }
         }
     }
 
@@ -1013,61 +1962,143 @@ internal sealed partial class MainForm : Form, IMessageFilter
             foreach (var finding in tool.Findings)
                 lines.Add($"  ROI {finding.X},{finding.Y} {finding.Width}×{finding.Height}   面積 {finding.Area}");
             foreach (var measurement in tool.Measurements ?? [])
-                lines.Add($"  {measurement.Name}: {measurement.Value:G9} {measurement.Unit}");
+                lines.Add($"  {measurement.Name}: {measurement.Value:G9} {measurement.Unit}" +
+                    (measurement.Nominal.HasValue ? $" / Nominal {measurement.Nominal.Value:G9}" : "") +
+                    (measurement.LowerLimit.HasValue ? $" / 下限 {measurement.LowerLimit.Value:G9}" : "") +
+                    (measurement.UpperLimit.HasValue ? $" / 上限 {measurement.UpperLimit.Value:G9}" : "") +
+                    (measurement.Result.HasValue ? $" / {measurement.Result.Value}" : ""));
             foreach (var code in tool.Codes ?? [])
                 lines.Add($"  QR: {code.Text ?? "未解碼"}  角點 {string.Join(" / ", code.Corners.Select(p => $"({p.X:F2},{p.Y:F2})"))}");
+            foreach (var item in tool.AiObjects ?? [])
+                lines.Add($"  AI {item.Label} ({item.ClassIndex}) {item.Confidence:P2} / {item.X:F2},{item.Y:F2} {item.Width:F2}×{item.Height:F2}");
+            foreach (var code in tool.Barcodes ?? [])
+                lines.Add($"  {code.Kind}: {code.Text}  解碼定位點 {string.Join(" / ", code.Points.Select(p => $"({p.X:F2},{p.Y:F2})"))}");
+            if (tool.Ocr is { } ocr)
+            {
+                lines.Add($"  OCR: {ocr.Text} / 引擎信心 {ocr.MeanConfidence:P2}");
+                foreach (var word in ocr.Words)
+                    lines.Add($"  文字框 {word.Text}: {word.Confidence:P2} / {word.Bounds.X},{word.Bounds.Y} {word.Bounds.Width}×{word.Bounds.Height}");
+            }
         }
         return string.Join(Environment.NewLine, lines);
     }
 
-    private void RefreshHistory()
+    private async void RefreshHistory()
     {
-        if (_session is null) return;
+        try { await RefreshHistoryAsync(_appliedFilter, 0, recount: true); }
+        catch (Exception ex) { ReportError(ex); }
+    }
+
+    private async Task RefreshHistoryAsync(ResultRepository.Filter filter, int offset, bool recount)
+    {
+        if (_session is null || _job is not null || _closeRequested) return;
+        Require(SecurityPermission.View);
+        var session = _session;
         var selected = _historyGrid.CurrentRow?.Tag as InspectionRecord;
-        var records = _results.Query(_appliedFilter, 200);
-        var counts = _results.Count(_appliedFilter);
-        _historySummary.Text = $"符合 {counts.Total:N0} 筆（顯示最近 {records.Count:N0}） · OK {counts.OK:N0} / NG {counts.NG:N0} / ERROR {counts.ERROR:N0} / TIMEOUT {counts.TIMEOUT:N0} / 未檢測 {counts.NOT_INSPECTED:N0} · 良率（OK+NG）{(counts.Yield.HasValue ? counts.Yield.Value.ToString("P2") : "無有效樣本")}";
-        _storageInfo.Text = _results.FreeBytes is long free ? $"磁碟可用 {free / (1024d * 1024 * 1024):F1} GiB" : "磁碟容量無法取得";
-        _history.Clear();
-        _history.AddRange(records);
-        _historyGrid.Rows.Clear();
-        int index = -1;
-        foreach (var record in _history)
+        _historyQueryActive = true;
+        BeginJob();
+        try
         {
-            int i = _historyGrid.Rows.Add(record.Timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"), record.Serial,
-                record.Lot, record.RecipeVersion, record.Status, record.ElapsedMs.ToString("F2"));
-            _historyGrid.Rows[i].Tag = record;
-            _historyGrid.Rows[i].Cells[4].Style.ForeColor = StatusColor(record.Status);
-            if (record.RequestId == selected?.RequestId) index = i;
+            var token = _job!.Token;
+            SetFooter("背景查詢檢測歷史…");
+            var page = await _historyReview.QueryAsync(filter, HistoryPageSize, offset, token);
+            var counts = recount || _historyCounts is null ? await _historyReview.CountAsync(filter, token) : _historyCounts;
+            token.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(_session, session)) throw new UnauthorizedAccessException("歷史查詢權限已失效。");
+            Require(SecurityPermission.View);
+            _appliedFilter = filter;
+            _historyOffset = page.Offset;
+            _historyHasMore = page.HasMore;
+            _historyCounts = counts;
+            long first = page.Records.Count == 0 ? 0 : (long)page.Offset + 1;
+            long last = (long)page.Offset + page.Records.Count;
+            _historySummary.Text = $"符合 {counts.Total:N0} 筆（{first:N0}–{last:N0}；第 {page.Offset / HistoryPageSize + 1} 頁） · " +
+                $"OK {counts.OK:N0} / NG {counts.NG:N0} / ERROR {counts.ERROR:N0} / TIMEOUT {counts.TIMEOUT:N0} / 未檢測 {counts.NOT_INSPECTED:N0} · " +
+                $"良率（OK+NG）{(counts.Yield.HasValue ? counts.Yield.Value.ToString("P2") : "無有效樣本")}";
+            _storageInfo.Text = _results.FreeBytes is long free ? $"磁碟可用 {free / (1024d * 1024 * 1024):F1} GiB" : "磁碟容量無法取得";
+            _loadingHistory = true;
+            try
+            {
+                _history.Clear();
+                _history.AddRange(page.Records);
+                _historyGrid.Rows.Clear();
+                int index = -1;
+                foreach (var record in _history)
+                {
+                    int i = _historyGrid.Rows.Add(record.Timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"), record.Serial,
+                        record.Lot, record.RecipeVersion, record.Status, record.ElapsedMs.ToString("F2"));
+                    _historyGrid.Rows[i].Tag = record;
+                    _historyGrid.Rows[i].Cells[4].Style.ForeColor = StatusColor(record.Status);
+                    if (record.RequestId == selected?.RequestId) index = i;
+                }
+                if (_historyGrid.Rows.Count > 0) _historyGrid.CurrentCell = _historyGrid.Rows[Math.Max(index, 0)].Cells[0];
+            }
+            finally { _loadingHistory = false; }
+            SetFooter("歷史查詢完成。");
         }
-        if (_historyGrid.Rows.Count > 0) _historyGrid.CurrentCell = _historyGrid.Rows[Math.Max(index, 0)].Cells[0];
-        ShowHistorySelection(false);
+        catch (OperationCanceledException) when (_job?.IsCancellationRequested == true) { SetFooter("歷史查詢已取消；保留上一頁資料。"); }
+        finally
+        {
+            _historyQueryActive = false;
+            EndJob();
+        }
+        if (!_closeRequested && _session is not null) ShowHistorySelection(false);
     }
 
     private void ApplyHistoryFilter()
     {
         string? serial = string.IsNullOrWhiteSpace(_historySerial.Text) ? null : _historySerial.Text.Trim();
         string? lot = string.IsNullOrWhiteSpace(_historyLot.Text) ? null : _historyLot.Text.Trim();
-        DateTimeOffset? from = _historyFrom.Checked ? new DateTimeOffset(_historyFrom.Value.Date) : null;
-        DateTimeOffset? to = _historyTo.Checked ? new DateTimeOffset(_historyTo.Value.Date.AddDays(1)) : null;
-        if (from >= to) throw new ArgumentException("起日不得晚於迄日。");
-        _appliedFilter = new ResultRepository.Filter(from, to, Serial: serial, Lot: lot,
-            Status: _historyStatus.SelectedItem is InspectionStatus status ? status : null);
-        RefreshHistory();
+        DateTimeOffset? from = _historyFrom.Checked ? new DateTimeOffset(_historyFrom.Value) : null;
+        DateTimeOffset? to = _historyTo.Checked ? new DateTimeOffset(_historyTo.Value) : null;
+        if (from >= to) throw new ArgumentException("起始時間必須早於結束時間（不含）。");
+        Guid? requestId = null;
+        if (!string.IsNullOrWhiteSpace(_historyRequest.Text))
+        {
+            if (!Guid.TryParse(_historyRequest.Text.Trim(), out Guid id) || id == Guid.Empty)
+                throw new ArgumentException("Record／Request ID 格式無效。");
+            requestId = id;
+        }
+        var recipe = SelectedRecipe(_historyRecipe);
+        var filter = new ResultRepository.Filter(from, to, RecipeId: recipe?.Id, RecipeVersion: recipe?.Version,
+            Serial: serial, Lot: lot, Status: _historyStatus.SelectedItem is InspectionStatus status ? status : null,
+            RequestId: requestId, CameraId: string.IsNullOrWhiteSpace(_historyCamera.Text) ? null : _historyCamera.Text.Trim());
+        ApplyHistoryFilterAsync(filter);
     }
 
     private void ResetHistoryFilter()
     {
         _historySerial.Clear();
         _historyLot.Clear();
+        _historyRequest.Clear();
+        _historyCamera.Clear();
+        _historyRecipe.SelectedIndex = 0;
         _historyFrom.Checked = _historyTo.Checked = false;
         _historyStatus.SelectedIndex = 0;
-        _appliedFilter = new();
-        RefreshHistory();
+        ApplyHistoryFilterAsync(new());
+    }
+
+    private async void ApplyHistoryFilterAsync(ResultRepository.Filter filter)
+    {
+        try { await RefreshHistoryAsync(filter, 0, recount: true); }
+        catch (Exception ex) { ReportError(ex); }
+    }
+
+    private void UpdateHistorySelectionButtons()
+    {
+        bool selected = _job is null && _session is not null && _license.IsValid && _historyGrid.CurrentRow?.Tag is InspectionRecord;
+        _historyRecipeButton.Enabled = _historyGoldenButton.Enabled =
+            _resultImageButton.Enabled = _originalImageButton.Enabled = selected;
+        _historyTimelineButton.Enabled = selected;
+        _historyReplayButton.Enabled = selected && _runtime.State == RuntimeState.Ready &&
+            _license.Allows(LicenseFeature.Inspect) && _session?.Role is SecurityRole.Administrator or SecurityRole.Engineer or SecurityRole.Operator;
     }
 
     private void ShowHistorySelection(bool original)
     {
+        UpdateHistorySelectionButtons();
+        if (_job is not null || _session is null) return;
+        Require(SecurityPermission.View);
         _historyImage.SetImage(null);
         var record = _historyGrid.CurrentRow?.Tag as InspectionRecord;
         if (record is null)
@@ -1078,6 +2109,9 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _historyDetails.Text = FormatRecord(record);
         try
         {
+            var states = _results.GetArtifactRetentionStates(record.RequestId) ??
+                throw new InvalidDataException("歷史紀錄已不存在或無法取得封存狀態。");
+            _historyDetails.AppendText($"\r\n來源影像：{ArtifactStateText(states.Source)}；檢測 CSV：{ArtifactStateText(states.InspectionCsv)}；量測 CSV：{ArtifactStateText(states.MeasurementCsv)}");
             var bytes = original ? _results.ReadSource(record.RequestId) : _results.ReadOverlay(record.RequestId);
             if (bytes is null || bytes.Length == 0)
             {
@@ -1085,12 +2119,84 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 return;
             }
             using var native = NativeInspector.Open(bytes);
-            _historyImage.SetImage(NativeInspector.Preview(native));
+            if (original) _historyImage.SetNativeImage(native);
+            else _historyImage.SetImage(NativeInspector.Preview(native));
         }
         catch (Exception ex)
         {
             _historyDetails.AppendText(Environment.NewLine + "影像讀取失敗：" + ex.Message);
         }
+    }
+
+    private static string ArtifactStateText(RetainedArtifact.State? state) => state switch
+    {
+        RetainedArtifact.State.Hot => "原始檔",
+        RetainedArtifact.State.Retained => "已驗證 ZIP 封存",
+        RetainedArtifact.State.RetainedWithHotCopy => "已驗證 ZIP／原始檔尚保留",
+        null => "未保存",
+        _ => "未知狀態"
+    };
+
+    private async Task LoadHistoryDetailsAsync(bool showGolden)
+    {
+        Require(SecurityPermission.View);
+        var record = _historyGrid.CurrentRow?.Tag as InspectionRecord ?? throw new InvalidOperationException("請選擇歷史紀錄。");
+        if (_job is not null) return;
+        BeginJob();
+        try
+        {
+            var details = await _historyReview.LoadAsync(record.RequestId, _job!.Token);
+            _job.Token.ThrowIfCancellationRequested();
+            Require(SecurityPermission.View);
+            var recipe = details.Recipe.Recipe;
+            _historyDetails.Text = FormatRecord(details.Record) + "\r\n\r\n當時不可變配方：" +
+                $"\r\n產品：{recipe.Product} / 料號：{recipe.PartNumber}\r\n版本：{recipe.Version} / SHA-256：{details.Recipe.Hash}" +
+                $"\r\n{details.ReplayBlockedReason ?? "配方校正與影像目前符合離線重檢前提。"}\r\n\r\n" +
+                RecipeReviewService.Describe(details.Recipe);
+            if (showGolden)
+            {
+                _historyImage.SetImage(null);
+                if (details.GoldenBytes is { } golden)
+                {
+                    using var image = NativeInspector.Open(golden);
+                    using var corrected = recipe.Calibration is { } c &&
+                        details.Record.Timestamp >= c.CreatedUtc && details.Record.Timestamp < c.ExpiresUtc
+                        ? c.Undistort(image, details.Record.Timestamp) : null;
+                    var plane = corrected is null ? PlanarImagePlane.Raw : PlanarImagePlane.Undistorted;
+                    _historyImage.SetNativeImage(corrected ?? image, calibration: recipe.PlanarCalibration,
+                        plane: plane, planeIdentity: PlaneIdentity(recipe, plane), asOf: details.Record.Timestamp);
+                    SetFooter(corrected is null ? "當時 Golden Sample（原圖）。" : "當時 Golden Sample（套用鎖定的內參校正）。");
+                }
+                else SetFooter("該配方沒有 Golden Sample。");
+            }
+            else SetFooter("已載入當時的 Recipe 完整設定（唯讀）。");
+        }
+        finally { EndJob(); }
+    }
+
+    private async Task ReplayHistoryAsync()
+    {
+        Require(SecurityPermission.View);
+        Require(SecurityPermission.Inspect);
+        if (_job is not null || _runtime.State != RuntimeState.Ready) throw new InvalidOperationException("Runtime 未就緒。");
+        var original = _historyGrid.CurrentRow?.Tag as InspectionRecord ?? throw new InvalidOperationException("請選擇歷史紀錄。");
+        string actor = _session!.Username;
+        BeginJob();
+        try
+        {
+            using var replay = await _historyReview.ReplayAsync(original.RequestId,
+                TimeSpan.FromSeconds((double)_timeout.Value), _job!.Token, render: true, actor: actor);
+            Require(SecurityPermission.View);
+            // The replay service validates the exact historical snapshot. Preserve
+            // native pixels from the actual replay stage, not the persisted bitmap.
+            var recipe = _recipes.LoadPublished(original.RecipeId, original.RecipeVersion);
+            if (recipe.Hash != original.RecipeHash) throw new InvalidDataException("歷史配方完整性不符。");
+            ShowOutputImage(_historyImage, replay.Output, recipe.Recipe);
+            _historyDetails.Text = $"【離線重檢】{replay.Notice}\r\n原始 Request：{original.RequestId} / {original.Status}\r\n" +
+                FormatRecord(replay.Output.Record) + "\r\n\r\n【原始量產紀錄】\r\n" + FormatRecord(original);
+            SetFooter($"離線重檢完成：{replay.Output.Record.Status}；未變更歷史紀錄。");
+        }
+        finally { EndJob(); }
     }
 
     private void ExportHistory()
@@ -1117,14 +2223,18 @@ internal sealed partial class MainForm : Form, IMessageFilter
         try
         {
             SetFooter("品質報表計算中…");
-            var report = await Task.Run(() => _results.AnalyzeQuality(filter, TimeZoneInfo.Local, token), token);
+            var spcStore = new SpcSettingsStore(Path.Combine(_dataRoot, "Config", "Spc"));
+            var report = await Task.Run(() => spcStore.Apply(_results.AnalyzeQuality(filter, TimeZoneInfo.Local, token), token), token);
             token.ThrowIfCancellationRequested();
             Require(SecurityPermission.View);
             _license.Require(LicenseFeature.ExportResults);
             using var dialog = new QualityReportDialog(report,
                 () => ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.ExportResults) &&
                     _security.IsAuthorized(session, SecurityPermission.View),
-                (action, target, outcome) => _security.Audit(session, action, target, outcome));
+                (action, target, outcome) => _security.Audit(session, action, target, outcome),
+                spcStore: spcStore,
+                configureAuthorized: () => ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.EditRecipes) &&
+                    _security.IsAuthorized(session, SecurityPermission.EditRecipes));
             SetFooter("品質報表完成：" + report.Totals.Total.ToString("N0") + " 筆資料。");
             dialog.ShowDialog(this);
         }

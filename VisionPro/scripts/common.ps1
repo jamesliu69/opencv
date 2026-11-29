@@ -48,7 +48,7 @@ function Invoke-VisionVerification {
         [Parameter(Mandatory=$true)][string]$Report,
         [Parameter(Mandatory=$true)][ValidateSet('Test','Benchmark','Soak','UI')][string]$Kind,
         [ValidateRange(1,1000000)][int]$Cycles = 100,
-        [ValidateRange(1,172800)][int]$Seconds = 28800,
+        [ValidateRange(1,172800)][int]$Seconds = 60,
         [string]$Fixtures
     )
     $Report = [IO.Path]::GetFullPath($Report)

@@ -9,7 +9,18 @@ namespace VisionPro;
 internal sealed class ImageCanvas : Control
 {
     private Bitmap? _image;
+    private Bitmap? _overlay;
+    private VisionImage? _native;
+    private PlanarCalibrationVersion? _calibration;
+    private PlanarImagePlane _plane;
+    private string? _planeIdentity;
+    private DateTimeOffset? _asOf;
+    private bool _processedSamples;
+    private Point? _cursor;
+    private bool _showCrosshair = true;
+    private bool _showMagnifier = true;
     private Roi? _region;
+    private RoiShape[] _roiShapes = [];
     private float _scale = 1;
     private PointF _offset;
     private bool _fit = true;
@@ -19,6 +30,23 @@ internal sealed class ImageCanvas : Control
     private Roi? _dragRegion;
 
     public event Action<Roi>? RegionDrawn;
+    internal event Action<PixelProbe?>? PixelChanged;
+    internal sealed record PixelProbe(Point Pixel, PointF Subpixel, ImagePixelSample? Sample,
+        PlanarPoint? World, string WorldReason, PlanarImagePlane Plane);
+
+    [DefaultValue(true)]
+    public bool ShowCrosshair
+    {
+        get => _showCrosshair;
+        set { _showCrosshair = value; Invalidate(); }
+    }
+
+    [DefaultValue(true)]
+    public bool ShowMagnifier
+    {
+        get => _showMagnifier;
+        set { _showMagnifier = value; Invalidate(); }
+    }
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     internal bool EditRegion { get; set; }
 
@@ -38,13 +66,76 @@ internal sealed class ImageCanvas : Control
         set { _region = value; Invalidate(); }
     }
 
+    internal void SetRoiShapes(IReadOnlyList<RoiShape>? shapes)
+    {
+        if (shapes is null || shapes.Count == 0) _roiShapes = [];
+        else
+        {
+            NativeRoiMask.ValidateShapes(shapes);
+            _roiShapes = shapes.Select(s => s with { Points = s.Points?.ToArray() }).ToArray();
+        }
+        Invalidate();
+    }
+
     public void SetImage(Bitmap? image)
     {
-        if (ReferenceEquals(_image, image)) return;
-        _image?.Dispose();
+        if (image is not null && ReferenceEquals(_image, image) && _native is null) return;
+        ReplaceImage(image, null, null, null, PlanarImagePlane.Raw, null, null, false);
+        PixelChanged?.Invoke(null);
+    }
+
+    /// <summary>Retains native samples independently; caller owns image and displayOverlay.
+    /// The optional composite overlay must have the same dimensions and coordinate plane.</summary>
+    internal void SetNativeImage(VisionImage image, Bitmap? displayOverlay = null,
+        PlanarCalibrationVersion? calibration = null, PlanarImagePlane plane = PlanarImagePlane.Raw,
+        string? planeIdentity = null, DateTimeOffset? asOf = null, bool processedSamples = false)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        if (!Enum.IsDefined(plane)) throw new ArgumentOutOfRangeException(nameof(plane));
+        if (displayOverlay is not null && (displayOverlay.Width != image.Width || displayOverlay.Height != image.Height))
+            throw new ArgumentException("Overlay 尺寸必須與影像平面完全相同。", nameof(displayOverlay));
+        VisionImage? retained = null;
+        Bitmap? preview = null, overlay = null;
+        try
+        {
+            retained = NativePixelAccess.Retain(image);
+            preview = NativeInspector.Preview(retained);
+            overlay = displayOverlay is null ? null : new Bitmap(displayOverlay);
+            ReplaceImage(preview, retained, overlay, calibration, plane, planeIdentity, asOf, processedSamples);
+            retained = null;
+            preview = null;
+            overlay = null;
+        }
+        finally
+        {
+            overlay?.Dispose();
+            preview?.Dispose();
+            retained?.Dispose();
+        }
+        PixelChanged?.Invoke(null);
+    }
+
+    private void ReplaceImage(Bitmap? image, VisionImage? native, Bitmap? overlay,
+        PlanarCalibrationVersion? calibration, PlanarImagePlane plane, string? identity, DateTimeOffset? asOf,
+        bool processedSamples)
+    {
+        if (!ReferenceEquals(_image, image)) _image?.Dispose();
+        _native?.Dispose();
+        _overlay?.Dispose();
         _image = image;
+        _native = native;
+        _overlay = overlay;
+        _calibration = calibration;
+        _plane = plane;
+        _planeIdentity = identity;
+        _asOf = asOf;
+        _processedSamples = processedSamples;
+        _roiShapes = [];
         _dragRegion = null;
         _roiStart = null;
+        _panStart = null;
+        _cursor = null;
+        Capture = false;
         FitImage();
     }
 
@@ -54,6 +145,8 @@ internal sealed class ImageCanvas : Control
         Refit();
         Invalidate();
     }
+
+    internal VisionImage? RetainNativeImage() => _native is null ? null : NativePixelAccess.Retain(_native);
 
     public void ActualSize()
     {
@@ -93,7 +186,7 @@ internal sealed class ImageCanvas : Control
         e.Graphics.InterpolationMode = _scale >= 1
             ? InterpolationMode.NearestNeighbor : InterpolationMode.HighQualityBilinear;
         e.Graphics.PixelOffsetMode = PixelOffsetMode.Half;
-        e.Graphics.DrawImage(_image, new RectangleF(_offset.X, _offset.Y,
+        e.Graphics.DrawImage(_overlay ?? _image, new RectangleF(_offset.X, _offset.Y,
             _image.Width * _scale, _image.Height * _scale));
         e.Graphics.PixelOffsetMode = PixelOffsetMode.Default;
         var region = _dragRegion ?? _region;
@@ -106,6 +199,208 @@ internal sealed class ImageCanvas : Control
             e.Graphics.FillRectangle(brush, rect);
             e.Graphics.DrawRectangle(pen, rect.X, rect.Y, rect.Width, rect.Height);
         }
+        DrawRoiShapes(e.Graphics);
+        if (_cursor is Point cursor && _panStart is null && _roiStart is null && TryProbe(cursor, out var probe))
+            DrawProbe(e.Graphics, cursor, probe!);
+    }
+
+    private void DrawRoiShapes(Graphics graphics)
+    {
+        if (_image is null || _roiShapes.Length == 0) return;
+        var state = graphics.Save();
+        try
+        {
+            graphics.SetClip(new RectangleF(_offset.X, _offset.Y, _image.Width * _scale, _image.Height * _scale),
+                CombineMode.Intersect);
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            PointF Screen(double x, double y) => new(_offset.X + (float)(x + .5) * _scale,
+                _offset.Y + (float)(y + .5) * _scale);
+            // Positive angle in the model is CCW, while GDI+ rotates clockwise on a Y-down screen.
+            foreach (var shape in _roiShapes.OrderBy(s => s.Exclude))
+            {
+                Color color = shape.Exclude ? Color.OrangeRed : Color.Cyan;
+                using var outline = new Pen(color, 2) { DashStyle = shape.Exclude ? DashStyle.Dash : DashStyle.Solid };
+                using var fill = new SolidBrush(Color.FromArgb(42, color));
+                using var path = new GraphicsPath(FillMode.Alternate);
+                PointF center = Screen(shape.X, shape.Y);
+                PointF anchor = center;
+                float w = (float)shape.Width * _scale, h = (float)shape.Height * _scale;
+                RectangleF Bounds(float width, float height) =>
+                    new(center.X - width / 2, center.Y - height / 2, width, height);
+                switch (shape.Kind)
+                {
+                    case RoiShapeKind.Rectangle:
+                    case RoiShapeKind.RotatedRectangle:
+                        path.AddRectangle(Bounds(w, h));
+                        break;
+                    case RoiShapeKind.Circle:
+                        path.AddEllipse(Bounds(w, w));
+                        break;
+                    case RoiShapeKind.Ellipse:
+                        path.AddEllipse(Bounds(w, h));
+                        break;
+                    case RoiShapeKind.Annulus:
+                        path.AddEllipse(Bounds(w, w));
+                        path.AddEllipse(Bounds(h, h));
+                        break;
+                    case RoiShapeKind.Polygon:
+                        var vertices = shape.Points!.Select(p => Screen(p.X, p.Y)).ToArray();
+                        path.AddPolygon(vertices);
+                        anchor = vertices[0];
+                        break;
+                    case RoiShapeKind.Line:
+                        var start = Screen(shape.Points![0].X, shape.Points[0].Y);
+                        var end = Screen(shape.Points[1].X, shape.Points[1].Y);
+                        anchor = start;
+                        using (var stroke = new Pen(Color.FromArgb(65, color), Math.Max(1, w))
+                        { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                            graphics.DrawLine(stroke, start, end);
+                        graphics.DrawLine(outline, start, end);
+                        break;
+                    case RoiShapeKind.Point:
+                        path.AddRectangle(Bounds(_scale, _scale));
+                        graphics.DrawLine(outline, center.X - 5, center.Y, center.X + 5, center.Y);
+                        graphics.DrawLine(outline, center.X, center.Y - 5, center.X, center.Y + 5);
+                        break;
+                }
+                if (path.PointCount > 0)
+                {
+                    if (shape.AngleDegrees != 0)
+                    {
+                        using var transform = new Matrix();
+                        transform.RotateAt(-(float)shape.AngleDegrees, center);
+                        path.Transform(transform);
+                    }
+                    graphics.FillPath(fill, path);
+                    graphics.DrawPath(outline, path);
+                }
+                if (shape.Locked)
+                    TextRenderer.DrawText(graphics, "鎖定", Font, Point.Round(anchor), color,
+                        Color.FromArgb(25, 30, 36), TextFormatFlags.NoPadding);
+            }
+        }
+        finally { graphics.Restore(state); }
+    }
+
+    /// <summary>Pixel-center convention: image (0,0) is the center of the first pixel.</summary>
+    internal bool TryClientToImage(PointF client, out PointF image)
+    {
+        image = default;
+        if (_image is null || _scale <= 0 || !float.IsFinite(client.X) || !float.IsFinite(client.Y)) return false;
+        double x = ((double)client.X - _offset.X) / _scale;
+        double y = ((double)client.Y - _offset.Y) / _scale;
+        if (x < 0 || y < 0 || x >= _image.Width || y >= _image.Height) return false;
+        image = new PointF((float)(x - .5), (float)(y - .5));
+        return true;
+    }
+
+    internal bool TryImageToClient(PointF image, out PointF client)
+    {
+        client = default;
+        if (_image is null || !float.IsFinite(image.X) || !float.IsFinite(image.Y) ||
+            image.X < -.5f || image.Y < -.5f || image.X >= _image.Width - .5f || image.Y >= _image.Height - .5f)
+            return false;
+        client = new PointF(_offset.X + (image.X + .5f) * _scale, _offset.Y + (image.Y + .5f) * _scale);
+        return true;
+    }
+
+    internal bool TryImageToWorld(PlanarPoint pixel, out PlanarPoint world, out string reason)
+    {
+        world = default;
+        if (_native is null || _calibration is null || string.IsNullOrWhiteSpace(_planeIdentity))
+        {
+            reason = "未提供已驗證的平面校正與影像識別";
+            return false;
+        }
+        try
+        {
+            _calibration.RequireApplicable(_native, _asOf ?? DateTimeOffset.UtcNow, _plane, _planeIdentity);
+            if (!_calibration.Model.Contains(pixel))
+            {
+                reason = "校正凸包外，禁止外插";
+                return false;
+            }
+            world = _calibration.Map(pixel);
+            reason = "";
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or ArgumentException)
+        {
+            reason = ex.Message;
+            return false;
+        }
+    }
+
+    internal bool TryProbe(PointF client, out PixelProbe? probe)
+    {
+        probe = null;
+        if (!TryClientToImage(client, out var image)) return false;
+        // Compute integer sample from the edge coordinate, not rounded PointF near the image boundary.
+        int x = (int)Math.Floor(((double)client.X - _offset.X) / _scale);
+        int y = (int)Math.Floor(((double)client.Y - _offset.Y) / _scale);
+        if ((uint)x >= (uint)_image!.Width || (uint)y >= (uint)_image.Height) return false;
+        ImagePixelSample? sample = _native is null ? null : NativePixelAccess.Read(_native, x, y);
+        bool mapped = TryImageToWorld(new PlanarPoint(image.X, image.Y), out var world, out var reason);
+        probe = new(new Point(x, y), image, sample, mapped ? world : null, reason, _plane);
+        return true;
+    }
+
+    private void DrawProbe(Graphics graphics, Point cursor, PixelProbe probe)
+    {
+        if (_showCrosshair && TryImageToClient(probe.Pixel, out var center))
+        {
+            var state = graphics.Save();
+            graphics.SetClip(new RectangleF(_offset.X, _offset.Y, _image!.Width * _scale, _image.Height * _scale), CombineMode.Intersect);
+            using var shadow = new Pen(Color.Black, 3);
+            using var cross = new Pen(Color.Yellow, 1);
+            graphics.DrawLine(shadow, center.X - 13, center.Y, center.X + 13, center.Y);
+            graphics.DrawLine(shadow, center.X, center.Y - 13, center.X, center.Y + 13);
+            graphics.DrawLine(cross, center.X - 13, center.Y, center.X + 13, center.Y);
+            graphics.DrawLine(cross, center.X, center.Y - 13, center.X, center.Y + 13);
+            graphics.Restore(state);
+        }
+        if (_showMagnifier && ClientSize.Width >= 160 && ClientSize.Height >= 160)
+        {
+            const int radius = 5, cell = 9;
+            int size = (radius * 2 + 1) * cell;
+            int left = cursor.X + 18 + size <= ClientSize.Width ? cursor.X + 18 : cursor.X - size - 18;
+            int top = cursor.Y + 18 + size <= ClientSize.Height ? cursor.Y + 18 : cursor.Y - size - 18;
+            left = Math.Clamp(left, 0, ClientSize.Width - size);
+            top = Math.Clamp(top, 0, ClientSize.Height - size);
+            var source = new Rectangle(probe.Pixel.X - radius, probe.Pixel.Y - radius, radius * 2 + 1, radius * 2 + 1);
+            var valid = Rectangle.Intersect(source, new Rectangle(Point.Empty, _image!.Size));
+            var destination = new Rectangle(left + (valid.X - source.X) * cell, top + (valid.Y - source.Y) * cell,
+                valid.Width * cell, valid.Height * cell);
+            var box = new Rectangle(left, top, size, size);
+            var state = graphics.Save();
+            graphics.FillRectangle(Brushes.Black, box);
+            graphics.InterpolationMode = InterpolationMode.NearestNeighbor;
+            graphics.PixelOffsetMode = PixelOffsetMode.Half;
+            graphics.DrawImage(_image, destination, valid, GraphicsUnit.Pixel);
+            graphics.PixelOffsetMode = PixelOffsetMode.Default;
+            graphics.DrawRectangle(Pens.White, box);
+            graphics.DrawRectangle(Pens.Yellow, left + radius * cell, top + radius * cell, cell - 1, cell - 1);
+            graphics.Restore(state);
+        }
+        string samples = probe.Sample is { } sample
+            ? (sample.IsMono ? $"Mono{sample.BitDepth} DN {sample.MonoDn}" :
+                $"RGB{sample.BitDepth} R {sample.Red} G {sample.Green} B {sample.Blue} | Y' {sample.BrightnessDn:F2} DN")
+            : "僅顯示圖，原始 DN 不可用";
+        if (probe.Sample is not null && probe.Plane == PlanarImagePlane.Undistorted) samples = "校正後 " + samples;
+        if (probe.Sample is not null && _processedSamples) samples = "前處理後 " + samples;
+        string text = $"px ({probe.Pixel.X}, {probe.Pixel.Y})  sub ({probe.Subpixel.X:F2}, {probe.Subpixel.Y:F2})\n{samples}\n" +
+            (probe.World is { } mm
+                ? $"world ({mm.X:F3}, {mm.Y:F3}) mm" + (probe.Plane == PlanarImagePlane.Raw ? "（配方宣告光學設定）" : "")
+                : $"world — {probe.WorldReason}");
+        Size sizeText = TextRenderer.MeasureText(text, Font, new Size(Math.Max(1, ClientSize.Width - 8), int.MaxValue),
+            TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+        var label = new Rectangle(4, Math.Max(0, ClientSize.Height - sizeText.Height - 8),
+            Math.Min(ClientSize.Width - 4, sizeText.Width + 8), sizeText.Height + 8);
+        if (label.Width <= 0) return;
+        using var background = new SolidBrush(Color.FromArgb(225, 12, 18, 25));
+        graphics.FillRectangle(background, label);
+        label.Inflate(-4, -4);
+        TextRenderer.DrawText(graphics, text, Font, label, Color.White, TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
     }
 
     private Point ImagePoint(Point p)
@@ -152,6 +447,18 @@ internal sealed class ImageCanvas : Control
             _dragRegion = MakeRegion(start, ImagePoint(e.Location));
             Invalidate();
         }
+        _cursor = e.Location;
+        if (PixelChanged is { } changed)
+            changed(_panStart is null && _roiStart is null && TryProbe(e.Location, out var probe) ? probe : null);
+        Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        _cursor = null;
+        PixelChanged?.Invoke(null);
+        Invalidate();
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
@@ -202,7 +509,14 @@ internal sealed class ImageCanvas : Control
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { _image?.Dispose(); _image = null; }
+        if (disposing)
+        {
+            _image?.Dispose(); _image = null;
+            _overlay?.Dispose(); _overlay = null;
+            _native?.Dispose(); _native = null;
+            _calibration = null;
+            PixelChanged = null;
+        }
         base.Dispose(disposing);
     }
 }

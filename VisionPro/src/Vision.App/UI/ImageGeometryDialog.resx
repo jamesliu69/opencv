@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="$this.Text" xml:space="preserve"><value>VisionPro | 工程影像幾何變換</value></data>
+  <data name="_warning.Text" xml:space="preserve"><value>獨立工程工具：每次由原始影像產生衍生影像，不修改原圖。幾何變換會改變尺寸／座標，原校正與 ROI 不可直接沿用；零填邊不是有效檢測區。畫面為 8-bit 顯示預覽，PNG 另存保留原生 8/16-bit。不得直接作為量產判定流程。</value></data>
+  <data name="_status.Text" xml:space="preserve"><value>請選擇原始影像。</value></data>
+  <data name="_sourceInfo.Text" xml:space="preserve"><value>未選擇原始影像</value></data>
+  <data name="_resultInfo.Text" xml:space="preserve"><value>尚無衍生影像</value></data>
+  <data name="_operationLabel.Text" xml:space="preserve"><value>操作</value></data>
+  <data name="_interpolationLabel.Text" xml:space="preserve"><value>插值方式</value></data>
+  <data name="_widthLabel.Text" xml:space="preserve"><value>輸出寬度</value></data>
+  <data name="_heightLabel.Text" xml:space="preserve"><value>輸出高度</value></data>
+  <data name="_xLabel.Text" xml:space="preserve"><value>裁切 X</value></data>
+  <data name="_yLabel.Text" xml:space="preserve"><value>裁切 Y</value></data>
+  <data name="_angleLabel.Text" xml:space="preserve"><value>旋轉角度 (°)</value></data>
+  <data name="_flipLabel.Text" xml:space="preserve"><value>翻轉方向</value></data>
+  <data name="_matrixLabel.Text" xml:space="preserve"><value>變換矩陣</value></data>
+  <data name="_select.Text" xml:space="preserve"><value>選取原始影像</value></data>
+  <data name="_apply.Text" xml:space="preserve"><value>預覽變換</value></data>
+  <data name="_save.Text" xml:space="preserve"><value>另存無損 PNG</value></data>
+  <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
+</root>

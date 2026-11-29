@@ -4,10 +4,17 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
-  <data name="_columnsLabel.Text" xml:space="preserve"><value>內角欄數</value></data>
-  <data name="_rowsLabel.Text" xml:space="preserve"><value>內角列數</value></data>
-  <data name="_squareLabel.Text" xml:space="preserve"><value>格長 (mm)</value></data>
-  <data name="_select.Text" xml:space="preserve"><value>選擇棋盤影像</value></data>
+  <data name="_boardKindLabel.Text" xml:space="preserve"><value>標準板種類</value></data>
+  <data name="BoardKind0" xml:space="preserve"><value>棋盤</value></data>
+  <data name="BoardKind1" xml:space="preserve"><value>對稱圓點陣列</value></data>
+  <data name="BoardKind2" xml:space="preserve"><value>非對稱圓點陣列</value></data>
+  <data name="BoardKind3" xml:space="preserve"><value>ChArUco</value></data>
+  <data name="_markerLabel.Text" xml:space="preserve"><value>Marker 邊長 (mm)</value></data>
+  <data name="_dictionaryLabel.Text" xml:space="preserve"><value>ArUco 字典</value></data>
+  <data name="_columnsLabel.Text" xml:space="preserve"><value>特徵點欄數</value></data>
+  <data name="_rowsLabel.Text" xml:space="preserve"><value>特徵點列數</value></data>
+  <data name="_squareLabel.Text" xml:space="preserve"><value>格距 (mm)</value></data>
+  <data name="_select.Text" xml:space="preserve"><value>選擇校正板影像</value></data>
   <data name="_solve.Text" xml:space="preserve"><value>偵測並求解</value></data>
   <data name="_stop.Text" xml:space="preserve"><value>取消作業</value></data>
   <data name="_nameLabel.Text" xml:space="preserve"><value>校正名稱</value></data>
@@ -18,8 +25,10 @@
   <data name="_corners.Text" xml:space="preserve"><value>顯示選定影像角點</value></data>
   <data name="_versionLabel.Text" xml:space="preserve"><value>已發布版本</value></data>
   <data name="_preview.Text" xml:space="preserve"><value>去畸變預覽</value></data>
-  <data name="_status.Text" xml:space="preserve"><value>選擇至少五張不同視角的 8-bit 棋盤影像。</value></data>
+  <data name="_status.Text" xml:space="preserve"><value>選擇至少五張不同視角的 8-bit 校正板影像。</value></data>
   <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
-  <data name="_hint.Text" xml:space="preserve"><value>棋盤格長使用 mm；影像須同尺寸、8-bit。重投影 RMS 是像素誤差，不能直接作為實物精度。</value></data>
-  <data name="$this.Text" xml:space="preserve"><value>VisionPro | 離線棋盤校正</value></data>
+  <data name="_apply.Text" xml:space="preserve"><value>套用至目前 Recipe</value></data>
+  <data name="_detach.Text" xml:space="preserve"><value>解除 Recipe 校正</value></data>
+  <data name="_hint.Text" xml:space="preserve"><value>棋盤／ChArUco 填內角數（ChArUco 格數為內角數 +1）；圓點填中心數，黑點白底。非對稱圓點格距 d：同列 2d、相鄰列 y 間距 d。ChArUco 使用 OpenCV 4.6+ 版型，需完整板。影像須同尺寸 8-bit；RMS 不等於實物精度。</value></data>
+  <data name="$this.Text" xml:space="preserve"><value>VisionPro | 離線相機校正</value></data>
 </root>

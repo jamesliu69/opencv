@@ -4,13 +4,15 @@ Windows x64 WinForms，.NET 10 LTS，原生 C++ OpenCV ABI 2，P/Invoke/SafeHand
 
 ## 現行原始碼能力（ABI 2）
 
-- 工程設定、離線生產、History，固定 Designer 控件、F11/Esc、矩形 ROI、快速設定精靈；亮/暗區、GoldenDifference、ImageQuality、QR、TemplateLocation、Caliper 七種工具。
+- 工程設定、離線生產、History／Quality，固定 Designer 控件、F11/Esc、快速設定精靈；矩形及八種幾何 ROI（幾何遮罩限亮／暗／基準差異工具）、Undo/Redo、線性／DAG 條件分支與有界平行、逐步預覽。原始 DN、放大鏡、十字準線、座標及疊圖。
+- AOI：亮／暗區、GoldenDifference、品質、Blob 與輪廓、模板角度／尺度定位、ORB/SIFT、Caliper、線／圓／橢圓擬合、Lab 色差、環形內外徑、雙邊緣線段、平面輪廓面積、QR、工業條碼、OCR/OCV、原生前處理。獨立影像幾何變換不會直接改變正式檢測座標。
+- AI：本機 ONNX Runtime CPU 分類、物件偵測、語意分割、異常檢測；模型版本及資源雜湊鎖定，獨立真值評估（分類/異常混淆統計、AP50/mAP50、mIoU）；詳 [AI 空間評估](docs/user/AI_SPATIAL_EVALUATION.md)。不代表實際客戶精度或已完成訓練。
 - FileImageSource / FolderReplayImageSource：單檔與有限資料夾重播，實際 native 解碼 metadata（CameraId、FrameId、TriggerId、RequestId、時間、像素格式、尺寸、stride）；保留原始編碼影像，顯示與演算法分離。
 - 單工件 Runtime；暫停在工件邊界，停止/取消/逾時不假 OK；必要結果持久化失敗進入 Faulted，健康檢查後受控復原。原生呼叫不是硬即時可中斷。
-- Recipe XML/XSD、不可變發布版本、SHA-256、匯入/匯出及還原草稿。棋盤相機內參校正、角點/RMS、版本、有效期與同尺寸 8-bit 去畸變預覽；尚未把校正綁入正式量測座標及 Recipe 生產流程。
-- 本機 TCP JSON wire 與 XML request journal；Modbus TCP localhost 模擬核心與操作視窗（限定 MBAP、0x03/0x06/0x10、序號、ACK、重啟復原），不是實體 PLC driver。實際硬體及完整最新 UI 驗收待完成。
-- History 篩選、原圖/疊圖、CSV、ZIP 備份及還原至新目錄；品質報表視窗顯示日良率、NG Pareto、量測統計及能力/SPC Xbar-R 圖，並匯出六份 CSV。SPC/Cp/Cpk/Pp/Ppk 服務要求明確規格、合理分組及條件；尚未提供完整正式規格及分組設定 UI，缺條件時明示原因。
-- 分類 Serilog TXT rolling、Log 搜尋、本機 XML 帳號/角色/稽核及離線 P-256 簽章 XML 授權。
+- Recipe XML/XSD、不可變發布版本、SHA-256、草稿衝突防護、版本比較、自含資源 ZIP、還原草稿。取像尺寸/格式/邏輯相機限制、手動光源宣告。棋盤、ChArUco、圓點內參、去畸變及平面校正嵌入正式 Recipe；受校正凸包、效期、影像平面與標準件驗證約束。環形量測僅 px；實體 mm/mm² 限適用的平面線段／輪廓。
+- 本機 TCP JSON wire、Modbus TCP localhost 0x03/0x06/0x10、Serial 雙向模擬、MES 本機 HTTP 與持久 Outbox、序號、去重、ACK、重送及復原；不是現場設備驗收。單檔/資料夾相機模擬與 Windows 相機預覽程式能力，不自動連接實機。
+- History 精確版本、來源/疊圖、離線重檢、事件時間軸；結果及完整資料根 ZIP/SHA-256、獨立目錄還原、容量 gate、條件式自動備份。品質報表有日/時/週/月產量與良率、NG Pareto、Histogram、量測、SPC 規格與分組設定、Xbar-R、能力及 CSV；條件不足明示原因。
+- 分類 Serilog TXT rolling、搜尋、管理員預覽確認的分類 Log 保留、XML 帳號/角色/稽核及離線 P-256 簽章 XML 授權。預設永久保留，正式客戶政策需另行設定；不刪除未確認 MES 或受保護資料。
 
 ## 使用及建置
 
@@ -21,11 +23,10 @@ PowerShell（從產品根目錄執行）：
 ```powershell
 .\scripts\build.ps1 -Cycles 100
 .\scripts\test.ps1
-.\scripts\benchmark.ps1 -Cycles 10000
+.\scripts\benchmark.ps1 -Cycles 100 # 開發短測；10k 僅明確選擇時
 .\scripts\verify-ui.ps1
 # 明確選擇執行長測；先確認隔離資料磁碟容量。
-.\scripts\soak-test.ps1 -Seconds 28800
-.\scripts\soak-test.ps1 -Seconds 86400
+.\scripts\soak-test.ps1 -Seconds 60 # 選用短時間診斷
 $zip = .\scripts\publish.ps1
 .\scripts\installer.ps1 -PublishDirectory (Join-Path (Split-Path -Parent $zip) 'VisionPro')
 ```
@@ -34,8 +35,8 @@ $zip = .\scripts\publish.ps1
 
 ## 驗證狀態
 
-2026-11-29 的 **ABI 1 檔案儲存修正版** 10,000 次報告：`.build/evidence/final-10000-retry-verification.txt`，PASS=24、FAIL=0、persisted=10000、mismatched=0，489.526 s、mean 48.921 ms、p95 96.638 ms、p99 166.723 ms。64×64 PNG、兩工具、存原圖、無疊圖；初次 FAIL 報告 `final-10000-verification.txt` 保留。此證據不代表 ABI 2。最新 ABI 2 整體回歸/長測/商用發行均未確認通過。
+2026-11-29 ABI2 功能擴充工作樹短測：Native CTest 12/12（`.build/composite-native/ctest.log`）、Release 0 warning/0 error（`.build/evidence/feature-expansion-build-14.txt`）、Managed 64/0、100 筆 persisted/0 mismatch（`feature-expansion-regression-11.txt`）、UI smoke 54 PASS、96 DPI（`feature-expansion-ui-08.txt`）。後續程式變更須重跑；實際版本及限制以 [測試矩陣](docs/qa/TEST_MATRIX.md) 為準。
 
-ABI 2 整合短回歸 `.build/evidence/abi2-journal-retry.txt`：29 PASS、0 FAIL、100 次保存、0 錯配；先前 TCP journal File.Replace 鎖定失敗已修復，保留 `.build/evidence/abi2-full-regression.txt` 原始失敗報告。UI 版面修正版 `.build/evidence/abi2-ui-layout-fix.txt`：23 項 PASS，DPI=96，包含批次暫停/繼續及真實資料顯示。發行時以該發行目錄內 `verification.txt` 與 `ctest.xml` 為精確版本證據。
+歷史 ABI1 檔案儲存修正版 10k：`.build/evidence/final-10000-retry-verification.txt` 24/0、10000 persisted、0 mismatch；初次 FAIL 保留。較早 ABI2 commit b48fa91e 的兩輪 10k、self-contained 與 unsigned DEVELOPMENT installer 編譯亦有原始證據；均非當前擴充版的發行證據。歷史 TCP journal File.Replace 失敗已修正並保留原報告。詳 [效能報告](docs/qa/BENCHMARK.md)；發行以該版本自身報告為準。
 
-未驗收：8h/24h、百萬筆、實體相機/PLC/MES、標準件與客戶樣本、乾淨 Windows、實際 Visual Studio Designer、多螢幕 DPI、10 分鐘真實新手操作、商業授權/簽章/商標。參見 [Roadmap](ROADMAP.md)、[測試矩陣](docs/qa/TEST_MATRIX.md) 與 [效能報告](docs/qa/BENCHMARK.md)。
+未驗收：百萬筆、實體相機/PLC/MES、標準件與客戶樣本、乾淨 Windows、實際 Visual Studio Designer、多螢幕 DPI、10 分鐘真實新手操作、商業授權/簽章/商標。參見 [Roadmap](ROADMAP.md)、[測試矩陣](docs/qa/TEST_MATRIX.md) 與 [效能報告](docs/qa/BENCHMARK.md)。

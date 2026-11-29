@@ -1,0 +1,208 @@
+#nullable enable
+using System.ComponentModel;
+
+namespace VisionPro;
+
+partial class ArtifactRetentionDialog
+{
+    private IContainer? components;
+    private Label _header = null!;
+    private Label _summary = null!;
+    private Label _okLabel = null!;
+    private NumericUpDown _okDays = null!;
+    private Label _ngLabel = null!;
+    private NumericUpDown _ngDays = null!;
+    private Label _inspectionLabel = null!;
+    private NumericUpDown _inspectionDays = null!;
+    private Label _measurementLabel = null!;
+    private NumericUpDown _measurementDays = null!;
+    private Button _suggested = null!;
+    private Button _forever = null!;
+    private Button _save = null!;
+    private Button _previewButton = null!;
+    private Button _archive = null!;
+    private Button _close = null!;
+    private DataGridView _grid = null!;
+    private DataGridViewTextBoxColumn _actionCol = null!;
+    private DataGridViewTextBoxColumn _pathCol = null!;
+    private DataGridViewTextBoxColumn _stateCol = null!;
+    private DataGridViewTextBoxColumn _bytesCol = null!;
+    private DataGridViewTextBoxColumn _reasonCol = null!;
+    private System.Windows.Forms.Timer _authorizationTimer = null!;
+
+    private void InitializeComponent()
+    {
+        components = new Container();
+        var resources = new ComponentResourceManager(typeof(ArtifactRetentionDialog));
+        _header = new Label();
+        _summary = new Label();
+        _okLabel = new Label();
+        _okDays = new NumericUpDown();
+        ((ISupportInitialize)_okDays).BeginInit();
+        _ngLabel = new Label();
+        _ngDays = new NumericUpDown();
+        ((ISupportInitialize)_ngDays).BeginInit();
+        _inspectionLabel = new Label();
+        _inspectionDays = new NumericUpDown();
+        ((ISupportInitialize)_inspectionDays).BeginInit();
+        _measurementLabel = new Label();
+        _measurementDays = new NumericUpDown();
+        ((ISupportInitialize)_measurementDays).BeginInit();
+        _suggested = new Button();
+        _forever = new Button();
+        _save = new Button();
+        _previewButton = new Button();
+        _archive = new Button();
+        _close = new Button();
+        _grid = new DataGridView();
+        ((ISupportInitialize)_grid).BeginInit();
+        _authorizationTimer = new System.Windows.Forms.Timer(components);
+        _actionCol = new DataGridViewTextBoxColumn();
+        _pathCol = new DataGridViewTextBoxColumn();
+        _stateCol = new DataGridViewTextBoxColumn();
+        _bytesCol = new DataGridViewTextBoxColumn();
+        _reasonCol = new DataGridViewTextBoxColumn();
+        SuspendLayout();
+        _header.Name = "_header";
+        _header.Location = new Point(20, 15);
+        _header.Size = new Size(1050, 75);
+        _header.Text = resources.GetString("_header.Text");
+        _okLabel.Name = "_okLabel";
+        _okLabel.Location = new Point(20, 94);
+        _okLabel.Size = new Size(220, 25);
+        _okLabel.Text = resources.GetString("_okLabel.Text");
+        _okDays.Name = "_okDays";
+        _okDays.Location = new Point(245, 94);
+        _okDays.Size = new Size(140, 28);
+        _okDays.Minimum = 0;
+        _okDays.Maximum = RetentionPolicy.MaximumDays;
+        _okDays.ThousandsSeparator = true;
+        _okDays.ValueChanged += PolicyChanged;
+        _ngLabel.Name = "_ngLabel";
+        _ngLabel.Location = new Point(420, 94);
+        _ngLabel.Size = new Size(220, 25);
+        _ngLabel.Text = resources.GetString("_ngLabel.Text");
+        _ngDays.Name = "_ngDays";
+        _ngDays.Location = new Point(645, 94);
+        _ngDays.Size = new Size(140, 28);
+        _ngDays.Minimum = 0;
+        _ngDays.Maximum = RetentionPolicy.MaximumDays;
+        _ngDays.ThousandsSeparator = true;
+        _ngDays.ValueChanged += PolicyChanged;
+        _inspectionLabel.Name = "_inspectionLabel";
+        _inspectionLabel.Location = new Point(20, 154);
+        _inspectionLabel.Size = new Size(220, 25);
+        _inspectionLabel.Text = resources.GetString("_inspectionLabel.Text");
+        _inspectionDays.Name = "_inspectionDays";
+        _inspectionDays.Location = new Point(245, 154);
+        _inspectionDays.Size = new Size(140, 28);
+        _inspectionDays.Minimum = 0;
+        _inspectionDays.Maximum = RetentionPolicy.MaximumDays;
+        _inspectionDays.ThousandsSeparator = true;
+        _inspectionDays.ValueChanged += PolicyChanged;
+        _measurementLabel.Name = "_measurementLabel";
+        _measurementLabel.Location = new Point(420, 154);
+        _measurementLabel.Size = new Size(220, 25);
+        _measurementLabel.Text = resources.GetString("_measurementLabel.Text");
+        _measurementDays.Name = "_measurementDays";
+        _measurementDays.Location = new Point(645, 154);
+        _measurementDays.Size = new Size(140, 28);
+        _measurementDays.Minimum = 0;
+        _measurementDays.Maximum = RetentionPolicy.MaximumDays;
+        _measurementDays.ThousandsSeparator = true;
+        _measurementDays.ValueChanged += PolicyChanged;
+        _suggested.Name = "_suggested";
+        _suggested.Location = new Point(20, 230);
+        _suggested.Size = new Size(120, 34);
+        _suggested.Text = resources.GetString("_suggested.Text");
+        _suggested.Click += SuggestedClicked;
+        _forever.Name = "_forever";
+        _forever.Location = new Point(150, 230);
+        _forever.Size = new Size(110, 34);
+        _forever.Text = resources.GetString("_forever.Text");
+        _forever.Click += ForeverClicked;
+        _save.Name = "_save";
+        _save.Location = new Point(270, 230);
+        _save.Size = new Size(110, 34);
+        _save.Text = resources.GetString("_save.Text");
+        _save.Click += SaveClicked;
+        _previewButton.Name = "_previewButton";
+        _previewButton.Location = new Point(390, 230);
+        _previewButton.Size = new Size(110, 34);
+        _previewButton.Text = resources.GetString("_previewButton.Text");
+        _previewButton.Click += PreviewClicked;
+        _archive.Name = "_archive";
+        _archive.Location = new Point(510, 230);
+        _archive.Size = new Size(110, 34);
+        _archive.Text = resources.GetString("_archive.Text");
+        _archive.Click += ArchiveClicked;
+        _close.Name = "_close";
+        _close.Location = new Point(630, 230);
+        _close.Size = new Size(100, 34);
+        _close.Text = resources.GetString("_close.Text");
+        _close.Click += CloseClicked;
+        _summary.Name = "_summary";
+        _summary.Location = new Point(20, 274);
+        _summary.Size = new Size(1050, 44);
+        _summary.Text = resources.GetString("_summary.Text");
+        _summary.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        _grid.Name = "_grid";
+        _grid.Location = new Point(20, 322);
+        _grid.Size = new Size(1050, 330);
+        _grid.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+        _grid.VirtualMode = true;
+        _grid.ReadOnly = true;
+        _grid.AllowUserToAddRows = false;
+        _grid.AllowUserToDeleteRows = false;
+        _grid.RowHeadersVisible = false;
+        _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+        _grid.CellValueNeeded += CellValueNeeded;
+        _actionCol.Name = "_actionCol";
+        _actionCol.HeaderText = resources.GetString("_actionCol.HeaderText");
+        _actionCol.Width = 90;
+        _actionCol.SortMode = DataGridViewColumnSortMode.NotSortable;
+        _pathCol.Name = "_pathCol";
+        _pathCol.HeaderText = resources.GetString("_pathCol.HeaderText");
+        _pathCol.Width = 470;
+        _pathCol.SortMode = DataGridViewColumnSortMode.NotSortable;
+        _stateCol.Name = "_stateCol";
+        _stateCol.HeaderText = resources.GetString("_stateCol.HeaderText");
+        _stateCol.Width = 140;
+        _stateCol.SortMode = DataGridViewColumnSortMode.NotSortable;
+        _bytesCol.Name = "_bytesCol";
+        _bytesCol.HeaderText = resources.GetString("_bytesCol.HeaderText");
+        _bytesCol.Width = 110;
+        _bytesCol.SortMode = DataGridViewColumnSortMode.NotSortable;
+        _reasonCol.Name = "_reasonCol";
+        _reasonCol.HeaderText = resources.GetString("_reasonCol.HeaderText");
+        _reasonCol.Width = 270;
+        _reasonCol.SortMode = DataGridViewColumnSortMode.NotSortable;
+        _grid.Columns.AddRange(_actionCol, _pathCol, _stateCol, _bytesCol, _reasonCol);
+        _authorizationTimer.Interval = 1000;
+        _authorizationTimer.Tick += AuthorizationTick;
+        Controls.AddRange([_header, _summary, _grid,
+            _okLabel, _okDays,
+            _ngLabel, _ngDays,
+            _inspectionLabel, _inspectionDays,
+            _measurementLabel, _measurementDays,
+            _suggested, _forever, _save, _previewButton, _archive, _close]);
+        AutoScaleMode = AutoScaleMode.Font;
+        ClientSize = new Size(1090, 672);
+        MinimumSize = new Size(920, 600);
+        StartPosition = FormStartPosition.CenterParent;
+        Text = resources.GetString("$this.Text");
+        ((ISupportInitialize)_okDays).EndInit();
+        ((ISupportInitialize)_ngDays).EndInit();
+        ((ISupportInitialize)_inspectionDays).EndInit();
+        ((ISupportInitialize)_measurementDays).EndInit();
+        ((ISupportInitialize)_grid).EndInit();
+        ResumeLayout(false);
+        PerformLayout();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) components?.Dispose();
+        base.Dispose(disposing);
+    }
+}

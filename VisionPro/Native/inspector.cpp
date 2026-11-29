@@ -1,6 +1,8 @@
 #include "inspector.h"
+#include "roi_mask.h"
 #include "bridge_support.h"
 #include <opencv2/imgcodecs.hpp>
+#include <opencv2/geometry.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -117,21 +119,61 @@ cv::Mat difference(const cv::Mat& reference, const cv::Mat& candidate) {
     return values;
 }
 
-void segment(Result& out, const cv::Mat& values, const cv::Rect& roi, const VpOptions& p) {
+// Domain-relative morphology: each unit 3x3 step is constrained to valid pixels.
+// Erosion treats invalid neighbors as neutral and dilation as background; neither
+// may carry foreground through an excluded strip, even with a large kernel.
+void masked_morphology(cv::Mat& foreground,const cv::Mat& domain,const VpOptions& p) {
+    const cv::Mat kernel=cv::getStructuringElement(cv::MORPH_RECT,{3,3});
+    cv::Mat outside;
+    cv::bitwise_not(domain,outside);
+    const auto stage=[&](bool erosion) {
+        for (int i=0;i<(p.kernel_size-1)/2;++i) {
+            if (erosion) {
+                cv::bitwise_or(foreground,outside,foreground);
+                cv::erode(foreground,foreground,kernel,{-1,-1},1,
+                    cv::BORDER_CONSTANT|cv::BORDER_ISOLATED,cv::Scalar(255));
+            } else {
+                cv::dilate(foreground,foreground,kernel,{-1,-1},1,
+                    cv::BORDER_CONSTANT|cv::BORDER_ISOLATED,cv::Scalar(0));
+            }
+            cv::bitwise_and(foreground,domain,foreground);
+        }
+    };
+    stage(p.morphology==1);
+    stage(p.morphology==2);
+}
+
+void segment(Result& out, const cv::Mat& values, const cv::Rect& roi, const VpOptions& p,
+    const cv::Mat& domain={}, cv::Mat* accepted=nullptr) {
     cv::Mat mask;
     cv::compare(values, cv::Scalar(p.threshold), mask, p.kind == 1 ? cv::CMP_LE : cv::CMP_GT);
+    if (!domain.empty()) cv::bitwise_and(mask,domain,mask);
     if (p.morphology != 0) {
-        const cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(p.kernel_size, p.kernel_size));
-        cv::morphologyEx(mask, mask, p.morphology == 1 ? cv::MORPH_OPEN : cv::MORPH_CLOSE, kernel);
+        if (!domain.empty()) masked_morphology(mask,domain,p);
+        else {
+            const cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(p.kernel_size, p.kernel_size));
+            cv::morphologyEx(mask, mask, p.morphology == 1 ? cv::MORPH_OPEN : cv::MORPH_CLOSE, kernel);
+        }
     }
     cv::Mat labels, stats, centers;
     const int count = cv::connectedComponentsWithStats(mask, labels, stats, centers, 8);
+    std::vector<unsigned char> keep;
+    if (accepted) keep.resize(static_cast<size_t>(count),0);
     for (int i = 1; i < count; ++i) {
         const int area = stats.at<int>(i, cv::CC_STAT_AREA);
         if (area < p.min_area) continue;
+        if (accepted) keep[i]=255;
         out.findings.push_back({roi.x + stats.at<int>(i, cv::CC_STAT_LEFT),
             roi.y + stats.at<int>(i, cv::CC_STAT_TOP), stats.at<int>(i, cv::CC_STAT_WIDTH),
             stats.at<int>(i, cv::CC_STAT_HEIGHT), area});
+    }
+    if (accepted) {
+        accepted->create(labels.size(),CV_8U);
+        for (int y=0;y<labels.rows;++y) {
+            const auto* ids=labels.ptr<int>(y);
+            auto* dst=accepted->ptr<unsigned char>(y);
+            for (int x=0;x<labels.cols;++x) dst[x]=keep[ids[x]];
+        }
     }
     std::sort(out.findings.begin(), out.findings.end(), [](const VpFinding& a, const VpFinding& b) {
         return std::tie(a.y, a.x, a.height, a.width, a.area) < std::tie(b.y, b.x, b.height, b.width, b.area);
@@ -213,16 +255,29 @@ int vp_preview(const void* handle, unsigned char* output, int length, int stride
     });
 }
 
-int vp_inspect(const void* candidate_handle, const void* reference_handle, const VpOptions* options,
-    const VpRect* roi, int render, void** output) {
-    return vw::guard([&] {
+namespace {
+void inspect_impl(const void* candidate_handle, const void* reference_handle, const VpOptions* options,
+    const VpRect* roi, const void* mask_handle, int render, void** output) {
         require(output != nullptr, "Missing result output.");
         *output = nullptr;
         require(options && (render == 0 || render == 1), "Invalid inspection arguments.");
         const auto& candidate = image(candidate_handle);
         const auto& p = *options;
         validate_options(p, candidate.depth());
-        const cv::Rect zone = region(roi, candidate.size());
+        cv::Rect zone = region(roi, candidate.size());
+        cv::Mat domain;
+        if (mask_handle) {
+            const auto& mask=image(mask_handle);
+            require(!roi && p.alignment==0,"Masked inspection requires fixed coordinates.");
+            require(mask.size()==candidate.size() && mask.type()==CV_8UC1,
+                "ROI mask must be same-size Mono8.");
+            cv::Mat invalid;
+            cv::inRange(mask,cv::Scalar(1),cv::Scalar(254),invalid);
+            require(cv::countNonZero(invalid)==0 && cv::countNonZero(mask)>0,
+                "ROI mask must be binary and nonempty.");
+            zone=cv::boundingRect(mask);
+            domain=mask(zone);
+        }
         auto out = std::make_unique<Result>();
         cv::Mat values;
         cv::Point shift;
@@ -241,7 +296,9 @@ int vp_inspect(const void* candidate_handle, const void* reference_handle, const
             out->note = p.kind == 0 ? "Bright segmentation" : "Dark segmentation";
             values = vw::gray(candidate(zone));
         }
-        segment(*out, values, zone, p);
+        cv::Mat accepted;
+        segment(*out, values, zone, p, domain, render && !domain.empty() ? &accepted : nullptr);
+        if (!domain.empty()) out->note += "; masked ROI";
         if (render) {
             if (shift.x || shift.y) {
                 // Invalid overlap is visibly black, never filled from the golden image.
@@ -251,11 +308,33 @@ int vp_inspect(const void* candidate_handle, const void* reference_handle, const
                 out->overlay = cv::Mat::zeros(candidate.size(), CV_8UC3);
                 preview(candidate(moving)).copyTo(out->overlay(overlap));
             } else out->overlay = preview(candidate).clone();
-            cv::rectangle(out->overlay, zone, cv::Scalar(0, 255, 255), 1);
-            for (const auto& item : out->findings)
-                cv::rectangle(out->overlay, cv::Rect(item.x, item.y, item.width, item.height), cv::Scalar(0, 0, 255), 1);
+            if (!domain.empty()) {
+                std::vector<std::vector<cv::Point>> contours;
+                cv::findContours(domain,contours,cv::RETR_LIST,cv::CHAIN_APPROX_SIMPLE,zone.tl());
+                cv::drawContours(out->overlay,contours,-1,cv::Scalar(0,255,255),1);
+                cv::findContours(accepted,contours,cv::RETR_LIST,cv::CHAIN_APPROX_SIMPLE,zone.tl());
+                cv::drawContours(out->overlay,contours,-1,cv::Scalar(0,0,255),1);
+            } else {
+                cv::rectangle(out->overlay, zone, cv::Scalar(0, 255, 255), 1);
+                for (const auto& item : out->findings)
+                    cv::rectangle(out->overlay, cv::Rect(item.x, item.y, item.width, item.height), cv::Scalar(0, 0, 255), 1);
+            }
         }
         *output = out.release();
+}
+}
+
+int vp_inspect(const void* candidate_handle, const void* reference_handle, const VpOptions* options,
+    const VpRect* roi, int render, void** output) {
+    return vw::guard([&] { inspect_impl(candidate_handle,reference_handle,options,roi,nullptr,render,output); });
+}
+
+int vp_inspect_masked(const void* candidate_handle,const void* reference_handle,const VpOptions* options,
+    const void* mask,int render,void** output) {
+    return vw::guard([&] {
+        require(output,"Missing result output."); *output=nullptr;
+        require(mask,"Missing ROI mask.");
+        inspect_impl(candidate_handle,reference_handle,options,nullptr,mask,render,output);
     });
 }
 

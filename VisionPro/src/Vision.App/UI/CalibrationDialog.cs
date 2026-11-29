@@ -13,19 +13,60 @@ internal sealed partial class CalibrationDialog : Form
     private CancellationTokenSource? _operation;
     private bool _closeRequested;
     private bool _refreshing;
+    private readonly bool _allowRecipeBinding;
+    internal CalibrationVersion? RecipeCalibration { get; private set; }
     private sealed record Choice(CalibrationVersion Value)
     {
         public override string ToString() => $"{Value.Name} / v{Value.Version} / {Value.CreatedUtc.ToLocalTime():yyyy-MM-dd} " +
             (DateTimeOffset.UtcNow >= Value.ExpiresUtc ? "[已過期]" : "");
     }
 
-    internal CalibrationDialog(string dataRoot, string actor, Func<bool>? authorized = null)
+    internal CalibrationDialog(string dataRoot, string actor, Func<bool>? authorized = null,
+        bool allowRecipeBinding = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(actor);
         _repository = new CalibrationRepository(Path.Combine(dataRoot, "Calibration"));
         _actor = actor;
         _authorized = authorized ?? (() => true);
+        _allowRecipeBinding = allowRecipeBinding;
         InitializeComponent();
+        var resources = new System.ComponentModel.ComponentResourceManager(typeof(CalibrationDialog));
+        for (int i = 0; i < 4; i++)
+            _boardKind.Items.Add(resources.GetString($"BoardKind{i}") ?? throw new InvalidDataException("缺少校正板資源。"));
+        for (int i = 0; i < 16; i++)
+            _dictionary.Items.Add(DictionaryName(i));
+        _boardKind.SelectedIndex = 0;
+        _dictionary.SelectedIndex = 0;
+        _boardKind.SelectedIndexChanged += (_, _) => InvalidateFit();
+        _marker.ValueChanged += (_, _) => InvalidateFit();
+        _dictionary.SelectedIndexChanged += (_, _) => InvalidateFit();
+        _apply.Visible = _detach.Visible = allowRecipeBinding;
+        _apply.Click += async (_, _) =>
+        {
+            if (SelectedVersion is not { } selected) return;
+            CalibrationVersion? chosen = null;
+            await RunAsync(async (token, _) =>
+            {
+                var verified = await Task.Run(() => _repository.Load(selected.Id, selected.Version), token);
+                token.ThrowIfCancellationRequested();
+                var now = DateTimeOffset.UtcNow;
+                if (now < verified.CreatedUtc || now >= verified.ExpiresUtc)
+                    throw new InvalidOperationException("所選校正尚未生效或已過期。");
+                if (!_authorized()) throw new UnauthorizedAccessException("校正權限已失效。");
+                chosen = verified;
+            });
+            if (chosen is not null && !IsDisposed && !_closeRequested)
+            {
+                RecipeCalibration = chosen;
+                DialogResult = DialogResult.OK;
+            }
+        };
+        _detach.Click += (_, _) =>
+        {
+            if (!_authorized()) { SetStatus("校正操作權限已失效。", true); return; }
+            RecipeCalibration = null;
+            DialogResult = DialogResult.OK;
+        };
         _select.Click += (_, _) => SelectFiles();
         _solve.Click += async (_, _) => await SolveAsync();
         _publish.Click += async (_, _) => await PublishAsync();
@@ -59,7 +100,7 @@ internal sealed partial class CalibrationDialog : Form
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         if (dialog.FileNames.Length is < 5 or > NativeCalibration.MaximumViews)
         {
-            SetStatus("請選擇 5–100 張棋盤影像。", true);
+            SetStatus("請選擇 5–100 張校正板影像。", true);
             return;
         }
         _paths = dialog.FileNames;
@@ -82,10 +123,14 @@ internal sealed partial class CalibrationDialog : Form
         InvalidateFit();
         int cols = (int)_columns.Value, rows = (int)_rows.Value;
         double square = (double)_square.Value;
+        var kind = (CalibrationBoardKind)_boardKind.SelectedIndex;
+        double marker = kind == CalibrationBoardKind.Charuco ? (double)_marker.Value : 0;
+        int dictionary = kind == CalibrationBoardKind.Charuco ? _dictionary.SelectedIndex : -1;
         string[] paths = _paths.ToArray();
         await RunAsync(async (token, progress) =>
         {
-            var fit = await Task.Run(() => NativeCalibration.SolveFiles(paths, cols, rows, square, token, progress), token);
+            var fit = await Task.Run(() => NativeCalibration.SolveFiles(paths, cols, rows, square,
+                kind, marker, dictionary, token, progress), token);
             token.ThrowIfCancellationRequested();
             _fit = fit;
             _files.Rows.Clear();
@@ -208,8 +253,17 @@ internal sealed partial class CalibrationDialog : Form
         UpdateControls();
     }
 
+    private static string DictionaryName(int dictionary)
+    {
+        int bits = 4 + dictionary / 4;
+        int[] counts = [50, 100, 250, 1000];
+        return $"DICT_{bits}X{bits}_{counts[dictionary % 4]}";
+    }
+
     private static string Describe(CalibrationModel model) =>
-        $"{model.Width} × {model.Height} / 內角 {model.Columns} × {model.Rows} / 格長 {model.SquareMillimeters:G} mm\r\n" +
+        $"{model.Width} × {model.Height} / {model.BoardKind} / 特徵點 {model.Columns} × {model.Rows} / 格距 {model.SquareMillimeters:G} mm\r\n" +
+        (model.BoardKind == CalibrationBoardKind.Charuco ?
+            $"ChArUco 格數 {model.Columns + 1} × {model.Rows + 1} / marker {model.MarkerMillimeters:G} mm / {DictionaryName(model.Dictionary)}\r\n" : "") +
         $"整體 RMS：{model.Rms:F4} px / 最大逐張 RMS：{model.ViewErrors.Max():F4} px\r\n" +
         $"fx={model.Matrix[0]:F3}, fy={model.Matrix[4]:F3}, cx={model.Matrix[2]:F3}, cy={model.Matrix[5]:F3}\r\n" +
         "畸變 k1,k2,p1,p2,k3：" + string.Join(", ", model.Distortion.Select(d => d.ToString("G6", CultureInfo.InvariantCulture)));
@@ -250,10 +304,15 @@ internal sealed partial class CalibrationDialog : Form
         bool idle = _operation is null;
         _select.Enabled = _columns.Enabled = _rows.Enabled = _square.Enabled = _name.Enabled =
             _days.Enabled = _rmsLimit.Enabled = _versions.Enabled = _newVersion.Enabled = idle;
+        _boardKind.Enabled = idle;
+        bool charuco = _boardKind.SelectedIndex == (int)CalibrationBoardKind.Charuco;
+        _marker.Enabled = _dictionary.Enabled = idle && charuco;
         _solve.Enabled = idle && _paths.Length >= 5;
         _publish.Enabled = idle && _fit is not null;
         _corners.Enabled = idle && _fit is not null && _files.CurrentRow is not null;
         _preview.Enabled = idle && SelectedVersion is not null;
+        _apply.Enabled = _allowRecipeBinding && idle && SelectedVersion is not null;
+        _detach.Enabled = _allowRecipeBinding && idle;
         _stop.Enabled = !idle;
     }
 

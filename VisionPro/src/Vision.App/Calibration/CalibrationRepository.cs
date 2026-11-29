@@ -111,7 +111,7 @@ internal sealed class CalibrationRepository
     private string PathFor(Guid id, int version) => Path.Combine(_root, id.ToString("N"),
         version.ToString("D8", CultureInfo.InvariantCulture) + ".xml");
 
-    private static void Validate(CalibrationVersion value)
+    internal static void Validate(CalibrationVersion value)
     {
         NativeCalibration.Validate(value.Model);
         if (value.Id == Guid.Empty || value.Version <= 0 ||
@@ -140,7 +140,7 @@ internal sealed class CalibrationRepository
     private static XElement Number(string name, double value) => new(name, value.ToString("R", CultureInfo.InvariantCulture));
     private static XElement Values(string name, double[] values) => new(name, values.Select(x => Number("Value", x)));
 
-    private static XElement Payload(CalibrationVersion value) => new("Payload",
+    internal static XElement Payload(CalibrationVersion value) => new("Payload",
         new XAttribute("format", 1), new XElement("Id", value.Id.ToString("N")),
         new XElement("Version", value.Version), new XElement("Name", value.Name),
         new XElement("Actor", value.Actor),
@@ -149,12 +149,15 @@ internal sealed class CalibrationRepository
         new XElement("Width", value.Model.Width), new XElement("Height", value.Model.Height),
         new XElement("Columns", value.Model.Columns), new XElement("Rows", value.Model.Rows),
         Number("SquareMillimeters", value.Model.SquareMillimeters),
+        value.Model.BoardKind == CalibrationBoardKind.Chessboard ? null : new XElement("Board",
+            new XElement("Kind", value.Model.BoardKind), Number("MarkerMillimeters", value.Model.MarkerMillimeters),
+            new XElement("Dictionary", value.Model.Dictionary)),
         Values("CameraMatrix", value.Model.Matrix), Values("Distortion", value.Model.Distortion),
         Number("RmsPx", value.Model.Rms),
         new XElement("Samples", value.Samples.Select(x => new XElement("Sample",
             new XElement("FileName", x.FileName), new XElement("Sha256", x.Sha256), Number("ErrorPx", x.ErrorPx)))));
 
-    private static CalibrationVersion Parse(XElement payload)
+    internal static CalibrationVersion Parse(XElement payload)
     {
         string Get(XElement node, string key) => (string?)node.Element(key) ?? throw new InvalidDataException("缺少校正欄位：" + key);
         int Int(string key) => int.Parse(Get(payload, key), NumberStyles.Integer, CultureInfo.InvariantCulture);
@@ -168,6 +171,17 @@ internal sealed class CalibrationRepository
         var model = new CalibrationModel(Int("Width"), Int("Height"), Int("Columns"), Int("Rows"),
             Double(payload, "SquareMillimeters"), Vector("CameraMatrix"), Vector("Distortion"),
             Double(payload, "RmsPx"), samples.Select(s => s.ErrorPx).ToArray());
+        if (payload.Element("Board") is { } board)
+        {
+            if (!Enum.TryParse<CalibrationBoardKind>(Get(board, "Kind"), false, out var kind) ||
+                kind == CalibrationBoardKind.Chessboard || !Enum.IsDefined(kind))
+                throw new InvalidDataException("校正板種類無效。");
+            model = model with
+            {
+                BoardKind = kind, MarkerMillimeters = Double(board, "MarkerMillimeters"),
+                Dictionary = int.Parse(Get(board, "Dictionary"), NumberStyles.Integer, CultureInfo.InvariantCulture)
+            };
+        }
         return new CalibrationVersion(Guid.ParseExact(Get(payload, "Id"), "N"), Int("Version"),
             Get(payload, "Name"), Get(payload, "Actor"), Date("CreatedUtc"), Date("ExpiresUtc"), model, samples);
     }

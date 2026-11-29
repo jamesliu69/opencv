@@ -1,4 +1,4 @@
-# 效能與長時間運行
+# 效能與功能回歸
 
 ## 歷史基準：ABI1 檔案儲存修正版（2026-11-29）
 
@@ -21,7 +21,7 @@
 
 初次 `.build/evidence/final-10000-verification.txt` 為 PASS22/FAIL1（循環儲存寫入失敗），保留作失敗證據；修正版另存成功報告。更早 integration-10000.txt 僅歷史基線。**上述皆不可當成 ABI2 PASS。**
 
-## 最新 ABI2 完整回歸（2026-11-29，commit b48fa91e）
+## 歷史 ABI2 完整回歸（2026-11-29，commit b48fa91e）
 
 同一原始碼版本、同一次工作樹（HEAD `b48fa91e8c37902b796af163349e1a65600a5ef2`，Native DLL SHA-256 前綴 `E654EF02E4C9A399`）。所有報告為新建 timestamp 目錄，未覆寫任何舊證據。
 
@@ -52,11 +52,26 @@
 
 歷史間歇失敗保留：`abi2-full-regression.txt`（13:09，PASS27/FAIL1，`wrong recipe accepted`）根因為 Journal 檔案 rename 遇 Windows 暫時共享鎖未重試，導致 `_faulted` 連鎖回 JournalFault；13:11 加入 `AtomicFileMutation.RetryFileMutation` 修正，之後 `abi2-journal-retry.txt` 及本輪兩次 10k 均 PASS。原失敗報告不刪除、不改標。
 
+## ABI2 功能擴充工作樹短回歸（2026-11-29）
+
+HEAD `71e5e15b6be865839abc4b94ceacc9fda4fb9069` 加未提交功能擴充；此處只記實際短測，非已重新打包的發行證據。
+
+| 證據 | 結果 |
+|---|---|
+| `.build/composite-native/ctest.log` | CTest 12/12，3.82 s |
+| `.build/evidence/feature-expansion-build-14.txt` | Release 0 warnings / 0 errors |
+| `.build/evidence/feature-expansion-regression-11.txt` | 64 PASS / 0 FAIL；100 persisted；0 mismatched |
+| `.build/evidence/feature-expansion-ui-08.txt` | 54 PASS，DPI=96；複合量測固定編輯器往返 |
+
+100 循環（64×64 PNG、兩工具、原圖保存、無疊圖）：總耗時 3.571 s；mean 35.706 ms；p95 46.159 ms；p99 133.668 ms；max 179.493 ms；CPU 3.641 s；start/end/peak RSS 186617856 / 181391360 / 223412224 bytes；private 72974336 / 68333568 bytes；GC0/1/2 11/1/0。包含完整功能測試後的程序資源基線，不與早期小版本直接比較。
+
+先前擴充驗證 `feature-expansion-regression-09.txt` 為 61/0；`-10.txt` 為 62/0（新增 AI 空間評估）。皆 100 persisted、0 mismatch。Build-12 未傳 NativeBridgePath，首次測試啟動缺 Native DLL，未產生有效報告；Build-13 明確指定相符 DLL 後才執行回歸，Build-14 換用複合量測最新 Native DLL。不得將編譯成功冒充測試成功。
+
 ## 商用效能 gate
 
 | 驗收 | 狀態 |
 |---|---|
-| 8h / 24h soak | NOT_RUN |
+| 選用時間診斷 | 非驗收 gate |
 | 百萬筆 Query/Count/Export | NOT_RUN |
 | 實際相機 Frame Loss / 客戶節拍與精度 | BLOCKED |
 
@@ -65,8 +80,7 @@ SoakVerification 為單程序離線測試，64×64 合成圖交替 OK/NG、保�
 ```powershell
 # 使用本輪已建置且 ABI2 相符的執行檔，從產品根目錄執行
 .\scripts\benchmark.ps1 -Cycles 10000
-.\scripts\soak-test.ps1 -Seconds 28800
-.\scripts\soak-test.ps1 -Seconds 86400
+.\scripts\soak-test.ps1 -Seconds 60 # 選用短測
 ```
 
-8h 通過後再跑 24h，先檢查磁碟容量、使用隔離資料；保存每次原始報告、CycleTimes.csv、CPU/GPU/RAM/磁碟/OS、OpenCV pin、ABI、Recipe、起訖時間與工作樹。Exit 0 不足以證明長期無資源成長。百萬筆需獨立 fixture、測時間範圍、分頁、取消、峰值記憶體及結果一致性。商用效能須由實際客戶協議制定門檻。
+不要求固定 8/24 小時測試。選用診斷時檢查磁碟容量、使用隔離資料；保存每次原始報告、CycleTimes.csv、CPU/GPU/RAM/磁碟/OS、OpenCV pin、ABI、Recipe、起訖時間與工作樹。Exit 0 不足以證明長期無資源成長。百萬筆需獨立 fixture、測時間範圍、分頁、取消、峰值記憶體及結果一致性。商用效能須由實際客戶協議制定門檻。

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="$this.Text" xml:space="preserve"><value>Log 保留政策與受控清理</value></data>
+  <data name="_header.Text" xml:space="preserve"><value>保留天數 0 表示永久保留。建議值須由管理員自行採用及儲存；任何政策都不會自動刪除。&#13;&#10;Audit TXT 為診斷記錄，正式 Users.xml 稽核永久保留。</value></data>
+  <data name="_summary.Text" xml:space="preserve"><value>請先儲存政策並預覽，清理前須明確確認。</value></data>
+  <data name="_applicationLabel.Text" xml:space="preserve"><value>Application Log 保留天數</value></data>
+  <data name="_inspectionLabel.Text" xml:space="preserve"><value>Inspection Log 保留天數</value></data>
+  <data name="_cameraLabel.Text" xml:space="preserve"><value>Camera Log 保留天數</value></data>
+  <data name="_communicationLabel.Text" xml:space="preserve"><value>Communication Log 保留天數</value></data>
+  <data name="_alarmLabel.Text" xml:space="preserve"><value>Alarm Log 保留天數</value></data>
+  <data name="_auditLabel.Text" xml:space="preserve"><value>Audit Log 保留天數</value></data>
+  <data name="_suggested.Text" xml:space="preserve"><value>套用建議值</value></data>
+  <data name="_forever.Text" xml:space="preserve"><value>全部永久</value></data>
+  <data name="_save.Text" xml:space="preserve"><value>儲存政策</value></data>
+  <data name="_previewButton.Text" xml:space="preserve"><value>重新預覽</value></data>
+  <data name="_purge.Text" xml:space="preserve"><value>確認清理</value></data>
+  <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
+  <data name="_stateCol.HeaderText" xml:space="preserve"><value>處置</value></data>
+  <data name="_categoryCol.HeaderText" xml:space="preserve"><value>分類</value></data>
+  <data name="_nameCol.HeaderText" xml:space="preserve"><value>檔名</value></data>
+  <data name="_dayCol.HeaderText" xml:space="preserve"><value>本機日期</value></data>
+  <data name="_bytesCol.HeaderText" xml:space="preserve"><value>位元組</value></data>
+  <data name="_reasonCol.HeaderText" xml:space="preserve"><value>原因</value></data>
+</root>

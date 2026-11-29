@@ -119,6 +119,18 @@ internal static class Verification
         Check("影像來源 ABI 2、有限重播、識別與取消", () => Require(ImageSourceVerification.Run() == 0, "取像來源測試失敗"));
         Check("Runtime 影像識別、重播、逾時及 CSV/XML 完整往返", () => FrameRuntimeVerification.Run(root));
         Check("棋盤校正、版本完整性、有效性與去畸變", () => CalibrationVerification.Run(root));
+        Check("對稱／非對稱圓點及 ChArUco 原生校正、配方及真值", () => CalibrationBoardsVerification.Run(root));
+        Check("進階原生 ABI2 與真值", AdvancedToolsVerification.Run);
+        Check("前處理原生 ABI2 真值", PreprocessingNativeVerification.Run);
+        Check("HSV/HLS/Lab/Luv 通道及原始 8/16-bit 直方圖真值", ColorHistogramVerification.Run);
+        Check("平面校正、獨立標準件及世界座標", () => PlanarCalibrationVerification.Run(root));
+        Check("ONNX 模型版本、真實分類、偵測與語意分割", AiVerification.Run);
+        Check("ONNX 獨立空間標註真值、AP50/mAP50、mIoU 及未知格", () => AiSpatialEvaluationVerification.Run(root));
+        Check("AI 獨立資料集真值標註、驗證及原子建立", () => AiSpatialAnnotationVerification.Run(root));
+        Check("進階工具、Recipe、Fixture、量測允收及持久化", () => AdvancedPipelineVerification.Run(root));
+        Check("複合量測原生真值、歧義與世界座標", CompositeMeasurementsVerification.Run);
+        Check("複合量測 Recipe、XML/XSD、Runtime、疊圖及結果真值", () => CompositePipelineVerification.Run(root));
+        Check("前處理、世界 mm 量測、AI 三種任務及 Recipe 持久化端到端", () => ExpandedPipelineVerification.Run(root));
         Check("Modbus TCP 本機真實封包、序號交握與重啟復原", () => ModbusVerification.Run(root));
         Check("多工具 OK/NG、原圖和疊圖追溯、工件與結果一對一", () =>
         {
@@ -319,12 +331,13 @@ internal static class Verification
         Check("配方可攜匯出/匯入、舊版本還原與雜湊防護", () =>
         {
             string file = Path.Combine(root, "transfer.vrecipe");
-            repo.ExportPublished(recipe.Id, 1, file);
-            var imported = repo.ImportDraft(file, "test-engineer");
+            var package = new RecipePackage(repo, new AiModelRepository(Path.Combine(root, "package-ai")));
+            package.ExportPublished(recipe.Id, 1, file, "test-engineer", _ => "本測試自行生成影像與配方，允許商用及再散布");
+            var imported = package.ImportDraft(file, "test-engineer", _ => true);
             Require(imported.Recipe.Id != recipe.Id && imported.Recipe.Version == 1 && !imported.IsPublished &&
                 imported.GoldenSample!.SequenceEqual(okBytes) && imported.Recipe.CreatedBy == "test-engineer",
                 "匯入不是具有獨立識別碼的草稿");
-            ExpectFailure(() => repo.ExportPublished(recipe.Id, 1, file), "匯出覆寫既有檔案");
+            ExpectFailure(() => package.ExportPublished(recipe.Id, 1, file, "test-engineer", _ => "本測試自行生成影像與配方，允許商用及再散布"), "匯出覆寫既有檔案");
             ExpectFailure(() => repo.RestoreDraft(recipe.Id, 1, "test-engineer"), "未確認覆寫草稿");
             var oldHash = repo.LoadPublished(recipe.Id, 2).Hash;
             var restored = repo.RestoreDraft(recipe.Id, 1, "test-engineer", true);
@@ -332,12 +345,41 @@ internal static class Verification
                 repo.LoadPublished(recipe.Id, 2).Hash == oldHash, "還原破壞已發佈版本");
             string damaged = Path.Combine(root, "damaged.vrecipe");
             File.WriteAllText(damaged, "<RecipeEnvelope sha256=\"invalid\" />");
-            ExpectFailure(() => repo.ImportDraft(damaged, "test-engineer"), "損壞匯入檔被接受");
+            ExpectFailure(() => package.ImportDraft(damaged, "test-engineer", _ => true), "損壞匯入檔被接受");
         });
+        Check("自含 AI 配方 ZIP、版本鎖定、真實推論及資源衝突防護", RecipePackageVerification.Run);
+        Check("配方複製、草稿衝突、發佈者、版本差異與還原", () => RecipeManagementVerification.Run(root));
+        Check("工業條碼八碼制、真實解碼、ROI、Mono8/16", IndustrialCodesVerification.RunBarcode);
+        Check("條碼 Runtime、精確序號批號比對、XML/CSV 往返、OCR 缺資源拒絕", () => IndustrialTextPipelineVerification.Run(root));
+        Check("進階定位原生及受控角度比例網格", PatternLocationVerification.Run);
+        Check("ORB/SIFT、BF/FLANN 特徵真值、Recipe、Runtime 及錯誤停止", () => FeatureLocationVerification.Run(root));
+        Check("六種幾何影像變換、8/16-bit PNG 及安全矩陣", () => ImageGeometryVerification.Run(root));
+        Check("原生像素讀取、16-bit、色序及獨立影像生命週期", ImageCanvasVerification.Run);
+        Check("8 種原生幾何 ROI、排除遮罩與原始 DN 真值", RoiMaskNativeVerification.Run);
+        Check("多形狀 ROI 配方、原生遮罩、Recipe ZIP、結果與階段影像", () => RoiPipelineVerification.Run(root));
+        Check("DAG 依賴、分支、平行階段隔離、複製及錯誤停止", () => FlowVerification.Run(root));
+        Check("封閉子流程模板、資源鎖定、獨立展開及 DAG 執行", () => SubflowTemplateVerification.Run(root));
+        Check("配方相機／光源規格、實際取像拒絕、封裝與歷史重檢", () => AcquisitionVerification.Run(root));
+        Check("旋轉／比例定位、允收、歧義拒絕、Fixture 與結果往返", () => PatternPipelineVerification.Run(root));
+        Check("相位與 ECC 原生真值及歧義拒絕", RegistrationVerification.Run);
+        Check("相位與 ECC Recipe、Runtime、位置允收及結果往返", () => RegistrationPipelineVerification.Run(root));
+        Check("歷史分頁、原始資料追溯、鎖定配方離線重檢", () =>
+            Require(HistoryReviewVerification.Run() == 0, "歷史重檢驗證失敗"));
+        Check("歷史精確識別事件時間軸、MES ACK、通訊證據及權限", () => HistoryTimelineVerification.Run(root));
+        Check("Serial 本機雙向模擬、分包、工件與持久化 ACK", () => SerialVerification.Run(root));
+        Check("完整資料根 ZIP 備份、授權、還原及原子驗證", () => DataRootBackupVerification.Run(root));
+        Check("容量警告、提交前檢查、自動備份 ZIP 與重啟重試", () => StorageMaintenanceVerification.Run(root));
+        Check("Runtime 容量不足拒絕新工件、Faulted 與受控復原", () => RecipeManagementVerification.RunCapacity(root));
 
         Check("檔案交易、CSV 邊界、Recovery Journal 與完整性", () => StorageVerification.Run(root));
         Check("品質統計、Pareto、量測、能力指標前提及 CSV", () => QualityStatisticsVerification.Run(root));
+        Check("SPC 規格、樣本分組及持久化", () => SpcSettingsVerification.Run(root));
+        Check("相機模擬、設定、影像關聯與 Windows 影像讀取", () => Require(CameraVerification.Run() == 0, "相機驗證失敗"));
+        Check("MES 本機 HTTP、持久 Outbox、ACK、重送與復原", () => Require(MesVerification.Run() == 0, "MES 驗證失敗"));
+        Check("MES 未確認資料及 Opt-in 缺口保留、完整清除前檢查", () => Require(MesVerification.RunRetention() == 0, "MES retention 驗證失敗"));
+        Check("影像及 CSV 保留、封存完整性、雙份復原及備份還原", () => ArtifactRetentionVerification.Run(root));
         Check("TXT Log 時間、關鍵字、多行例外與有界搜尋", () => LogQueryVerification.Run(root));
+        Check("分類 Log 保留政策、預覽、稽核及安全清理", () => LogRetentionVerification.Run(root));
         Check("檔案完整統計、篩選 CSV 與一致性備份", () =>
         {
             var filter = new ResultRepository.Filter(Serial: "Q-NG", Status: InspectionStatus.NG);
@@ -426,7 +468,33 @@ internal static class Verification
                     $"BENCH total_s={stopwatch.Elapsed.TotalSeconds:F3}; mean_ms={stats.Average():F3}; p95_ms={Percentile(.95):F3}; p99_ms={Percentile(.99):F3}; max_ms={stats[^1]:F3}; CPU_s={(process.TotalProcessorTime - startCpu).TotalSeconds:F3}; start_RSS={startRss}; end_RSS={process.WorkingSet64}; peak_RSS={process.PeakWorkingSet64}; start_private={startPrivate}; end_private={process.PrivateMemorySize64}; GC0={GC.CollectionCount(0)-g0}; GC1={GC.CollectionCount(1)-g1}; GC2={GC.CollectionCount(2)-g2}; mismatched=0; persisted={cycles}"));
             });
         else report.WriteLine("NOT RUN benchmark: 功能驗收失敗");
-        report.WriteLine("NOT RUN 8h/24h、實體相機、PLC/MES、乾淨 Windows 安裝、10 分鐘新手驗收");
+        report.WriteLine("NOT RUN 實體相機、PLC/MES、乾淨 Windows 安裝、10 分鐘新手驗收");
+        report.WriteLine($"TOTAL PASS={passed}; FAIL={failed}");
+        return failed == 0 ? 0 : 1;
+    }
+
+    internal static int RunOcr(string reportPath, string trainedDataPath, string expectedSha256, string licenseDeclaration)
+    {
+        string fullReport = Path.GetFullPath(reportPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullReport)!);
+        string root = Path.Combine(Path.GetDirectoryName(fullReport)!, "ocr-run-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        using var report = new StreamWriter(fullReport, false, new System.Text.UTF8Encoding(false)) { AutoFlush = true };
+        int passed = 0, failed = 0;
+        void Check(string name, Action action)
+        {
+            try { action(); report.WriteLine("PASS " + name); passed++; }
+            catch (Exception ex) { report.WriteLine("FAIL " + name + ": " + ex); failed++; }
+        }
+        report.WriteLine($"Explicit OCR verification; {DateTimeOffset.UtcNow:O}; {Environment.Version}; fixture SHA-256={expectedSha256}");
+        report.WriteLine("Fixture rights declaration: " + licenseDeclaration);
+        report.WriteLine("Test root: " + root);
+        Check("OCR/OCV 實際辨識、信心與座標、版本鎖定及缺資源拒絕", () =>
+            IndustrialTextPipelineVerification.RunOcr(root, trainedDataPath, expectedSha256));
+        Check("自含 OCR 語言資料配方套件、真實重檢及完整性", () =>
+            RecipePackageVerification.RunOcr(trainedDataPath, expectedSha256, licenseDeclaration));
+        Check("完整資料根 OCR 資源、鎖定引用、ZIP 還原及損壞拒絕", () =>
+            DataRootBackupVerification.RunOcr(root, trainedDataPath, expectedSha256));
         report.WriteLine($"TOTAL PASS={passed}; FAIL={failed}");
         return failed == 0 ? 0 : 1;
     }

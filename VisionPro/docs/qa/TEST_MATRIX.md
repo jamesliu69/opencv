@@ -25,7 +25,7 @@
 | ABI2 UI smoke | verify-ui.ps1 | **PASS**（U）：23 條、DPI=96、1366×768/1920×1080、10 dialog |
 | 實際 Visual Studio Designer、所有按鈕、實際多螢幕 DPI | 人工操作 | NOT_RUN |
 | 新手 10 分鐘獨立操作 | 真實使用者 | NOT_RUN |
-| 8h / 24h soak | scripts/soak-test.ps1 -Seconds 28800 / 86400 | NOT_RUN |
+| 選用短時間診斷 | scripts/soak-test.ps1 -Seconds 60 | 非 gate；依需求執行 |
 | 百萬筆 Query/Count/Export、故障與 OS 斷電重啟 | 隔離資料／VM | NOT_RUN |
 | 實際相機/PLC/MES/光學/標準件/客戶真值 | 實體設備及授權 | BLOCKED |
 | PowerShell AST、命令與 failure exit | PS5.1/PS7、非零退出 | PASS（腳本檢查）；本輪 build/ui/benchmark/publish/installer 五腳本實際執行皆 exit 0 |

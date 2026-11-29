@@ -4,8 +4,14 @@ using System.Security.Cryptography;
 
 namespace VisionPro;
 
+internal enum CalibrationBoardKind { Chessboard, SymmetricCircles, AsymmetricCircles, Charuco }
 internal sealed record CalibrationModel(int Width, int Height, int Columns, int Rows, double SquareMillimeters,
-    double[] Matrix, double[] Distortion, double Rms, double[] ViewErrors);
+    double[] Matrix, double[] Distortion, double Rms, double[] ViewErrors)
+{
+    public CalibrationBoardKind BoardKind { get; init; }
+    public double MarkerMillimeters { get; init; }
+    public int Dictionary { get; init; } = -1;
+}
 internal sealed record CalibrationCapture(string Path, string Sha256, PointF[] Corners);
 internal sealed record CalibrationFit(CalibrationModel Model, CalibrationCapture[] Captures)
 {
@@ -20,9 +26,14 @@ internal static class NativeCalibration
 
     internal static CalibrationFit SolveFiles(IReadOnlyList<string> paths, int columns, int rows,
         double squareMillimeters, CancellationToken token = default, IProgress<string>? progress = null)
+        => SolveFiles(paths, columns, rows, squareMillimeters, CalibrationBoardKind.Chessboard, 0, -1, token, progress);
+
+    internal static CalibrationFit SolveFiles(IReadOnlyList<string> paths, int columns, int rows,
+        double squareMillimeters, CalibrationBoardKind kind, double markerMillimeters, int dictionary,
+        CancellationToken token = default, IProgress<string>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
-        CheckBoard(columns, rows);
+        CheckBoardSettings(columns, rows, squareMillimeters, kind, markerMillimeters, dictionary);
         if (paths.Count is < 5 or > MaximumViews)
             throw new ArgumentException("需要 5–100 張不同視角的棋盤影像。");
         var hashes = new HashSet<string>(StringComparer.Ordinal);
@@ -40,13 +51,14 @@ internal static class NativeCalibration
             if (captures.Count == 0) (width, height) = (image.Width, image.Height);
             if (image.Width != width || image.Height != height)
                 throw new InvalidDataException("棋盤影像解析度不同：" + Path.GetFileName(full));
-            PointF[] corners = Detect(image, columns, rows)
-                ?? throw new InvalidDataException("無法偵測完整棋盤內角點：" + Path.GetFileName(full));
+            PointF[] corners = Detect(image, columns, rows, squareMillimeters, kind, markerMillimeters, dictionary)
+                ?? throw new InvalidDataException("無法偵測完整校正板特徵點：" + Path.GetFileName(full));
             captures.Add(new CalibrationCapture(full, hash, corners));
         }
         token.ThrowIfCancellationRequested();
         progress?.Report("求解相機矩陣、畸變及重投影誤差…");
-        var model = Solve(captures.Select(c => c.Corners).ToArray(), columns, rows, width, height, squareMillimeters);
+        var model = Solve(captures.Select(c => c.Corners).ToArray(), columns, rows, width, height,
+            squareMillimeters, kind, markerMillimeters, dictionary);
         token.ThrowIfCancellationRequested();
         return new CalibrationFit(model, captures.ToArray());
     }
@@ -62,11 +74,22 @@ internal static class NativeCalibration
     }
 
     internal static PointF[]? Detect(VisionImage image, int columns, int rows)
+        => Detect(image, columns, rows, 1, CalibrationBoardKind.Chessboard, 0, -1);
+
+    internal static PointF[]? Detect(VisionImage image, int columns, int rows, double squareMillimeters,
+        CalibrationBoardKind kind, double markerMillimeters, int dictionary)
     {
         CheckImage(image);
-        CheckBoard(columns, rows);
+        CheckBoardSettings(columns, rows, squareMillimeters, kind, markerMillimeters, dictionary);
         var xy = new float[checked(columns * rows * 2)];
-        NativeMethods.Check(CalibrationMethods.Detect(image.Handle, columns, rows, xy, xy.Length, out int found));
+        int found;
+        if (kind == CalibrationBoardKind.Chessboard)
+            NativeMethods.Check(CalibrationMethods.Detect(image.Handle, columns, rows, xy, xy.Length, out found));
+        else
+        {
+            var board = new CalibrationMethods.Board(kind, columns, rows, dictionary, squareMillimeters, markerMillimeters);
+            NativeMethods.Check(CalibrationMethods.DetectBoard(image.Handle, in board, xy, xy.Length, out found));
+        }
         if (found == 0) return null;
         if (found != 1) throw new InvalidDataException("原生棋盤偵測狀態無效。");
         var corners = new PointF[xy.Length / 2];
@@ -87,10 +110,14 @@ internal static class NativeCalibration
 
     internal static CalibrationModel Solve(IReadOnlyList<PointF[]> views, int columns, int rows,
         int width, int height, double squareMillimeters)
+        => Solve(views, columns, rows, width, height, squareMillimeters, CalibrationBoardKind.Chessboard, 0, -1);
+
+    internal static CalibrationModel Solve(IReadOnlyList<PointF[]> views, int columns, int rows,
+        int width, int height, double squareMillimeters, CalibrationBoardKind kind, double markerMillimeters, int dictionary)
     {
         ArgumentNullException.ThrowIfNull(views);
         _ = NativeInspector.AbiVersion;
-        CheckBoard(columns, rows);
+        CheckBoardSettings(columns, rows, squareMillimeters, kind, markerMillimeters, dictionary);
         CheckSize(width, height);
         if (views.Count < 5 || views.Count > MaximumViews)
             throw new ArgumentException("需要 5–100 張不同視角的棋盤影像。", nameof(views));
@@ -100,12 +127,22 @@ internal static class NativeCalibration
         var matrix = new double[9];
         var distortion = new double[14];
         var errors = new double[views.Count];
-        NativeMethods.Check(CalibrationMethods.Solve(xy, xy.Length, views.Count, columns, rows, width, height,
-            squareMillimeters, matrix, matrix.Length, distortion, distortion.Length, out int count, out double rms,
-            errors, errors.Length));
+        int count = 5;
+        double rms;
+        if (kind == CalibrationBoardKind.Chessboard)
+            NativeMethods.Check(CalibrationMethods.Solve(xy, xy.Length, views.Count, columns, rows, width, height,
+                squareMillimeters, matrix, matrix.Length, distortion, distortion.Length, out count, out rms,
+                errors, errors.Length));
+        else
+        {
+            var board = new CalibrationMethods.Board(kind, columns, rows, dictionary, squareMillimeters, markerMillimeters);
+            NativeMethods.Check(CalibrationMethods.SolveBoard(in board, xy, xy.Length, views.Count, width, height,
+                matrix, distortion, out rms, errors));
+        }
         if (count != 5) throw new InvalidDataException("原生校正係數長度不符。");
         var model = new CalibrationModel(width, height, columns, rows, squareMillimeters,
-            matrix, distortion[..count], rms, errors);
+            matrix, distortion[..count], rms, errors)
+            { BoardKind = kind, MarkerMillimeters = markerMillimeters, Dictionary = dictionary };
         Validate(model);
         return model;
     }
@@ -124,7 +161,8 @@ internal static class NativeCalibration
     internal static void Validate(CalibrationModel model)
     {
         ArgumentNullException.ThrowIfNull(model);
-        CheckBoard(model.Columns, model.Rows);
+        CheckBoardSettings(model.Columns, model.Rows, model.SquareMillimeters, model.BoardKind,
+            model.MarkerMillimeters, model.Dictionary);
         CheckSize(model.Width, model.Height);
         if (!double.IsFinite(model.SquareMillimeters) || model.SquareMillimeters <= 0 || model.SquareMillimeters > 100000 ||
             model.Matrix is not { Length: 9 } || model.Distortion is not { Length: 5 } ||
@@ -164,6 +202,25 @@ internal static class NativeCalibration
             throw new ArgumentException("棋盤內角點欄列數須介於 3–100。");
     }
 
+    internal static void CheckBoardSettings(int columns, int rows, double square, CalibrationBoardKind kind,
+        double marker, int dictionary)
+    {
+        CheckBoard(columns, rows);
+        if (!Enum.IsDefined(kind) || !double.IsFinite(square) || square <= 0 || square > 100000 ||
+            (float)square <= 0)
+            throw new ArgumentException("校正板種類或格距無效。");
+        if (kind == CalibrationBoardKind.Charuco)
+        {
+            int[] capacities = [50, 100, 250, 1000];
+            if (dictionary is < 0 or > 15 || !double.IsFinite(marker) || marker <= 0 || marker >= square ||
+                (float)marker <= 0 || (float)marker >= (float)square ||
+                (columns + 1) * (rows + 1) / 2 > capacities[dictionary % 4])
+                throw new ArgumentException("ChArUco 字典容量或 marker 邊長無效。");
+        }
+        else if (marker != 0 || dictionary != -1)
+            throw new ArgumentException("非 ChArUco 校正板不可指定 marker 或字典。");
+    }
+
     private static void CheckSize(int width, int height)
     {
         if (width is < 1 or > 16384 || height is < 1 or > 16384 || (long)width * height > 40000000)
@@ -195,6 +252,21 @@ internal static class NativeCalibration
 internal static class CalibrationMethods
 {
     private const string Library = "VisionPro.Native.dll";
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal readonly struct Board(CalibrationBoardKind kind, int columns, int rows, int dictionary,
+        double square, double marker)
+    {
+        public readonly int Kind = (int)kind, Columns = columns, Rows = rows, Dictionary = dictionary;
+        public readonly double Square = square, Marker = marker;
+    }
+
+    [DllImport(Library, EntryPoint = "vp_calibration_board_detect", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern int DetectBoard(ImageHandle image, in Board board, [Out] float[] xy, int capacity, out int found);
+
+    [DllImport(Library, EntryPoint = "vp_calibration_board_solve", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern int SolveBoard(in Board board, [In] float[] xy, int count, int views, int width, int height,
+        [Out] double[] matrix, [Out] double[] distortion, out double rms, [Out] double[] errors);
 
     [DllImport(Library, EntryPoint = "vw_calibration_detect", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     internal static extern int Detect(ImageHandle image, int columns, int rows, [Out] float[] xy, int capacity, out int found);

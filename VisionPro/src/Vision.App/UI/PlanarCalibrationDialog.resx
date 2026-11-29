@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="$this.Text" xml:space="preserve"><value>VisionPro | 平面世界座標校正</value></data>
+  <data name="_hint.Text" xml:space="preserve"><value>固定鏡頭、工件平面及取像配置；所有點使用同一影像座標。標準件端點須獨立於擬合點，不可量測高度。</value></data>
+  <data name="_pairLabel.Text" xml:space="preserve"><value>校正對應點（至少 4 組非退化點）</value></data>
+  <data name="_standardLabel.Text" xml:space="preserve"><value>獨立標準件（至少 1 件，端點須在校正凸包內）</value></data>
+  <data name="_nameLabel.Text" xml:space="preserve"><value>校正名稱</value></data>
+  <data name="_rmsLabel.Text" xml:space="preserve"><value>RMS 上限 (mm)</value></data>
+  <data name="_daysLabel.Text" xml:space="preserve"><value>有效天數</value></data>
+  <data name="_identityLabel.Text" xml:space="preserve"><value>光學配置識別</value></data>
+  <data name="_apply.Text" xml:space="preserve"><value>套用選定版本</value></data>
+  <data name="_px.HeaderText" xml:space="preserve"><value>像素 X</value></data>
+  <data name="_py.HeaderText" xml:space="preserve"><value>像素 Y</value></data>
+  <data name="_wx.HeaderText" xml:space="preserve"><value>世界 X (mm)</value></data>
+  <data name="_wy.HeaderText" xml:space="preserve"><value>世界 Y (mm)</value></data>
+  <data name="_standardId.HeaderText" xml:space="preserve"><value>標準件識別</value></data>
+  <data name="_sx.HeaderText" xml:space="preserve"><value>起點 X (px)</value></data>
+  <data name="_sy.HeaderText" xml:space="preserve"><value>起點 Y (px)</value></data>
+  <data name="_ex.HeaderText" xml:space="preserve"><value>終點 X (px)</value></data>
+  <data name="_ey.HeaderText" xml:space="preserve"><value>終點 Y (px)</value></data>
+  <data name="_known.HeaderText" xml:space="preserve"><value>標準長 (mm)</value></data>
+  <data name="_tolerance.HeaderText" xml:space="preserve"><value>允收差 (mm)</value></data>
+  <data name="_solve.Text" xml:space="preserve"><value>擬合與驗證</value></data>
+  <data name="_publish.Text" xml:space="preserve"><value>發布版本</value></data>
+  <data name="_close.Text" xml:space="preserve"><value>取消</value></data>
+</root>

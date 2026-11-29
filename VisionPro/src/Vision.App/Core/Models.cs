@@ -3,7 +3,10 @@ using System.Text.Json.Serialization;
 
 namespace VisionPro;
 
-internal enum ToolKind { Bright, Dark, GoldenDifference, ImageQuality, QrCode, TemplateLocation, Caliper }
+internal enum ToolKind { Bright, Dark, GoldenDifference, ImageQuality, QrCode, TemplateLocation, Caliper,
+    BlobAnalysis, LineFit, CircleFit, EllipseFit, ColorDifference, Preprocess, AiClassification,
+    AiObjectDetection, AiSegmentation, Barcode, OcrText, AiAnomalyDetection, FeatureLocation, RingMeasurement,
+    EdgePairMeasurement, ContourArea, Registration }
 internal enum AlignmentMode { Fixed, Translation }
 internal enum Morphology { None, Open, Close }
 internal enum InspectionStatus { OK, NG, ERROR, TIMEOUT, NOT_INSPECTED }
@@ -28,17 +31,89 @@ internal sealed record InspectionTool(Guid Id, string Name, ToolKind Kind, bool 
     public TemplateLimits? Template { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CaliperLimits? Caliper { get; init; }
+    public bool UseFixture { get; init; }
+    public AdvancedLimits? Advanced { get; init; }
+    public PreprocessingSettings? Preprocessing { get; init; }
+    public AiInspectionLimits? Ai { get; init; }
+    public BarcodeLimits? Barcode { get; init; }
+    public OcrInspectionLimits? Ocr { get; init; }
+    public RoiShape[]? Shapes { get; init; }
+    public FeatureLocationLimits? Feature { get; init; }
+    public CompositeSettings? Composite { get; init; }
+    public PositionAcceptance? Position { get; init; }
+    public RegistrationLimits? Registration { get; init; }
+    public FlowNode? Flow { get; init; }
 }
+
+internal enum FlowCondition { Always, OnOk, OnNg }
+internal sealed record FlowNode(Guid[] Dependencies, Guid? ImageInput, Guid? FixtureInput,
+    FlowCondition Condition, Guid? ConditionInput, string Group);
+
+internal sealed record FeatureLocationLimits(Roi ReferenceRegion, FeatureDetectorKind Detector,
+    FeatureMatcherKind Matcher, int MaximumFeatures, double RatioThreshold, int MinimumInliers,
+    double MinimumInlierRatio, double MaximumReprojectionError);
+
+internal sealed record PositionAcceptance(double NominalX, double NominalY, double ToleranceX, double ToleranceY);
+internal sealed record RegistrationLimits(RegistrationMode Mode, int MaximumShiftPx,
+    double MinimumCorrelation, double MinimumPeakGap, double MinimumPhaseResponse, double AcceptedMaximumShift);
+
+internal sealed record PreprocessingSettings(PreprocessingKind Kind, double Parameter1, double Parameter2, int Kernel)
+{
+    public bool ApplyToGolden { get; init; }
+}
+internal sealed record AiInspectionLimits(Guid ModelId, int ModelVersion, string ManifestSha256,
+    int AcceptedClass, double MinimumConfidence)
+{
+    public AiCountLimits? Count { get; init; }
+    public AiCoverageLimits? Coverage { get; init; }
+    public double? MaximumAnomalyScore { get; init; }
+}
+internal sealed record AiCountLimits(int Minimum, int Maximum, double NmsThreshold);
+internal sealed record AiCoverageLimits(double Minimum, double Maximum);
+internal sealed record AiObjectObservation(int ClassIndex, string Label, double Confidence,
+    float X, float Y, float Width, float Height);
+internal enum CodeMatchMode { Any, Literal, Serial, Lot }
+internal sealed record BarcodeLimits(IndustrialCodeKind Kind, CodeMatchMode Match, string ExpectedText);
+internal sealed record OcrInspectionLimits(string Language, string DataSha256, string ManifestSha256,
+    OcrLayout Layout, string ExpectedText, double MinimumConfidence, bool ExactText);
+internal sealed record DecodedBarcode(IndustrialCodeKind Kind, string Text, CodeCorner[] Points);
 
 internal sealed record QualityLimits(int BitDepth, double MinMean, double MaxMean,
     double MinStdDev, double MinLaplacianVariance);
 internal sealed record QrLimits(int MinDecoded, int MaxDecoded, string ExpectedText);
-internal sealed record TemplateLimits(Roi ReferenceRegion, double MinimumScore, double MinimumPeakGap);
+internal sealed record TemplateLimits(Roi ReferenceRegion, double MinimumScore, double MinimumPeakGap)
+{
+    public bool EstablishFixture { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PatternSearchLimits? Pattern { get; init; }
+}
+internal sealed record PatternSearchLimits(double MinimumAngle, double MaximumAngle, double AngleStep,
+    double MinimumScale, double MaximumScale, double ScaleStep,
+    double AcceptedMinimumAngle, double AcceptedMaximumAngle,
+    double AcceptedMinimumScale, double AcceptedMaximumScale)
+{
+    internal bool IsTranslationOnly => MinimumAngle == 0 && MaximumAngle == 0 &&
+        MinimumScale == 1 && MaximumScale == 1;
+}
 internal sealed record CaliperLimits(CaliperAxis Axis, EdgePolarity FirstPolarity, double MinimumGradient,
-    bool MeasurePair, double MinimumPx, double MaximumPx);
-internal sealed record ImageMeasurement(string Name, double Value, string Unit);
+    bool MeasurePair, double MinimumPx, double MaximumPx)
+{
+    public WorldLengthLimits? World { get; init; }
+}
+internal sealed record WorldLengthLimits(double Nominal, double Minimum, double Maximum);
+internal sealed record ImageMeasurement(string Name, double Value, string Unit)
+{
+    public double? LowerLimit { get; init; }
+    public double? UpperLimit { get; init; }
+    public double? Nominal { get; init; }
+    public InspectionStatus? Result { get; init; }
+}
 internal sealed record CodeCorner(float X, float Y);
 internal sealed record CodeObservation(string? Text, CodeCorner[] Corners);
+
+internal sealed record AcquisitionRequirement(string? CameraId, int Width, int Height, FramePixelFormat PixelFormat);
+// Manual setup declaration, not a command to hardware or a measurement of illumination.
+internal sealed record ManualLighting(string Name, string SetupNotes);
 
 internal sealed record Recipe(Guid Id, int Version, string Product, string PartNumber, InspectionTool[] Tools)
 {
@@ -50,6 +125,13 @@ internal sealed record Recipe(Guid Id, int Version, string Product, string PartN
     public string? ModifiedBy { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? ModifiedAt { get; init; }
+    public string? PublishedBy { get; init; }
+    public DateTimeOffset? PublishedAt { get; init; }
+    public CalibrationVersion? Calibration { get; init; }
+    public PlanarCalibrationVersion? PlanarCalibration { get; init; }
+    public AcquisitionRequirement? Acquisition { get; init; }
+    public ManualLighting? Lighting { get; init; }
+    public int? FlowParallelism { get; init; }
 }
 
 internal sealed record PublishedRecipe(Recipe Recipe, string Hash, byte[]? GoldenSample)
@@ -63,6 +145,10 @@ internal sealed record NativeToolResult(bool Passed, string Note, Finding[] Find
 {
     public ImageMeasurement[]? Measurements { get; init; }
     public CodeObservation[]? Codes { get; init; }
+    public Point? FixtureOffset { get; init; }
+    public AiObjectObservation[]? AiObjects { get; init; }
+    public DecodedBarcode[]? Barcodes { get; init; }
+    public OcrObservation? Ocr { get; init; }
 }
 internal sealed record ToolResult(Guid ToolId, string Name, InspectionStatus Status,
     double ElapsedMs, string Detail, Finding[] Findings)
@@ -71,6 +157,10 @@ internal sealed record ToolResult(Guid ToolId, string Name, InspectionStatus Sta
     public ImageMeasurement[]? Measurements { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CodeObservation[]? Codes { get; init; }
+    public string? ToolVersion { get; init; }
+    public AiObjectObservation[]? AiObjects { get; init; }
+    public DecodedBarcode[]? Barcodes { get; init; }
+    public OcrObservation? Ocr { get; init; }
 }
 
 internal sealed record InspectionRecord(Guid RequestId, string Serial, string Lot, DateTimeOffset Timestamp,
@@ -86,7 +176,14 @@ internal sealed record InspectionRecord(Guid RequestId, string Serial, string Lo
 
 internal sealed record InspectionOutput(InspectionRecord Record, Bitmap? Overlay) : IDisposable
 {
-    public void Dispose() => Overlay?.Dispose();
+    internal VisionImage? DisplayImage { get; init; }
+    internal bool DisplayProcessed { get; init; }
+    internal PlanarImagePlane DisplayPlane { get; init; }
+    public void Dispose()
+    {
+        try { Overlay?.Dispose(); }
+        finally { DisplayImage?.Dispose(); }
+    }
 }
 
 internal static class VisionJson

@@ -46,4 +46,78 @@
   <data name="_ok.Text" xml:space="preserve"><value>確定</value></data>
   <data name="_cancel.Text" xml:space="preserve"><value>取消</value></data>
   <data name="$this.Text" xml:space="preserve"><value>檢測工具設定</value></data>
+  <data name="_establishFixtureLabel.Text" xml:space="preserve"><value>建立 Fixture</value></data>
+  <data name="_establishFixture.Text" xml:space="preserve"><value>定位成功後提供平移座標</value></data>
+  <data name="_useFixtureLabel.Text" xml:space="preserve"><value>使用 Fixture</value></data>
+  <data name="_useFixture.Text" xml:space="preserve"><value>依前方定位結果平移 ROI</value></data>
+  <data name="_advancedMetricLabel.Text" xml:space="preserve"><value>量測判定項目</value></data>
+  <data name="_advancedDarkLabel.Text" xml:space="preserve"><value>前景極性</value></data>
+  <data name="_advancedDark.Text" xml:space="preserve"><value>暗色前景</value></data>
+  <data name="_advancedNominalLabel.Text" xml:space="preserve"><value>Nominal（目標值）</value></data>
+  <data name="_advancedMinimumLabel.Text" xml:space="preserve"><value>下限</value></data>
+  <data name="_advancedMaximumLabel.Text" xml:space="preserve"><value>上限</value></data>
+  <data name="_preprocessKindLabel.Text" xml:space="preserve"><value>影像處理方式</value></data>
+  <data name="_preprocessP1Label.Text" xml:space="preserve"><value>參數 1</value></data>
+  <data name="_preprocessP2Label.Text" xml:space="preserve"><value>參數 2</value></data>
+  <data name="_preprocessKernelLabel.Text" xml:space="preserve"><value>核大小</value></data>
+  <data name="_preprocessGoldenLabel.Text" xml:space="preserve"><value>基準圖</value></data>
+  <data name="_preprocessGolden.Text" xml:space="preserve"><value>同步處理基準圖</value></data>
+  <data name="_aiModelLabel.Text" xml:space="preserve"><value>模型版本</value></data>
+  <data name="_aiModel.Text" xml:space="preserve"><value>選擇／匯入 ONNX 模型</value></data>
+  <data name="_aiClassLabel.Text" xml:space="preserve"><value>允收類別</value></data>
+  <data name="_aiConfidenceLabel.Text" xml:space="preserve"><value>最低信心 (0–1)</value></data>
+  <data name="_aiMinCountLabel.Text" xml:space="preserve"><value>最少物件數</value></data>
+  <data name="_aiMaxCountLabel.Text" xml:space="preserve"><value>最多物件數 (-1 不限)</value></data>
+  <data name="_aiNmsLabel.Text" xml:space="preserve"><value>NMS IoU (0–1)</value></data>
+  <data name="_aiMinCoverageLabel.Text" xml:space="preserve"><value>覆蓋率下限 (0–1)</value></data>
+  <data name="_aiMaxCoverageLabel.Text" xml:space="preserve"><value>覆蓋率上限 (0–1)</value></data>
+  <data name="_worldLengthLabel.Text" xml:space="preserve"><value>實體平面量測</value></data>
+  <data name="_worldLength.Text" xml:space="preserve"><value>使用已校正的 mm 間距</value></data>
+  <data name="_worldNominalLabel.Text" xml:space="preserve"><value>Nominal (mm)</value></data>
+  <data name="_worldMinimumLabel.Text" xml:space="preserve"><value>下限 (mm)</value></data>
+  <data name="_worldMaximumLabel.Text" xml:space="preserve"><value>上限 (mm)</value></data>
+  <data name="_barcodeKindLabel.Text" xml:space="preserve"><value>條碼種類</value></data>
+  <data name="_barcodeMatchLabel.Text" xml:space="preserve"><value>內容比對方式</value></data>
+  <data name="_barcodeTextLabel.Text" xml:space="preserve"><value>指定條碼文字（精確比對）</value></data>
+  <data name="_ocrDataLabel.Text" xml:space="preserve"><value>OCR 語言資料</value></data>
+  <data name="_ocrLayoutLabel.Text" xml:space="preserve"><value>文字版面</value></data>
+  <data name="_ocrConfidenceLabel.Text" xml:space="preserve"><value>最低引擎信心 (0–1)</value></data>
+  <data name="_ocrExactLabel.Text" xml:space="preserve"><value>OCV 文字比對</value></data>
+  <data name="_ocrTextLabel.Text" xml:space="preserve"><value>指定文字（精確比對）</value></data>
+  <data name="_ocrData.Text" xml:space="preserve"><value>選擇／匯入 OCR 語言資料</value></data>
+  <data name="_ocrExact.Text" xml:space="preserve"><value>要求文字完全一致（區分大小寫）</value></data>
+  <data name="_patternEnabledLabel.Text" xml:space="preserve"><value>定位模式</value></data>
+  <data name="_patternMinAngleLabel.Text" xml:space="preserve"><value>搜尋最小角度 (°)</value></data>
+  <data name="_patternMaxAngleLabel.Text" xml:space="preserve"><value>搜尋最大角度 (°)</value></data>
+  <data name="_patternAngleStepLabel.Text" xml:space="preserve"><value>搜尋角度步距 (°)</value></data>
+  <data name="_patternMinScaleLabel.Text" xml:space="preserve"><value>搜尋最小比例</value></data>
+  <data name="_patternMaxScaleLabel.Text" xml:space="preserve"><value>搜尋最大比例</value></data>
+  <data name="_patternScaleStepLabel.Text" xml:space="preserve"><value>搜尋比例步距</value></data>
+  <data name="_patternAcceptMinAngleLabel.Text" xml:space="preserve"><value>允收最小角度 (°)</value></data>
+  <data name="_patternAcceptMaxAngleLabel.Text" xml:space="preserve"><value>允收最大角度 (°)</value></data>
+  <data name="_patternAcceptMinScaleLabel.Text" xml:space="preserve"><value>允收最小比例</value></data>
+  <data name="_patternAcceptMaxScaleLabel.Text" xml:space="preserve"><value>允收最大比例</value></data>
+  <data name="_patternEnabled.Text" xml:space="preserve"><value>搜尋旋轉角度與縮放比例（有限網格）</value></data>
+  <data name="_featureDetectorLabel.Text" xml:space="preserve"><value>特徵演算法</value></data>
+  <data name="_featureMatcherLabel.Text" xml:space="preserve"><value>匹配演算法</value></data>
+  <data name="_featureCountLabel.Text" xml:space="preserve"><value>最大特徵數</value></data>
+  <data name="_featureRatioLabel.Text" xml:space="preserve"><value>雙向匹配比例門檻</value></data>
+  <data name="_featureInliersLabel.Text" xml:space="preserve"><value>最少 RANSAC 內點</value></data>
+  <data name="_featureInlierRatioLabel.Text" xml:space="preserve"><value>最低內點比例</value></data>
+  <data name="_featureRmsLabel.Text" xml:space="preserve"><value>最大重投影誤差 (px)</value></data>
+  <data name="_compositeRmsLabel.Text" xml:space="preserve"><value>最大擬合 RMS (px)</value></data>
+  <data name="_edgeSamplesLabel.Text" xml:space="preserve"><value>每邊取樣條數</value></data>
+  <data name="_secondAxisLabel.Text" xml:space="preserve"><value>第二邊掃描方向</value></data>
+  <data name="_secondPolarityLabel.Text" xml:space="preserve"><value>第二邊明暗方向</value></data>
+  <data name="_positionEnabledLabel.Text" xml:space="preserve"><value>啟用中心位置允收</value></data>
+  <data name="_positionNominalXLabel.Text" xml:space="preserve"><value>中心標稱 X (px)</value></data>
+  <data name="_positionNominalYLabel.Text" xml:space="preserve"><value>中心標稱 Y (px)</value></data>
+  <data name="_positionToleranceXLabel.Text" xml:space="preserve"><value>中心公差 ±X (px)</value></data>
+  <data name="_positionToleranceYLabel.Text" xml:space="preserve"><value>中心公差 ±Y (px)</value></data>
+  <data name="_registrationModeLabel.Text" xml:space="preserve"><value>配準方法</value></data>
+  <data name="_registrationShiftLabel.Text" xml:space="preserve"><value>最大搜尋位移 (px)</value></data>
+  <data name="_registrationCorrelationLabel.Text" xml:space="preserve"><value>最低配準相關</value></data>
+  <data name="_registrationPeakGapLabel.Text" xml:space="preserve"><value>最低峰值差</value></data>
+  <data name="_registrationResponseLabel.Text" xml:space="preserve"><value>最低 Phase response</value></data>
+  <data name="_registrationAcceptLabel.Text" xml:space="preserve"><value>中心位移允收 ±(px)</value></data>
 </root>

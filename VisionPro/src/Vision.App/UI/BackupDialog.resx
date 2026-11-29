@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="$this.Text" xml:space="preserve"><value>VisionPro 完整資料備份與還原</value></data>
+  <data name="_header.Text" xml:space="preserve"><value>完整封存 Config、Recipes、Calibration、PlanarCalibration、AI、OCR、Camera、Communication、Recovery、Results、Logs、Licenses。&#13;&#10;必須停止所有資料寫入；排除 Application.lock。還原建立新目錄，不切換或覆蓋現用資料。</value></data>
+  <data name="_sensitive.Text" xml:space="preserve"><value>我了解 ZIP 未加密，含帳號密碼雜湊、稽核、授權及客戶資料，僅限管理員保管。</value></data>
+  <data name="_preview.Text" xml:space="preserve"><value>預覽來源清單</value></data>
+  <data name="_backup.Text" xml:space="preserve"><value>建立完整 ZIP</value></data>
+  <data name="_inspect.Text" xml:space="preserve"><value>驗證 ZIP 清單</value></data>
+  <data name="_restore.Text" xml:space="preserve"><value>還原至新目錄</value></data>
+  <data name="_status.Text" xml:space="preserve"><value>請先預覽來源或驗證既有備份。</value></data>
+  <data name="_cancel.Text" xml:space="preserve"><value>取消作業</value></data>
+  <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
+  <data name="_col0.HeaderText" xml:space="preserve"><value>相對路徑</value></data>
+  <data name="_col1.HeaderText" xml:space="preserve"><value>類型</value></data>
+  <data name="_col2.HeaderText" xml:space="preserve"><value>大小 (bytes)</value></data>
+  <data name="_col3.HeaderText" xml:space="preserve"><value>SHA-256</value></data>
+  <data name="_col4.HeaderText" xml:space="preserve"><value>敏感資料</value></data>
+</root>

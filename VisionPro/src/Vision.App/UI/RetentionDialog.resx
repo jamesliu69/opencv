@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="$this.Text" xml:space="preserve"><value>VisionPro 資料保留與清除</value></data>
+  <data name="_header.Text" xml:space="preserve"><value>只清除已達期限且未受保護的 OK／NG 整筆結果（包含影像及 CSV 投影）。&#13;&#10;以 UTC 日界計算；未勾選即永久保留。清除不會自動執行，異常及復原資料永久保留。</value></data>
+  <data name="_okEnabled.Text" xml:space="preserve"><value>啟用 OK 保留</value></data>
+  <data name="_okUnit.Text" xml:space="preserve"><value>天</value></data>
+  <data name="_ngEnabled.Text" xml:space="preserve"><value>啟用 NG 保留</value></data>
+  <data name="_ngUnit.Text" xml:space="preserve"><value>天</value></data>
+  <data name="_save.Text" xml:space="preserve"><value>儲存政策</value></data>
+  <data name="_previewButton.Text" xml:space="preserve"><value>重新預覽</value></data>
+  <data name="_protect.Text" xml:space="preserve"><value>保護所選工件</value></data>
+  <data name="_unprotect.Text" xml:space="preserve"><value>取消所選保護</value></data>
+  <data name="_purge.Text" xml:space="preserve"><value>確認永久清除</value></data>
+  <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
+  <data name="_col0.HeaderText" xml:space="preserve"><value>處置</value></data>
+  <data name="_col1.HeaderText" xml:space="preserve"><value>狀態</value></data>
+  <data name="_col2.HeaderText" xml:space="preserve"><value>UTC 時間</value></data>
+  <data name="_col3.HeaderText" xml:space="preserve"><value>工件序號</value></data>
+  <data name="_col4.HeaderText" xml:space="preserve"><value>批號</value></data>
+  <data name="_col5.HeaderText" xml:space="preserve"><value>指定保護</value></data>
+  <data name="_col6.HeaderText" xml:space="preserve"><value>原因</value></data>
+  <data name="_col7.HeaderText" xml:space="preserve"><value>位元組</value></data>
+  <data name="_col8.HeaderText" xml:space="preserve"><value>Request ID</value></data>
+  <data name="_col9.HeaderText" xml:space="preserve"><value>相對路徑</value></data>
+</root>

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="$this.Text" xml:space="preserve"><value>VisionPro | OCR 語言資料管理與測試</value></data>
+  <data name="_hint.Text" xml:space="preserve"><value>僅匯入具商用權利的本機 Tesseract LSTM 語言資料；不可變 SHA-256 版本，不自動下載。</value></data>
+  <data name="_languageLabel.Text" xml:space="preserve"><value>語言識別</value></data>
+  <data name="_licenseLabel.Text" xml:space="preserve"><value>來源與商用授權聲明（授權條款、來源或取得依據）</value></data>
+  <data name="_versionLabel.Text" xml:space="preserve"><value>已驗證語言資料版本</value></data>
+  <data name="_expectedLabel.Text" xml:space="preserve"><value>預期文字</value></data>
+  <data name="_confidenceLabel.Text" xml:space="preserve"><value>最低信心</value></data>
+  <data name="_status.Text" xml:space="preserve"><value>選擇語言資料，或使用已發布版本測試。</value></data>
+  <data name="_rights.Text" xml:space="preserve"><value>我已確認此資料的商用使用權利</value></data>
+  <data name="_pick.Text" xml:space="preserve"><value>選擇 traineddata</value></data>
+  <data name="_import.Text" xml:space="preserve"><value>驗證並匯入</value></data>
+  <data name="_test.Text" xml:space="preserve"><value>選取影像並測試（全圖）</value></data>
+  <data name="_apply.Text" xml:space="preserve"><value>套用選定版本</value></data>
+  <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
+</root>

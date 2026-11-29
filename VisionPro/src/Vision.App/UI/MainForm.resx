@@ -55,6 +55,7 @@
   <data name="_timeoutLabel.Text" xml:space="preserve"><value>逾時（秒）</value></data>
   <data name="_inspectFileButton.Text" xml:space="preserve"><value>檢測單張影像</value></data>
   <data name="_inspectFolderButton.Text" xml:space="preserve"><value>批次檢測資料夾</value></data>
+  <data name="_inspectSimulatorButton.Text" xml:space="preserve"><value>執行模擬相機</value></data>
   <data name="_loopbackButton.Text" xml:space="preserve"><value>TCP 離線模擬</value></data>
   <data name="_modbusButton.Text" xml:space="preserve"><value>Modbus 離線模擬</value></data>
   <data name="_productionFitButton.Text" xml:space="preserve"><value>適合視窗</value></data>
@@ -79,4 +80,40 @@
   <data name="_originalImageButton.Text" xml:space="preserve"><value>原始影像</value></data>
   <data name="_historyFitButton.Text" xml:space="preserve"><value>適合視窗</value></data>
   <data name="_historyActualButton.Text" xml:space="preserve"><value>1:1</value></data>
+  <data name="_cameraButton.Text" xml:space="preserve"><value>相機設定</value></data>
+  <data name="_aiModelsButton.Text" xml:space="preserve"><value>AI 模型管理</value></data>
+  <data name="_ocrDataButton.Text" xml:space="preserve"><value>OCR 語言資料</value></data>
+  <data name="_planarCalibrationButton.Text" xml:space="preserve"><value>平面 mm 校正</value></data>
+  <data name="_detachPlanarButton.Text" xml:space="preserve"><value>解除平面校正</value></data>
+  <data name="_retentionButton.Text" xml:space="preserve"><value>資料保留</value></data>
+  <data name="_mesButton.Text" xml:space="preserve"><value>MES 出站</value></data>
+  <data name="_copyToolButton.Text" xml:space="preserve"><value>複製</value></data>
+  <data name="_undoToolButton.Text" xml:space="preserve"><value>復原</value></data>
+  <data name="_redoToolButton.Text" xml:space="preserve"><value>重做</value></data>
+  <data name="_previewThroughButton.Text" xml:space="preserve"><value>逐步預覽</value></data>
+  <data name="_previewSingleButton.Text" xml:space="preserve"><value>單工具預覽</value></data>
+  <data name="_historyRecipeLabel.Text" xml:space="preserve"><value>配方／版本</value></data>
+  <data name="_historyRequestLabel.Text" xml:space="preserve"><value>Record／Request ID</value></data>
+  <data name="_historyCameraLabel.Text" xml:space="preserve"><value>Camera ID</value></data>
+  <data name="_historyPreviousButton.Text" xml:space="preserve"><value>上一頁</value></data>
+  <data name="_historyNextButton.Text" xml:space="preserve"><value>下一頁</value></data>
+  <data name="_historyCancelButton.Text" xml:space="preserve"><value>取消查詢</value></data>
+  <data name="_historyRecipeButton.Text" xml:space="preserve"><value>當時配方</value></data>
+  <data name="_historyGoldenButton.Text" xml:space="preserve"><value>當時基準圖</value></data>
+  <data name="_historyReplayButton.Text" xml:space="preserve"><value>離線重檢</value></data>
+  <data name="_dataRootBackupButton.Text" xml:space="preserve"><value>完整資料備份</value></data>
+  <data name="_geometricRoiButton.Text" xml:space="preserve"><value>多形狀 ROI</value></data>
+  <data name="_serialPortButton.Text" xml:space="preserve"><value>Serial 通訊</value></data>
+  <data name="_historyTimelineButton.Text" xml:space="preserve"><value>事件時間軸</value></data>
+  <data name="_copyRecipeButton.Text" xml:space="preserve"><value>複製配方</value></data>
+  <data name="_compareRecipeButton.Text" xml:space="preserve"><value>版本比較</value></data>
+  <data name="_autoSaveDraft.Text" xml:space="preserve"><value>自動儲存草稿</value></data>
+  <data name="_storageMaintenanceButton.Text" xml:space="preserve"><value>儲存維護設定</value></data>
+  <data name="_histogramButton.Text" xml:space="preserve"><value>影像直方圖</value></data>
+  <data name="_imageGeometryButton.Text" xml:space="preserve"><value>幾何影像變換</value></data>
+  <data name="_logRetentionButton.Text" xml:space="preserve"><value>Log 保留政策</value></data>
+  <data name="_artifactRetentionButton.Text" xml:space="preserve"><value>影像／CSV 封存</value></data>
+  <data name="_flowEditorButton.Text" xml:space="preserve"><value>流程／DAG</value></data>
+  <data name="_subflowButton.Text" xml:space="preserve"><value>子流程模板</value></data>
+  <data name="_acquisitionRequirementsButton.Text" xml:space="preserve"><value>配方取像／光源</value></data>
 </root>

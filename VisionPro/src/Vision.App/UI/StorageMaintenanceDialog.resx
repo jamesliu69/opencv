@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="$this.Text" xml:space="preserve"><value>儲存容量與自動備份設定</value></data>
+  <data name="_warningLabel.Text" xml:space="preserve"><value>容量預警門檻 (MiB)</value></data>
+  <data name="_minimumLabel.Text" xml:space="preserve"><value>最低保留容量 (MiB)</value></data>
+  <data name="_enabled.Text" xml:space="preserve"><value>啟用自動備份（僅限已授權的停止生產維護時段）</value></data>
+  <data name="_destinationLabel.Text" xml:space="preserve"><value>備份目的地</value></data>
+  <data name="_browse.Text" xml:space="preserve"><value>選擇目錄</value></data>
+  <data name="_hoursLabel.Text" xml:space="preserve"><value>成功後間隔（小時）</value></data>
+  <data name="_retryLabel.Text" xml:space="preserve"><value>失敗後重試間隔（分鐘）</value></data>
+  <data name="_consent.Text" xml:space="preserve"><value>我確認 ZIP 未加密，含帳號雜湊、授權及客戶資料；目的地須受控保管。不自動清除既有備份。</value></data>
+  <data name="_save.Text" xml:space="preserve"><value>儲存</value></data>
+  <data name="_cancel.Text" xml:space="preserve"><value>取消</value></data>
+</root>

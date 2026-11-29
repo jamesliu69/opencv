@@ -5,18 +5,42 @@ namespace VisionPro;
 
 internal sealed partial class QualityReportDialog : Form
 {
-    private readonly QualityStatistics.Report _report;
+    private QualityStatistics.Report _report;
     private readonly Func<bool> _authorized;
     private readonly Action<string, string, string>? _audit;
+    private readonly SpcSettingsStore? _spcStore;
+    private readonly Func<bool>? _configureAuthorized;
     private bool _exporting;
+    private bool _configuring;
+    private bool _reportInvalid;
     private bool _revoked;
+    private QualityStatistics.ProductionPeriod[] _trendRows = [];
+    private QualityStatistics.Histogram? _selectedHistogram;
+    private sealed record RecipeChoice(QualityStatistics.RecipeKey Key)
+    {
+        public override string ToString() => $"{Key.RecipeId:D} / v{Key.RecipeVersion} / {Key.RecipeHash}";
+    }
+    private sealed record HistogramChoice(QualityStatistics.Histogram Value)
+    {
+        public override string ToString()
+        {
+            var key = Value.Key;
+            var metric = key.Measurement;
+            return $"{metric.Tool.ToolName} / {metric.Measurement} ({metric.Unit}) | " +
+                $"v{metric.Tool.Recipe.RecipeVersion} | 批號 {key.Lot} | {key.CameraId ?? "未記錄相機"} | " +
+                $"{key.ToolVersion ?? "未記錄工具版本"} | {Value.Samples.Count} 件";
+        }
+    }
 
     internal QualityReportDialog(QualityStatistics.Report report, Func<bool> authorized,
-        Action<string, string, string>? audit = null)
+        Action<string, string, string>? audit = null, SpcSettingsStore? spcStore = null,
+        Func<bool>? configureAuthorized = null)
     {
         _report = report ?? throw new ArgumentNullException(nameof(report));
         _authorized = authorized ?? throw new ArgumentNullException(nameof(authorized));
         _audit = audit;
+        _spcStore = spcStore;
+        _configureAuthorized = configureAuthorized;
         if (!Authorized()) throw new UnauthorizedAccessException("目前沒有品質報表權限。");
         InitializeComponent();
         var t = report.Totals;
@@ -27,7 +51,7 @@ internal sealed partial class QualityReportDialog : Form
         _paretoGrid.RowCount = report.NgPareto.Count;
         _measurementGrid.RowCount = report.Measurements.Count;
         _capabilityGrid.RowCount = report.Capabilities.Count;
-        _dailyChart.SetSeries("每日良率 (%)", report.DailyYield.Select(x => x.Date.ToString("MM-dd", CultureInfo.InvariantCulture)),
+        _dailyChart.SetSeries("每日總覽良率（全配方，%）", report.DailyYield.Select(x => x.Date.ToString("MM-dd", CultureInfo.InvariantCulture)),
             report.DailyYield.Select(x => x.Counts.Yield * 100), fixedMinimum: 0, fixedMaximum: 100);
         // 避免單一畫面數百個工具標籤重疊；表格及 CSV 保留全部資料。
         var top = report.NgPareto.Take(15).ToArray();
@@ -35,7 +59,18 @@ internal sealed partial class QualityReportDialog : Form
             top.Select(x => $"{x.Tool.ToolName} v{x.Tool.Recipe.RecipeVersion}"),
             top.Select(x => (double?)x.NgCount), bars: true, fixedMinimum: 0,
             cumulative: top.Select(x => x.CumulativeFraction));
+        _trendRecipe.Items.AddRange(report.ProductionTrend.Select(x => x.Recipe).Distinct()
+            .Select(key => new RecipeChoice(key)).Cast<object>().ToArray());
+        _period.Items.AddRange(["每小時", "每日", "每週（週一）", "每月"]);
+        _histogramSelector.Items.AddRange(report.Histograms.Select(h => new HistogramChoice(h)).Cast<object>().ToArray());
+        _period.SelectedIndex = 1;
+        if (_trendRecipe.Items.Count > 0) _trendRecipe.SelectedIndex = 0;
+        if (_histogramSelector.Items.Count > 0) _histogramSelector.SelectedIndex = 0;
+        TrendSelectionChanged(this, EventArgs.Empty);
+        HistogramSelectionChanged(this, EventArgs.Empty);
         CapabilitySelectionChanged(this, EventArgs.Empty);
+        _configureSpc.Visible = _spcStore is not null;
+        UpdateConfigurationButton();
     }
 
     protected override void OnShown(EventArgs e)
@@ -54,6 +89,7 @@ internal sealed partial class QualityReportDialog : Form
     private void AuthorizationTick(object? sender, EventArgs e)
     {
         if (!Authorized()) Revoke();
+        else UpdateConfigurationButton();
     }
 
     private void Revoke()
@@ -63,12 +99,13 @@ internal sealed partial class QualityReportDialog : Form
         _tabs.Visible = false;
         _summary.Text = "品質報表權限已失效。";
         _export.Enabled = false;
-        if (!_exporting) Close();
+        _configureSpc.Enabled = false;
+        if (!_exporting && !_configuring) Close();
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        if (_exporting) e.Cancel = true;
+        if (_exporting || _configuring) e.Cancel = true;
         base.OnFormClosing(e);
     }
 
@@ -76,11 +113,11 @@ internal sealed partial class QualityReportDialog : Form
 
     private async void ExportClicked(object? sender, EventArgs e)
     {
-        if (_exporting || _revoked) return;
+        if (_exporting || _configuring || _reportInvalid || _revoked) return;
         if (!Authorized()) { Revoke(); return; }
         using var picker = new FolderBrowserDialog
         {
-            Description = "選擇報表父資料夾，將建立新子資料夾並匯出完整六份 CSV。",
+            Description = $"選擇報表父資料夾，將建立新子資料夾並匯出完整 {QualityStatistics.CsvFileCount} 份 CSV。",
             UseDescriptionForTitle = true
         };
         if (picker.ShowDialog(this) != DialogResult.OK) return;
@@ -89,6 +126,7 @@ internal sealed partial class QualityReportDialog : Form
             $"Quality-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
         _exporting = true;
         _export.Enabled = false;
+        _configureSpc.Enabled = false;
         _close.Enabled = false;
         _status.Text = "正在匯出完整報表…";
         try
@@ -96,7 +134,7 @@ internal sealed partial class QualityReportDialog : Form
             await Task.Run(() => QualityStatistics.ExportCsv(destination, _report));
             _audit?.Invoke("QualityReportExport", destination, "Success");
             if (!_revoked)
-                MessageBox.Show(this, $"已匯出 6 份 CSV：\r\n{destination}", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, $"已匯出 {QualityStatistics.CsvFileCount} 份 CSV：\r\n{destination}", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -117,12 +155,89 @@ internal sealed partial class QualityReportDialog : Form
                 _export.Enabled = true;
                 _close.Enabled = true;
                 _status.Text = "良率 = OK / (OK + NG)";
+                UpdateConfigurationButton();
             }
         }
     }
 
     private static string Number(double? value) => value?.ToString("G6", CultureInfo.InvariantCulture) ?? "—";
     private static string Percent(double? value) => value?.ToString("P2", CultureInfo.InvariantCulture) ?? "—";
+
+    private void TrendSelectionChanged(object? sender, EventArgs e)
+    {
+        if (_trendRecipe.SelectedItem is not RecipeChoice recipe || _period.SelectedIndex < 0)
+        {
+            _trendRows = [];
+            _trendGrid.RowCount = 0;
+            _productionChart.Clear("完成產量", "沒有可用的配方紀錄");
+            _yieldChart.Clear("良率 (%)", "沒有可用的配方紀錄");
+            return;
+        }
+        var grain = (QualityStatistics.PeriodGranularity)_period.SelectedIndex;
+        _trendRows = _report.ProductionTrend.Where(x => x.Recipe == recipe.Key && x.Granularity == grain).ToArray();
+        _trendGrid.RowCount = _trendRows.Length;
+        _trendGrid.Invalidate();
+        var labels = _trendRows.Select(x => x.Label).ToArray();
+        _productionChart.SetSeries("完成產量（OK + NG）", labels,
+            _trendRows.Select(x => (double?)x.Completed), bars: true, fixedMinimum: 0);
+        _yieldChart.SetSeries("良率 (%)／僅有紀錄時段", labels,
+            _trendRows.Select(x => x.Counts.Yield * 100), fixedMinimum: 0, fixedMaximum: 100, connectPoints: false);
+    }
+
+    private void TrendValueNeeded(object? sender, DataGridViewCellValueEventArgs e)
+    {
+        if (e.RowIndex < 0 || e.RowIndex >= _trendRows.Length) return;
+        var x = _trendRows[e.RowIndex];
+        var c = x.Counts;
+        e.Value = e.ColumnIndex switch
+        {
+            0 => x.Label, 1 => x.Completed, 2 => c.Total, 3 => c.OK, 4 => c.NG,
+            5 => c.Error, 6 => c.Timeout, 7 => c.NotInspected, 8 => Percent(c.Yield), _ => null
+        };
+    }
+
+    private void HistogramSelectionChanged(object? sender, EventArgs e)
+    {
+        _selectedHistogram = (_histogramSelector.SelectedItem as HistogramChoice)?.Value;
+        var h = _selectedHistogram;
+        _histogramGrid.RowCount = h?.Bins.Count ?? 0;
+        _histogramGrid.Invalidate();
+        if (h is null)
+        {
+            _histogramInfo.Text = "沒有可用的量測樣本。";
+            _histogramChart.Clear("Histogram", "沒有可用資料");
+            return;
+        }
+        var k = h.Key;
+        var m = k.Measurement;
+        string Exact(double? value) => value?.ToString("R", CultureInfo.InvariantCulture) ?? "—";
+        _histogramInfo.Text = $"Recipe {m.Tool.Recipe.RecipeId:D} v{m.Tool.Recipe.RecipeVersion} / {m.Tool.Recipe.RecipeHash}\r\n" +
+            $"工具 {m.Tool.ToolId:D} / {k.ToolVersion ?? "未記錄"}；{m.Measurement} ({m.Unit})；批號 {k.Lot}\r\n" +
+            $"相機 {k.CameraId ?? "未記錄"}；格式 {k.PixelFormat ?? "未記錄"}；{k.Width}×{k.Height}，stride {k.Stride}；" +
+            $"Nominal {Exact(k.Nominal)} / LSL {Exact(k.LowerLimit)} / USL {Exact(k.UpperLimit)}\r\n" +
+            $"有效 {h.Samples.Count:N0}，無效 {h.InvalidParts:N0}，區間 {h.Bins.Count}。" +
+            (k.MetadataComplete ? "依已記錄條件分組，仍需確認實際量測條件。" : "量測條件 metadata 不完整，僅供描述，不代表同一製程條件。");
+        if (h.Bins.Count == 0)
+        {
+            _histogramChart.Clear("Histogram", "沒有有效樣本");
+            return;
+        }
+        _histogramChart.SetSeries($"Histogram — {m.Measurement} ({m.Unit})",
+            h.Bins.Select(b => $"{b.Lower.ToString("G4", CultureInfo.InvariantCulture)}–{b.Upper.ToString("G4", CultureInfo.InvariantCulture)}"),
+            h.Bins.Select(b => (double?)b.Count), bars: true, fixedMinimum: 0, contiguousBars: true);
+    }
+
+    private void HistogramValueNeeded(object? sender, DataGridViewCellValueEventArgs e)
+    {
+        if (_selectedHistogram is not { } h || e.RowIndex < 0 || e.RowIndex >= h.Bins.Count) return;
+        var bin = h.Bins[e.RowIndex];
+        e.Value = e.ColumnIndex switch
+        {
+            0 => e.RowIndex + 1, 1 => bin.Lower.ToString("R", CultureInfo.InvariantCulture),
+            2 => bin.Upper.ToString("R", CultureInfo.InvariantCulture), 3 => bin.UpperInclusive ? "是" : "否",
+            4 => bin.Count, _ => null
+        };
+    }
 
     private void DailyValueNeeded(object? sender, DataGridViewCellValueEventArgs e)
     {
@@ -182,6 +297,7 @@ internal sealed partial class QualityReportDialog : Form
 
     private void CapabilitySelectionChanged(object? sender, EventArgs e)
     {
+        UpdateConfigurationButton();
         int index = _capabilityGrid.CurrentCell?.RowIndex ?? -1;
         if (index < 0 || index >= _report.Capabilities.Count)
         {
@@ -204,6 +320,71 @@ internal sealed partial class QualityReportDialog : Form
         _rChart.SetSeries("R 管制圖", chart.Points.Select(p => p.Id), chart.Points.Select(p => (double?)p.Range),
             limits: (chart.RangeLower, chart.RangeCenter, chart.RangeUpper));
     }
+
+    private bool CanConfigure()
+    {
+        try { return !_revoked && Authorized() && _configureAuthorized?.Invoke() == true; }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { return false; }
+    }
+
+    private void UpdateConfigurationButton()
+    {
+        if (_configureSpc is null || _tabs is null || _capabilityGrid is null) return;
+        int index = _capabilityGrid.CurrentCell?.RowIndex ?? -1;
+        _configureSpc.Enabled = _spcStore is not null && !_exporting && !_configuring &&
+            !_reportInvalid && _tabs.SelectedTab == _capabilityTab &&
+            index >= 0 && index < _report.Capabilities.Count &&
+            _report.SpcSamples.ContainsKey(_report.Capabilities[index].Key) && CanConfigure();
+    }
+
+    private void ReportTabChanged(object? sender, EventArgs e) => UpdateConfigurationButton();
+
+    private async void ConfigureSpcClicked(object? sender, EventArgs e)
+    {
+        int index = _capabilityGrid.CurrentCell?.RowIndex ?? -1;
+        if (_spcStore is null || _exporting || _configuring || _reportInvalid ||
+            index < 0 || index >= _report.Capabilities.Count || !CanConfigure()) return;
+        var key = _report.Capabilities[index].Key;
+        if (!_report.SpcSamples.TryGetValue(key, out var samples)) return;
+        _configuring = true;
+        _export.Enabled = _configureSpc.Enabled = false;
+        bool saved = false;
+        try
+        {
+            using var dialog = new SpcSettingsDialog(key, samples, _spcStore, CanConfigure, _audit);
+            dialog.ShowDialog(this);
+            saved = dialog.Saved;
+            if (!saved || _revoked) return;
+            _status.Text = "重新計算此篩選範圍的 SPC…";
+            var snapshot = _report;
+            _report = await Task.Run(() => _spcStore.Apply(snapshot));
+            if (_revoked) return;
+            _capabilityGrid.Invalidate();
+            CapabilitySelectionChanged(this, EventArgs.Empty);
+            _status.Text = "SPC 設定已儲存，報表已更新。";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (saved)
+            {
+                // 設定已變更但重算失敗，不得繼續顯示或匯出舊能力指標。
+                _reportInvalid = true;
+                _capabilityGrid.RowCount = 0;
+                _status.Text = "SPC 設定已儲存，請重新開啟報表。";
+            }
+            if (!_revoked) MessageBox.Show(this, ex.Message, "SPC 設定", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _configuring = false;
+            if (_revoked || !Authorized()) Revoke();
+            else
+            {
+                _export.Enabled = !_reportInvalid;
+                UpdateConfigurationButton();
+            }
+        }
+    }
 }
 
 /// <summary>固定 Designer 控件；僅自繪統計資料，不建立子控件。</summary>
@@ -214,6 +395,7 @@ internal sealed class QualityReportChart : Control
     private double?[] _values = [];
     private double[]? _cumulative;
     private bool _bars;
+    private bool _connectPoints = true, _contiguousBars;
     private double? _minimum, _maximum;
     private (double Lower, double Center, double Upper)? _limits;
 
@@ -234,13 +416,16 @@ internal sealed class QualityReportChart : Control
 
     internal void SetSeries(string title, IEnumerable<string> labels, IEnumerable<double?> values,
         bool bars = false, double? fixedMinimum = null, double? fixedMaximum = null,
-        IEnumerable<double>? cumulative = null, (double Lower, double Center, double Upper)? limits = null)
+        IEnumerable<double>? cumulative = null, (double Lower, double Center, double Upper)? limits = null,
+        bool connectPoints = true, bool contiguousBars = false)
     {
         _title = title;
         _empty = "沒有可用資料";
         _labels = labels.ToArray();
         _values = values.Select(x => x is double d && double.IsFinite(d) ? x : null).ToArray();
         _bars = bars;
+        _connectPoints = connectPoints;
+        _contiguousBars = contiguousBars;
         _minimum = fixedMinimum;
         _maximum = fixedMaximum;
         _cumulative = cumulative?.ToArray();
@@ -304,7 +489,7 @@ internal sealed class QualityReportChart : Control
             g.DrawLine(center, left, Y(c.Center), right, Y(c.Center));
         }
         PointF? last = null, lastCumulative = null;
-        float barWidth = Math.Max(1, (right - left) / _values.Length * 0.6f);
+        float barWidth = Math.Max(1, (right - left) / _values.Length * (_contiguousBars ? 1F : 0.6F));
         int stride = Math.Max(1, (int)Math.Ceiling(_values.Length / Math.Max(1F, (right - left) / 90F)));
         using var labelFormat = new StringFormat { Alignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
         for (int i = 0; i < _values.Length; i++)
@@ -317,7 +502,7 @@ internal sealed class QualityReportChart : Control
                     g.FillRectangle(bar, x - barWidth / 2, current.Y, barWidth, Math.Max(0, bottom - current.Y));
                 else
                 {
-                    if (last is PointF previous) g.DrawLine(data, previous, current);
+                    if (_connectPoints && last is PointF previous) g.DrawLine(data, previous, current);
                     bool outOfControl = _limits is { } ctl && (value < ctl.Lower || value > ctl.Upper);
                     g.FillEllipse(outOfControl ? Brushes.Firebrick : point, x - 2.5F, current.Y - 2.5F, 5, 5);
                 }

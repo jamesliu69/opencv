@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="$this.Text" xml:space="preserve"><value>SPC 規格及合理子組設定</value></data>
+  <data name="_lowerLabel.Text" xml:space="preserve"><value>下規格限 LSL</value></data>
+  <data name="_upperLabel.Text" xml:space="preserve"><value>上規格限 USL</value></data>
+  <data name="_conditionsLabel.Text" xml:space="preserve"><value>量測條件、校正及合理子組形成方式（必填）</value></data>
+  <data name="_confirmed.Text" xml:space="preserve"><value>已確認量測條件及樣本一致</value></data>
+  <data name="_stable.Text" xml:space="preserve"><value>已確認製程穩定</value></data>
+  <data name="_distribution.Text" xml:space="preserve"><value>已確認常態方法適用</value></data>
+  <data name="_groupLabel.Text" xml:space="preserve"><value>明確子組 ID</value></data>
+  <data name="_assign.Text" xml:space="preserve"><value>指派選取工件</value></data>
+  <data name="_remove.Text" xml:space="preserve"><value>取消選取工件指派</value></data>
+  <data name="_save.Text" xml:space="preserve"><value>儲存設定</value></data>
+  <data name="_cancel.Text" xml:space="preserve"><value>取消</value></data>
+  <data name="_col0.HeaderText" xml:space="preserve"><value>時間 (ISO 時區)</value></data>
+  <data name="_col1.HeaderText" xml:space="preserve"><value>序號</value></data>
+  <data name="_col2.HeaderText" xml:space="preserve"><value>批號</value></data>
+  <data name="_col3.HeaderText" xml:space="preserve"><value>量測值</value></data>
+  <data name="_col4.HeaderText" xml:space="preserve"><value>子組 ID</value></data>
+  <data name="_col5.HeaderText" xml:space="preserve"><value>Request ID</value></data>
+</root>

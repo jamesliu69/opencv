@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="$this.Text" xml:space="preserve"><value>VisionPro | 影像 Histogram</value></data>
+  <data name="_channelLabel.Text" xml:space="preserve"><value>取樣通道</value></data>
+  <data name="_binsLabel.Text" xml:space="preserve"><value>均勻分箱數</value></data>
+  <data name="_hint.Text" xml:space="preserve"><value>橫軸為原始 DN，縱軸為像素數；分箱超過畫面寬度時顯示各欄最大單箱計數。CSV 保留完整分箱及上下界（左閉右開）。Mono 可能是前處理提取的色彩通道，非 BGR。</value></data>
+  <data name="_export.Text" xml:space="preserve"><value>匯出完整 CSV</value></data>
+  <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
+</root>

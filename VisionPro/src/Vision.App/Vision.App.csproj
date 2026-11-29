@@ -13,9 +13,16 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.23.2" />
+    <PackageReference Include="ZXing.Net" Version="0.16.9" />
+    <PackageReference Include="Tesseract" Version="5.2.0" />
+    <PackageReference Include="System.IO.Ports" Version="10.0.0" />
     <PackageReference Include="Serilog" Version="4.4.0" />
     <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
     <PackageReference Include="Serilog.Sinks.Async" Version="2.1.0" />
+    <PackageReference Include="OPCFoundation.NetStandard.Opc.Ua.Server" Version="[2.0.2]" />
+    <PackageReference Include="OPCFoundation.NetStandard.Opc.Ua.Client" Version="[2.0.2]" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="[10.0.13]" />
     <Content Include="../../recipe-schema.xsd" Link="recipe-schema.xsd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup Condition="'$(NativeBridgePath)' != ''">

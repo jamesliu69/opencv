@@ -22,6 +22,64 @@
       <xs:enumeration value="QrCode"/>
       <xs:enumeration value="TemplateLocation"/>
       <xs:enumeration value="Caliper"/>
+      <xs:enumeration value="BlobAnalysis"/>
+      <xs:enumeration value="LineFit"/>
+      <xs:enumeration value="CircleFit"/>
+      <xs:enumeration value="EllipseFit"/>
+      <xs:enumeration value="ColorDifference"/>
+      <xs:enumeration value="Preprocess"/>
+      <xs:enumeration value="AiClassification"/>
+      <xs:enumeration value="AiObjectDetection"/>
+      <xs:enumeration value="AiSegmentation"/>
+      <xs:enumeration value="Barcode"/>
+      <xs:enumeration value="OcrText"/>
+      <xs:enumeration value="AiAnomalyDetection"/>
+      <xs:enumeration value="FeatureLocation"/>
+      <xs:enumeration value="Registration"/>
+      <xs:enumeration value="RingMeasurement"/>
+      <xs:enumeration value="EdgePairMeasurement"/>
+      <xs:enumeration value="ContourArea"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="PreprocessingKind">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Gray"/>
+      <xs:enumeration value="Blue"/>
+      <xs:enumeration value="Green"/>
+      <xs:enumeration value="Red"/>
+      <xs:enumeration value="BrightnessContrast"/>
+      <xs:enumeration value="Gamma"/>
+      <xs:enumeration value="Normalize"/>
+      <xs:enumeration value="GaussianBlur"/>
+      <xs:enumeration value="MedianBlur"/>
+      <xs:enumeration value="BilateralFilter"/>
+      <xs:enumeration value="Sharpen"/>
+      <xs:enumeration value="FixedThreshold"/>
+      <xs:enumeration value="Otsu"/>
+      <xs:enumeration value="AdaptiveMean"/>
+      <xs:enumeration value="AdaptiveGaussian"/>
+      <xs:enumeration value="Erode"/>
+      <xs:enumeration value="Dilate"/>
+      <xs:enumeration value="Open"/>
+      <xs:enumeration value="Close"/>
+      <xs:enumeration value="TopHat"/>
+      <xs:enumeration value="BlackHat"/>
+      <xs:enumeration value="Sobel"/>
+      <xs:enumeration value="Scharr"/>
+      <xs:enumeration value="Laplacian"/>
+      <xs:enumeration value="Canny"/>
+      <xs:enumeration value="HsvHue"/>
+      <xs:enumeration value="HsvSaturation"/>
+      <xs:enumeration value="HsvValue"/>
+      <xs:enumeration value="HlsHue"/>
+      <xs:enumeration value="HlsLightness"/>
+      <xs:enumeration value="HlsSaturation"/>
+      <xs:enumeration value="LabLightness"/>
+      <xs:enumeration value="LabA"/>
+      <xs:enumeration value="LabB"/>
+      <xs:enumeration value="LuvLightness"/>
+      <xs:enumeration value="LuvU"/>
+      <xs:enumeration value="LuvV"/>
     </xs:restriction>
   </xs:simpleType>
   <xs:simpleType name="AlignmentMode">
@@ -190,6 +248,40 @@
       <xs:element name="Height" type="PositiveInt"/>
     </xs:sequence>
   </xs:complexType>
+  <xs:simpleType name="RoiShapeKind">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Rectangle"/>
+      <xs:enumeration value="RotatedRectangle"/>
+      <xs:enumeration value="Circle"/>
+      <xs:enumeration value="Ellipse"/>
+      <xs:enumeration value="Polygon"/>
+      <xs:enumeration value="Line"/>
+      <xs:enumeration value="Point"/>
+      <xs:enumeration value="Annulus"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:complexType name="RoiShape">
+    <xs:sequence>
+      <xs:element name="Kind" type="RoiShapeKind"/>
+      <xs:element name="Exclude" type="xs:boolean"/>
+      <xs:element name="Locked" type="xs:boolean"/>
+      <xs:element name="X" type="xs:double"/>
+      <xs:element name="Y" type="xs:double"/>
+      <xs:element name="Width" type="xs:double"/>
+      <xs:element name="Height" type="xs:double"/>
+      <xs:element name="AngleDegrees" type="xs:double"/>
+      <xs:element name="Points" minOccurs="0">
+        <xs:complexType><xs:sequence>
+          <xs:element name="Point" minOccurs="1" maxOccurs="256">
+            <xs:complexType><xs:sequence>
+              <xs:element name="X" type="xs:double"/>
+              <xs:element name="Y" type="xs:double"/>
+            </xs:sequence></xs:complexType>
+          </xs:element>
+        </xs:sequence></xs:complexType>
+      </xs:element>
+    </xs:sequence>
+  </xs:complexType>
   <xs:complexType name="Quality">
     <xs:sequence>
       <xs:element name="BitDepth" type="BitDepth"/>
@@ -211,6 +303,21 @@
       <xs:element name="ReferenceRegion" type="Roi"/>
       <xs:element name="MinimumScore" type="Score"/>
       <xs:element name="MinimumPeakGap" type="PeakGap"/>
+      <xs:element name="EstablishFixture" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="Pattern" minOccurs="0">
+        <xs:complexType><xs:sequence>
+          <xs:element name="MinimumAngle" type="xs:double"/>
+          <xs:element name="MaximumAngle" type="xs:double"/>
+          <xs:element name="AngleStep" type="xs:double"/>
+          <xs:element name="MinimumScale" type="xs:double"/>
+          <xs:element name="MaximumScale" type="xs:double"/>
+          <xs:element name="ScaleStep" type="xs:double"/>
+          <xs:element name="AcceptedMinimumAngle" type="xs:double"/>
+          <xs:element name="AcceptedMaximumAngle" type="xs:double"/>
+          <xs:element name="AcceptedMinimumScale" type="xs:double"/>
+          <xs:element name="AcceptedMaximumScale" type="xs:double"/>
+        </xs:sequence></xs:complexType>
+      </xs:element>
     </xs:sequence>
   </xs:complexType>
   <xs:complexType name="Caliper">
@@ -221,6 +328,66 @@
       <xs:element name="MeasurePair" type="xs:boolean"/>
       <xs:element name="MinimumPx" type="PixelDistance"/>
       <xs:element name="MaximumPx" type="PixelDistance"/>
+      <xs:element name="World" minOccurs="0">
+        <xs:complexType><xs:sequence>
+          <xs:element name="Nominal" type="xs:double"/>
+          <xs:element name="Minimum" type="xs:double"/>
+          <xs:element name="Maximum" type="xs:double"/>
+        </xs:sequence></xs:complexType>
+      </xs:element>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:simpleType name="AdvancedMetric">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Count"/>
+      <xs:enumeration value="TotalArea"/>
+      <xs:enumeration value="LargestArea"/>
+      <xs:enumeration value="Perimeter"/>
+      <xs:enumeration value="Circularity"/>
+      <xs:enumeration value="Rectangularity"/>
+      <xs:enumeration value="Solidity"/>
+      <xs:enumeration value="AspectRatio"/>
+      <xs:enumeration value="Holes"/>
+      <xs:enumeration value="CenterX"/>
+      <xs:enumeration value="CenterY"/>
+      <xs:enumeration value="Major"/>
+      <xs:enumeration value="Minor"/>
+      <xs:enumeration value="Angle"/>
+      <xs:enumeration value="Rms"/>
+      <xs:enumeration value="MeanDeltaE"/>
+      <xs:enumeration value="MaximumDeltaE"/>
+      <xs:enumeration value="OuterDiameter"/>
+      <xs:enumeration value="InnerDiameter"/>
+      <xs:enumeration value="CenterOffset"/>
+      <xs:enumeration value="MinimumWall"/>
+      <xs:enumeration value="MaximumWall"/>
+      <xs:enumeration value="MinimumDistance"/>
+      <xs:enumeration value="MidpointDistance"/>
+      <xs:enumeration value="IntersectionX"/>
+      <xs:enumeration value="IntersectionY"/>
+      <xs:enumeration value="ContourArea"/>
+      <xs:enumeration value="OuterArea"/>
+      <xs:enumeration value="HoleArea"/>
+      <xs:enumeration value="ContourCount"/>
+      <xs:enumeration value="HierarchyDepth"/>
+      <xs:enumeration value="HullVertices"/>
+      <xs:enumeration value="HullArea"/>
+      <xs:enumeration value="HullPerimeter"/>
+      <xs:enumeration value="ApproximationVertices"/>
+      <xs:enumeration value="DefectCount"/>
+      <xs:enumeration value="MaximumDefectDepth"/>
+      <xs:enumeration value="RotatedMajor"/>
+      <xs:enumeration value="RotatedMinor"/>
+      <xs:enumeration value="RotatedAngle"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:complexType name="Advanced">
+    <xs:sequence>
+      <xs:element name="Metric" type="AdvancedMetric"/>
+      <xs:element name="Dark" type="xs:boolean"/>
+      <xs:element name="Nominal" type="xs:double"/>
+      <xs:element name="Minimum" type="xs:double"/>
+      <xs:element name="Maximum" type="xs:double"/>
     </xs:sequence>
   </xs:complexType>
   <xs:complexType name="Tool">
@@ -230,6 +397,11 @@
       <xs:element name="Kind" type="ToolKind"/>
       <xs:element name="Enabled" type="xs:boolean"/>
       <xs:element name="Region" type="Roi" minOccurs="0"/>
+      <xs:element name="Shapes" minOccurs="0">
+        <xs:complexType><xs:sequence>
+          <xs:element name="Shape" type="RoiShape" minOccurs="1" maxOccurs="64"/>
+        </xs:sequence></xs:complexType>
+      </xs:element>
       <xs:element name="Threshold" type="Threshold"/>
       <xs:element name="MinArea" type="PositiveInt"/>
       <xs:element name="MinCount" type="NonNegativeInt"/>
@@ -238,15 +410,180 @@
       <xs:element name="Alignment" type="AlignmentMode"/>
       <xs:element name="Morphology" type="Morphology"/>
       <xs:element name="KernelSize" type="KernelSize"/>
+      <xs:element name="UseFixture" type="xs:boolean" minOccurs="0"/>
       <xs:element name="Quality" type="Quality" minOccurs="0"/>
       <xs:element name="Qr" type="Qr" minOccurs="0"/>
       <xs:element name="Template" type="Template" minOccurs="0"/>
       <xs:element name="Caliper" type="Caliper" minOccurs="0"/>
+      <xs:element name="Advanced" type="Advanced" minOccurs="0"/>
+      <xs:element name="Preprocessing" minOccurs="0">
+        <xs:complexType><xs:sequence>
+          <xs:element name="Kind" type="PreprocessingKind"/>
+          <xs:element name="Parameter1" type="xs:double"/>
+          <xs:element name="Parameter2" type="xs:double"/>
+          <xs:element name="Kernel" type="xs:nonNegativeInteger"/>
+          <xs:element name="ApplyToGolden" type="xs:boolean" minOccurs="0"/>
+        </xs:sequence></xs:complexType>
+      </xs:element>
+      <xs:element name="Ai" minOccurs="0">
+        <xs:complexType><xs:sequence>
+          <xs:element name="ModelId" type="Guid"/>
+          <xs:element name="ModelVersion" type="PositiveInt"/>
+          <xs:element name="ManifestSha256" type="Sha256"/>
+          <xs:element name="AcceptedClass" type="xs:nonNegativeInteger"/>
+          <xs:element name="MinimumConfidence" type="xs:double"/>
+          <xs:element name="Count" minOccurs="0">
+            <xs:complexType><xs:sequence>
+              <xs:element name="Minimum" type="xs:nonNegativeInteger"/>
+              <xs:element name="Maximum" type="xs:int"/>
+              <xs:element name="NmsThreshold" type="xs:double"/>
+            </xs:sequence></xs:complexType>
+          </xs:element>
+          <xs:element name="Coverage" minOccurs="0">
+            <xs:complexType><xs:sequence>
+              <xs:element name="Minimum" type="xs:double"/>
+              <xs:element name="Maximum" type="xs:double"/>
+            </xs:sequence></xs:complexType>
+          </xs:element>
+          <xs:element name="MaximumAnomalyScore" type="xs:double" minOccurs="0"/>
+        </xs:sequence></xs:complexType>
+      </xs:element>
+      <xs:element name="Barcode" minOccurs="0">
+        <xs:complexType><xs:sequence>
+          <xs:element name="Kind" type="xs:string"/>
+          <xs:element name="Match" type="xs:string"/>
+          <xs:element name="ExpectedText" type="QrText"/>
+        </xs:sequence></xs:complexType>
+      </xs:element>
+      <xs:element name="Ocr" minOccurs="0">
+        <xs:complexType><xs:sequence>
+          <xs:element name="Language" type="xs:string"/>
+          <xs:element name="DataSha256" type="Sha256"/>
+          <xs:element name="ManifestSha256" type="Sha256"/>
+          <xs:element name="Layout" type="xs:string"/>
+          <xs:element name="ExpectedText" type="QrText"/>
+          <xs:element name="MinimumConfidence" type="xs:double"/>
+          <xs:element name="ExactText" type="xs:boolean"/>
+        </xs:sequence></xs:complexType>
+      </xs:element>
+      <xs:element name="Feature" minOccurs="0">
+        <xs:complexType><xs:sequence>
+          <xs:element name="ReferenceRegion" type="Roi"/>
+          <xs:element name="Detector" type="xs:string"/>
+          <xs:element name="Matcher" type="xs:string"/>
+          <xs:element name="MaximumFeatures" type="xs:int"/>
+          <xs:element name="RatioThreshold" type="xs:double"/>
+          <xs:element name="MinimumInliers" type="xs:int"/>
+          <xs:element name="MinimumInlierRatio" type="xs:double"/>
+          <xs:element name="MaximumReprojectionError" type="xs:double"/>
+        </xs:sequence></xs:complexType>
+      </xs:element>
+      <xs:element name="Composite" minOccurs="0">
+        <xs:complexType><xs:sequence>
+          <xs:element name="World" type="xs:boolean"/>
+          <xs:element name="MaximumRmsPx" type="xs:double"/>
+          <xs:element name="Edges" minOccurs="0">
+            <xs:complexType><xs:sequence>
+              <xs:element name="SecondRegion" type="Roi"/>
+              <xs:element name="FirstAxis" type="CaliperAxis"/>
+              <xs:element name="FirstPolarity" type="EdgePolarity"/>
+              <xs:element name="SecondAxis" type="CaliperAxis"/>
+              <xs:element name="SecondPolarity" type="EdgePolarity"/>
+              <xs:element name="MinimumGradient" type="Gradient"/>
+              <xs:element name="Samples" type="xs:int"/>
+            </xs:sequence></xs:complexType>
+          </xs:element>
+        </xs:sequence></xs:complexType>
+      </xs:element>
+      <xs:element name="Position" minOccurs="0">
+        <xs:complexType><xs:sequence>
+          <xs:element name="NominalX" type="xs:double"/>
+          <xs:element name="NominalY" type="xs:double"/>
+          <xs:element name="ToleranceX" type="xs:double"/>
+          <xs:element name="ToleranceY" type="xs:double"/>
+        </xs:sequence></xs:complexType>
+      </xs:element>
+      <xs:element name="Registration" minOccurs="0">
+        <xs:complexType><xs:sequence>
+          <xs:element name="Mode" type="xs:string"/>
+          <xs:element name="MaximumShiftPx" type="xs:int"/>
+          <xs:element name="MinimumCorrelation" type="xs:double"/>
+          <xs:element name="MinimumPeakGap" type="xs:double"/>
+          <xs:element name="MinimumPhaseResponse" type="xs:double"/>
+          <xs:element name="AcceptedMaximumShift" type="xs:double"/>
+        </xs:sequence></xs:complexType>
+      </xs:element>
+      <xs:element name="Flow" minOccurs="0">
+        <xs:complexType><xs:sequence>
+          <xs:element name="Dependencies">
+            <xs:complexType><xs:sequence>
+              <xs:element name="ToolId" type="Guid" minOccurs="0" maxOccurs="256"/>
+            </xs:sequence></xs:complexType>
+          </xs:element>
+          <xs:element name="ImageInput" type="Guid" minOccurs="0"/>
+          <xs:element name="FixtureInput" type="Guid" minOccurs="0"/>
+          <xs:element name="Condition" type="xs:string"/>
+          <xs:element name="ConditionInput" type="Guid" minOccurs="0"/>
+          <xs:element name="Group" type="xs:string"/>
+        </xs:sequence></xs:complexType>
+      </xs:element>
     </xs:sequence>
   </xs:complexType>
   <xs:complexType name="Tools">
     <xs:sequence>
       <xs:element name="Tool" type="Tool" minOccurs="0" maxOccurs="256"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="CalibrationValues">
+    <xs:sequence>
+      <xs:element name="Value" type="xs:double" minOccurs="1" maxOccurs="14"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="Calibration">
+    <xs:sequence>
+      <xs:element name="Payload">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="Id" type="xs:string"/>
+            <xs:element name="Version" type="PositiveInt"/>
+            <xs:element name="Name" type="xs:string"/>
+            <xs:element name="Actor" type="xs:string"/>
+            <xs:element name="CreatedUtc" type="xs:dateTime"/>
+            <xs:element name="ExpiresUtc" type="xs:dateTime"/>
+            <xs:element name="Width" type="PositiveInt"/>
+            <xs:element name="Height" type="PositiveInt"/>
+            <xs:element name="Columns" type="PositiveInt"/>
+            <xs:element name="Rows" type="PositiveInt"/>
+            <xs:element name="SquareMillimeters" type="xs:double"/>
+            <xs:element name="Board" minOccurs="0">
+              <xs:complexType><xs:sequence>
+                <xs:element name="Kind" type="xs:string"/>
+                <xs:element name="MarkerMillimeters" type="xs:double"/>
+                <xs:element name="Dictionary" type="xs:int"/>
+              </xs:sequence></xs:complexType>
+            </xs:element>
+            <xs:element name="CameraMatrix" type="CalibrationValues"/>
+            <xs:element name="Distortion" type="CalibrationValues"/>
+            <xs:element name="RmsPx" type="xs:double"/>
+            <xs:element name="Samples">
+              <xs:complexType>
+                <xs:sequence>
+                  <xs:element name="Sample" minOccurs="5" maxOccurs="100">
+                    <xs:complexType>
+                      <xs:sequence>
+                        <xs:element name="FileName" type="xs:string"/>
+                        <xs:element name="Sha256" type="Sha256"/>
+                        <xs:element name="ErrorPx" type="xs:double"/>
+                      </xs:sequence>
+                    </xs:complexType>
+                  </xs:element>
+                </xs:sequence>
+              </xs:complexType>
+            </xs:element>
+          </xs:sequence>
+          <xs:attribute name="format" type="xs:int" use="required" fixed="1"/>
+        </xs:complexType>
+      </xs:element>
     </xs:sequence>
   </xs:complexType>
   <xs:complexType name="Recipe">
@@ -259,6 +596,29 @@
       <xs:element name="CreatedAt" type="xs:dateTime" minOccurs="0"/>
       <xs:element name="ModifiedBy" type="Actor" minOccurs="0"/>
       <xs:element name="ModifiedAt" type="xs:dateTime" minOccurs="0"/>
+      <xs:element name="PublishedBy" type="Actor" minOccurs="0"/>
+      <xs:element name="PublishedAt" type="xs:dateTime" minOccurs="0"/>
+      <xs:element name="Calibration" type="Calibration" minOccurs="0"/>
+      <xs:element name="PlanarCalibration" minOccurs="0">
+        <xs:complexType><xs:sequence>
+          <xs:element name="Payload" type="xs:anyType"/>
+        </xs:sequence></xs:complexType>
+      </xs:element>
+      <xs:element name="Acquisition" minOccurs="0">
+        <xs:complexType><xs:sequence>
+          <xs:element name="CameraId" type="xs:string" minOccurs="0"/>
+          <xs:element name="Width" type="PositiveInt"/>
+          <xs:element name="Height" type="PositiveInt"/>
+          <xs:element name="PixelFormat" type="xs:string"/>
+        </xs:sequence></xs:complexType>
+      </xs:element>
+      <xs:element name="Lighting" minOccurs="0">
+        <xs:complexType><xs:sequence>
+          <xs:element name="Name" type="xs:string"/>
+          <xs:element name="SetupNotes" type="xs:string"/>
+        </xs:sequence></xs:complexType>
+      </xs:element>
+      <xs:element name="FlowParallelism" type="xs:int" minOccurs="0"/>
       <xs:element name="Tools" type="Tools"/>
     </xs:sequence>
   </xs:complexType>

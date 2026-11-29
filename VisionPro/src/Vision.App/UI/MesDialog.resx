@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="_stationLabel.Text" xml:space="preserve"><value>MES 站別</value></data>
+  <data name="_endpointLabel.Text" xml:space="preserve"><value>本機 HTTP 端點</value></data>
+  <data name="_timeoutLabel.Text" xml:space="preserve"><value>逾時（ms）</value></data>
+  <data name="_attemptsLabel.Text" xml:space="preserve"><value>每次最多嘗試</value></data>
+  <data name="_delayLabel.Text" xml:space="preserve"><value>重試間隔（ms）</value></data>
+  <data name="_autoLabel.Text" xml:space="preserve"><value>量產自動入列</value></data>
+  <data name="_autoEnqueue.Text" xml:space="preserve"><value>啟用（僅寫入本機，不自動傳送）</value></data>
+  <data name="_autoStart.Text" xml:space="preserve"><value>目前停用</value></data>
+  <data name="_recover.Text" xml:space="preserve"><value>補掃已提交結果</value></data>
+  <data name="_recentLabel.Text" xml:space="preserve"><value>最近已提交結果</value></data>
+  <data name="_requestLabel.Text" xml:space="preserve"><value>Request ID</value></data>
+  <data name="_queueLabel.Text" xml:space="preserve"><value>持久化出站紀錄</value></data>
+  <data name="_status.Text" xml:space="preserve"><value>尚未傳送；僅允許本機 127.0.0.1。</value></data>
+  <data name="_save.Text" xml:space="preserve"><value>儲存 XML</value></data>
+  <data name="_loadRecent.Text" xml:space="preserve"><value>載入最近結果</value></data>
+  <data name="_enqueue.Text" xml:space="preserve"><value>持久化入列</value></data>
+  <data name="_refresh.Text" xml:space="preserve"><value>重新整理</value></data>
+  <data name="_send.Text" xml:space="preserve"><value>傳送指定結果</value></data>
+  <data name="_sendPending.Text" xml:space="preserve"><value>重送待確認（20 筆）</value></data>
+  <data name="_cancel.Text" xml:space="preserve"><value>取消</value></data>
+  <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
+  <data name="_pendingOnly.Text" xml:space="preserve"><value>僅顯示待確認</value></data>
+  <data name="$this.Text" xml:space="preserve"><value>MES 出站設定與診斷（本機）</value></data>
+  <data name="_idColumn.HeaderText" xml:space="preserve"><value>Request ID</value></data>
+  <data name="_stationColumn.HeaderText" xml:space="preserve"><value>站別</value></data>
+  <data name="_stateColumn.HeaderText" xml:space="preserve"><value>狀態</value></data>
+  <data name="_attemptColumn.HeaderText" xml:space="preserve"><value>嘗試次數</value></data>
+  <data name="_queuedColumn.HeaderText" xml:space="preserve"><value>入列時間</value></data>
+  <data name="_ackColumn.HeaderText" xml:space="preserve"><value>確認時間</value></data>
+  <data name="_errorColumn.HeaderText" xml:space="preserve"><value>最後錯誤</value></data>
+  <data name="_endpointColumn.HeaderText" xml:space="preserve"><value>端點</value></data>
+</root>

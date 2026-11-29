@@ -12,7 +12,7 @@ internal static class StorageVerification
     private static void Reject(Action action, string message)
     {
         try { action(); }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or FormatException
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or FormatException
             or System.Xml.XmlException or ArgumentException) { return; }
         throw new InvalidOperationException(message);
     }
@@ -147,7 +147,186 @@ internal static class StorageVerification
         reopened.CheckHealth();
         File.AppendAllText(dayCsv, "\"partial");
         Reject(reopened.CheckHealth, "無提交日誌的 CSV 尾端損壞未偵測");
+        VerifyRetention(root, first, second, raw, date);
         Console.WriteLine("PASS file storage: XML/CSV/UTC partition/dedup/recovery/concurrency/backup/integrity");
+    }
+
+    /// <summary>保留政策：依 OK/NG 天數整日清除、永久保留、中斷復原、清除後健康與備份仍一致。</summary>
+    private static void VerifyRetention(string root, InspectionRecord first, InspectionRecord second, byte[] raw, DateTimeOffset date)
+    {
+        string retentionRoot = root + "-retention";
+        var repository = new ResultRepository(retentionRoot);
+        // day-10：OK + NG；day-3：OK + NG；今天：OK + NG（今天永不清除）。
+        DateTimeOffset today = new(2026, 6, 15, 12, 0, 0, TimeSpan.Zero);
+        var old = ForRequest(first, Guid.NewGuid(), today.AddDays(-10)) with { Status = InspectionStatus.OK, Tools = [] };
+        var oldNg = ForRequest(first, Guid.NewGuid(), today.AddDays(-10)) with { Status = InspectionStatus.NG, Tools = [] };
+        var recent = ForRequest(second, Guid.NewGuid(), today.AddDays(-3)) with { Status = InspectionStatus.OK };
+        var recentNg = ForRequest(first, Guid.NewGuid(), today.AddDays(-3)) with { Status = InspectionStatus.NG, Tools = [] };
+        var todayOk = ForRequest(second, Guid.NewGuid(), today.AddHours(-1)) with { Status = InspectionStatus.OK };
+        foreach (var record in new[] { old, oldNg, recent, recentNg, todayOk }) repository.Insert(record, raw, null);
+        Require(repository.Count(new()).Total == 5, "保留測試前置資料不正確");
+
+        // 政策：OK 7 天、NG 5 天 → 只清除 day-10 的 OK 與 NG；day-3 兩者保留。
+        var policy = new RetentionPolicy(7, 5);
+        var preview = repository.PreviewRetention(policy, today);
+        Require(preview.OkRecords == 1 && preview.NgRecords == 1 && preview.ProtectedCount == 3 &&
+            repository.Count(new()).Total == 5, "預覽改變資料或清除範圍不符");
+        Reject(() => repository.ApplyRetention(preview, () => false, true), "未授權清除成功");
+        Reject(() => repository.ApplyRetention(preview, () => true, false), "未確認清除成功");
+        var guarded = repository.PreviewRetention(new RetentionPolicy(7, 5, [old.RequestId]), today);
+        Require(guarded.OkRecords == 0 && guarded.NgRecords == 1 &&
+            guarded.Items.Single(x => x.RequestId == old.RequestId).Reason.Contains("指定保護"), "指定保護仍可清除");
+        string lockedFile = Path.Combine(retentionRoot, preview.Items.Single(x => x.RequestId == old.RequestId).RelativePath, "Source.png");
+        if (OperatingSystem.IsWindows())
+        {
+            using var hold = new FileStream(lockedFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var locked = repository.PreviewRetention(policy, today);
+            Require(locked.OkRecords == 0 && locked.NgRecords == 0 && locked.Items.Any(x => x.Reason.Contains("鎖定")),
+                "正在使用的資料仍可清除");
+            Reject(() => repository.ApplyRetention(preview, () => true, true), "預覽後資料鎖定仍可清除");
+        }
+        var report = repository.ApplyRetention(preview, () => true, true);
+        Require(report.OkRecords == 1 && report.NgRecords == 1 && report.Bytes > 0, "清除報告計數或位元組不正確");
+        repository.CheckHealth();
+        Require(repository.Count(new()).Total == 3 && repository.Count(new ResultRepository.Filter(Status: InspectionStatus.OK)).Total == 2 &&
+            repository.Count(new ResultRepository.Filter(Status: InspectionStatus.NG)).Total == 1, "保留政策清除範圍不正確");
+        Require(repository.Query(new ResultRepository.Filter(RequestId: old.RequestId)).Count == 0 &&
+            repository.Query(new ResultRepository.Filter(RequestId: recent.RequestId)).Single().RequestId == recent.RequestId,
+            "清除後已刪紀錄仍可查詢或未刪紀錄遺失");
+        string oldDay = Path.Combine(retentionRoot, today.AddDays(-10).UtcDateTime.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture));
+        Require(!Directory.EnumerateDirectories(Path.Combine(oldDay, "OK")).Any() && !Directory.EnumerateDirectories(Path.Combine(oldDay, "NG")).Any(),
+            "清除後日狀態目錄結構不正確");
+        Reject(() => repository.Insert(old, raw, null), "清除後 RequestId 可重複提交");
+        Reject(() => repository.ApplyRetention(preview, () => true, true), "過期預覽可重複清除");
+
+        // 永久保留：0 天不清除任何資料。
+        Require(repository.ApplyRetention(repository.PreviewRetention(new RetentionPolicy(0, 0), today), () => true, true)
+            is { OkRecords: 0, NgRecords: 0 }, "永久保留仍清除資料");
+        Require(repository.Count(new()).Total == 3, "永久保留改變資料");
+
+        // 中斷復原：模擬逐筆原子搬移已提交，永久 tombstone 尚未建立。
+        var reopened = new ResultRepository(retentionRoot);
+        string dayDirectory = Path.Combine(retentionRoot, today.AddDays(-3).UtcDateTime.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture));
+        string statusDirectory = Path.Combine(dayDirectory, "OK");
+        string holding = Path.Combine(retentionRoot, "_recovery", "Purged-" + recent.RequestId.ToString("N"));
+        Directory.Move(Directory.EnumerateDirectories(statusDirectory).Single(), holding);
+        reopened = new ResultRepository(retentionRoot);
+        reopened.CheckHealth();
+        Require(!Directory.Exists(holding) && reopened.Count(new()).Total == 2 && Directory.Exists(Path.Combine(dayDirectory, "NG")),
+            "清除中斷後未完成 tombstone／CSV 重建，或誤刪其他狀態");
+        Reject(() => reopened.Insert(recent, raw, null), "清除復原後 RequestId 可重複提交");
+
+        // 清除後備份/還原仍然有效。
+        string backup = retentionRoot + "-backup.zip";
+        reopened.Backup(backup);
+        string destination = retentionRoot + "-restored";
+        ResultRepository.Restore(backup, destination);
+        var copy = new ResultRepository(destination);
+        copy.CheckHealth();
+        Require(copy.Count(new()).Total == 2, "清除後備份還原資料不一致");
+        Reject(() => copy.Insert(old, raw, null), "備份還原遺失永久 tombstone");
+        Reject(() => copy.Insert(recent, raw, null), "備份還原遺失復原 tombstone");
+
+        // 已建立 tombstone、清除部分檔案且日投影重建中斷時，重新啟動必須可重入。
+        string interruptedPath = Directory.EnumerateDirectories(Path.Combine(dayDirectory, "NG")).Single();
+        string interruptedHolding = Path.Combine(retentionRoot, "_recovery", "Purged-" + recentNg.RequestId.ToString("N"));
+        string indexPath = Path.Combine(retentionRoot, "_index", recentNg.RequestId.ToString("N")[..2], recentNg.RequestId.ToString("N") + ".txt");
+        string oldIndex = File.ReadAllText(indexPath);
+        Directory.Move(interruptedPath, interruptedHolding);
+        File.WriteAllText(indexPath, "PURGED/1\n" + oldIndex);
+        File.Delete(Path.Combine(interruptedHolding, "Source.png"));
+        string incompleteProjection = Path.Combine(dayDirectory, "Inspection.csv." + Guid.NewGuid().ToString("N") + ".tmp");
+        File.WriteAllText(incompleteProjection, "partial");
+        reopened = new ResultRepository(retentionRoot);
+        reopened.CheckHealth();
+        Require(reopened.Count(new()).Total == 1 && !Directory.Exists(interruptedHolding) && !File.Exists(incompleteProjection),
+            "tombstone／部分刪除／CSV 暫存復原失敗");
+        Reject(() => reopened.Insert(recentNg, raw, null), "部分清除復原後 RequestId 可重複提交");
+
+        // 異常狀態及明確保護的過期工件永不進入清除。
+        string guardedRoot = root + "-retention-guarded";
+        var guardedRepo = new ResultRepository(guardedRoot);
+        var protectedOld = ForRequest(old, Guid.NewGuid(), today.AddDays(-20));
+        var errorOld = ForRequest(oldNg, Guid.NewGuid(), today.AddDays(-20)) with { Status = InspectionStatus.ERROR };
+        var removable = ForRequest(old, Guid.NewGuid(), today.AddDays(-20));
+        foreach (var record in new[] { protectedOld, errorOld, removable }) guardedRepo.Insert(record, raw, null);
+        var guardedPolicy = new RetentionPolicy(1, 1, [protectedOld.RequestId]);
+        var guardedPreview = guardedRepo.PreviewRetention(guardedPolicy, today);
+        Require(guardedPreview.OkRecords == 1 && guardedPreview.ProtectedCount == 2 &&
+            guardedPreview.Items.Single(x => x.RequestId == errorOld.RequestId).Reason.Contains("異常"), "異常結果未保護");
+        string outside = root + "-retention-outside";
+        Directory.CreateDirectory(outside);
+        string sentinel = Path.Combine(outside, "sentinel.txt");
+        File.WriteAllText(sentinel, "must survive");
+        string junction = Path.Combine(guardedRoot, "2019");
+        if (OperatingSystem.IsWindows())
+        {
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = $"/d /c mklink /J \"{junction}\" \"{outside}\"",
+                UseShellExecute = false, CreateNoWindow = true
+            }) ?? throw new InvalidOperationException("無法建立測試 junction。");
+            process.WaitForExit();
+            Require(process.ExitCode == 0, "建立測試 junction 失敗");
+        }
+        else Directory.CreateSymbolicLink(junction, outside);
+        try
+        {
+            var withLink = guardedRepo.PreviewRetention(guardedPolicy, today);
+            Require(withLink.Items.Any(x => x.RelativePath == "2019" && !x.Eligible && x.Reason.Contains("不安全")),
+                "未識別重新解析點");
+            guardedRepo.ApplyRetention(withLink, () => true, true);
+            Require(File.ReadAllText(sentinel) == "must survive" && Directory.Exists(junction),
+                "清除追蹤 junction 或刪除外部資料");
+        }
+        finally { Directory.Delete(junction); }
+        guardedRepo.CheckHealth();
+        Require(guardedRepo.Count(new()).Total == 2 &&
+            guardedRepo.Query(new ResultRepository.Filter(RequestId: protectedOld.RequestId)).Count == 1 &&
+            guardedRepo.Query(new ResultRepository.Filter(RequestId: errorOld.RequestId)).Count == 1,
+            "已保護或異常資料遭清除");
+
+        // 政策存取往返。
+        var store = new RetentionPolicyStore(retentionRoot + "-config");
+        Require(store.Load() == new RetentionPolicy(0, 0), "未設定時整筆結果必須永久保留");
+        var saved = new RetentionPolicy(30, 365, [todayOk.RequestId]);
+        store.Save(saved);
+        Require(new RetentionPolicyStore(retentionRoot + "-config").Load() == saved, "政策存取往返失敗");
+        Reject(() => store.ApplyConfirmed(reopened, reopened.PreviewRetention(policy, today), () => true, true),
+            "舊政策預覽可執行清除");
+        store.Save(new RetentionPolicy(0, 0), saved);
+        Require(File.Exists(retentionRoot + "-config\\Retention.xml.bak"), "保留政策缺少原版本備份");
+        Reject(() => store.Save(policy, saved), "過期政策設定覆蓋新設定");
+        Reject(() => new RetentionPolicy(-1, 10), "負數保留天數未拒絕");
+        Reject(() => new RetentionPolicy(0, 36501), "超限保留天數未拒絕");
+        File.WriteAllText(retentionRoot + "-config\\Retention.xml", "<RetentionPolicy version=\"1\"><OkDays>abc</OkDays><NgDays>5</NgDays></RetentionPolicy>");
+        Reject(() => new RetentionPolicyStore(retentionRoot + "-config").Load(), "損壞政策檔未拒絕");
+        Console.WriteLine("PASS retention: day purge/keep-forever/interrupted recovery/health/backup/policy store");
+    }
+
+    internal static void VerifyRetentionUi(string testRoot)
+    {
+        string root = Path.Combine(testRoot, "retention-ui-" + Guid.NewGuid().ToString("N"));
+        var repo = new ResultRepository(Path.Combine(root, "results"));
+        var store = new RetentionPolicyStore(Path.Combine(root, "config"));
+        using var dialog = new RetentionDialog(repo, store, () => true);
+        dialog.CreateControl();
+        dialog.PerformLayout();
+        Control Find(string name) => dialog.Controls.Find(name, true).Single();
+        var ok = (CheckBox)Find("_okEnabled");
+        var ng = (CheckBox)Find("_ngEnabled");
+        Require(!ok.Checked && !ng.Checked && !Find("_purge").Enabled &&
+            Find("_previewButton").Enabled && !Find("_save").Enabled, "未設定的 UI 不應啟用清除");
+        ok.Checked = true;
+        Require(Find("_okDays").Enabled && !Find("_ngDays").Enabled && Find("_save").Enabled &&
+            !Find("_previewButton").Enabled && !Find("_purge").Enabled, "未儲存政策不應可預覽或清除");
+        using var bitmap = new Bitmap(dialog.Width, dialog.Height);
+        dialog.DrawToBitmap(bitmap, dialog.ClientRectangle);
+        Require(repo.Count(new()).Total == 0 && store.Load() == new RetentionPolicy(0, 0),
+            "僅開啟或修改視窗即變更正式政策");
+        Reject(() => new RetentionDialog(repo, store, () => false), "未授權可開啟清除視窗");
+        Console.WriteLine("PASS retention UI: STA initialization, default disabled, dirty policy gates, unauthorized rejection");
     }
 
     private static InspectionRecord ForRequest(InspectionRecord record, Guid request, DateTimeOffset timestamp)

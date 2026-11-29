@@ -1,21 +1,18 @@
-# 2026-11-29 開發進度
+# VisionPro 開發進度（2026-11-29）
 
-現行原始碼：ABI 2、HEAD `b48fa91e`、離線 file/folder metadata 與 replay、棋盤校正管理/去畸變預覽、Modbus localhost 模擬、工件邊界 pause/resume、XML/TXT/CSV 檔案儲存、History ZIP 還原、品質 CSV 及 TXT Log 搜尋、Designer UI、帳號授權、統一建置與 unsigned DEVELOPMENT 安裝腳本。這些程式能力不等同整體商用驗收 PASS。
+主 checkout：`D:\Repo\opencv\VisionPro`，目前為 ABI2 開發中 Alpha，HEAD `71e5e15b6b` 加未提交功能擴充；工作樹真實狀態以 Git 為準。沒有擅自提交、推送、合併或發行。
 
-## 最新 ABI2 同版本證據（HEAD b48fa91e，詳 [BENCHMARK](docs/qa/BENCHMARK.md)）
+現有功能、驗收證據及邊界以 [完整需求矩陣](docs/development/REQUIREMENTS_MATRIX.md)、[TASKS](docs/development/TASKS.md)、[TEST_MATRIX](docs/qa/TEST_MATRIX.md)、[BENCHMARK](docs/qa/BENCHMARK.md) 為準。原生 OpenCV、固定 Designer、XML/TXT/CSV、DAG、幾何 ROI、校正、傳統 AOI、ONNX CPU、工業文字、歷史重檢、品質管理、完整資料根備份和本機通訊皆已有實作；不同模組的已驗證範圍及限制見矩陣。
 
-- Build + CTest 3/3 + self-test 29/0：`.build/evidence/build-20261129-140442-124-0a4d0484`
-- UI smoke 23 PASS、DPI=96：`.build/evidence/ui-20261129-140610-890-7b0bfdd6`
-- 10k framework-dependent：29/0、10000 persisted、0 mismatch、448.9 s：`.build/evidence/benchmark-20261129-140652-671-a1dc3ddc`
-- 10k self-contained 發行包：29/0、0 mismatch、374.3 s；304 檔案 manifest、CycloneDX 1.5 SBOM：`dist/publish-20261129-141609-101-4fc21909`
-- 完整產品 installer 編譯 PASS（首次真實 payload）、NotSigned、39.8 MB：`dist/installer/installer-development-20261129-142437-964-582385c8`
+## 最新已收取的報告
 
-歷史 `abi2-full-regression.txt` 間歇 FAIL（Journal rename 暫時鎖）已修正並經 3 輪回歸 PASS；原報告保留。上述證據文件已推送至自有 fork `jamesliu69/opencv` 的 `codex/visionpro-aoi`（commit `23219a9ad0`）。
+- Native：`.build/composite-native/ctest.log`，12/12。
+- Managed：`.build/evidence/feature-expansion-regression-12.txt`，66 PASS/0 FAIL、100 筆 persisted、0 mismatch；Build-15 有一個 nullable warning，後續已修正，需新報告確認。
+- UI：`.build/evidence/feature-expansion-ui-08.txt`，54 PASS、96 DPI；此為複合量測整合時的版本，不代表後續新增 UI 已驗收。
+- 相位／ECC 原生專項 CTest 與 P/Invoke 已 PASS；後續完整整合與其他新工具證據以最新測試矩陣為準。
 
-## 已有歷史證據
+先前 ABI1 10k 初次 FAIL 及修正版 24/0、較早 ABI2 b48fa91e 10k×2 及 DEVELOPMENT installer 編譯保留於 BENCHMARK。不得當成當前擴充工作樹的發行驗證。
 
-ABI 1 檔案儲存修正版：`.build/evidence/final-10000-retry-verification.txt`，PASS=24 / FAIL=0，10,000 筆 persisted、mismatch=0，489.526 s，mean=48.921 ms，p95=96.638 ms，p99=166.723 ms，max=655.063 ms，peak RSS=101109760 bytes。64×64 PNG、2 工具、原圖保存、無疊圖；初次 `final-10000-verification.txt` PASS=22 / FAIL=1 保留，不抹除失敗。舊 `integration-10000.txt` 為更早基線，不作現行證據。
+## 商用 gate
 
-`.build/evidence/current-ui.txt` 為先前 UI smoke，驗證 1366×768/1920×1080 三頁切換、F11/Esc、四個 dialog 初始化、DPI 96；已被上方 ABI2 UI 報告取代，保留作歷史。Inno Setup 6.7.1 隔離文字 fixture compile PASS、NotSigned，已由完整產品 installer 編譯取代。
-
-商用 gate 尚未通過（實機、8h/24h、百萬筆、clean OS、actual Designer、user onboarding、Inno 商用授權、乾淨 Windows 安裝）。詳 [開發進度](docs/development/PROGRESS.md)、[測試矩陣](docs/qa/TEST_MATRIX.md)、[效能](docs/qa/BENCHMARK.md)。
+仍未放行。實體設備、光學／標準件／客戶真值、百萬筆、實際 VS Designer、使用者獨立操作、乾淨 Windows、商用授權、簽章及商標須另行驗收。依最新指令，不以固定長測延誤功能開發，也不把未執行的長期穩定性標為通過。

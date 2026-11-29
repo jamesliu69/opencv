@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="$this.Text" xml:space="preserve"><value>VisionPro | Serial Port 通訊設定</value></data>
+  <data name="_hint.Text" xml:space="preserve"><value>正式串口須手動輸入 COM 名稱並明確確認啟動。離線驗證使用獨立雙向 Stream，不列舉串口、不自動連線；JSON UTF-8/LF，主站一請求一回覆，重連使用原 RequestId。</value></data>
+  <data name="_status.Text" xml:space="preserve"><value>未連線；保存設定不會開啟實體設備。</value></data>
+  <data name="_portLabel.Text" xml:space="preserve"><value>COM 名稱</value></data>
+  <data name="_baudLabel.Text" xml:space="preserve"><value>Baud rate</value></data>
+  <data name="_parityLabel.Text" xml:space="preserve"><value>Parity</value></data>
+  <data name="_dataBitsLabel.Text" xml:space="preserve"><value>Data bits</value></data>
+  <data name="_stopBitsLabel.Text" xml:space="preserve"><value>Stop bits</value></data>
+  <data name="_handshakeLabel.Text" xml:space="preserve"><value>Handshake</value></data>
+  <data name="_frameLabel.Text" xml:space="preserve"><value>Frame 逾時 (ms)</value></data>
+  <data name="_writeLabel.Text" xml:space="preserve"><value>回覆逾時 (ms)</value></data>
+  <data name="_inspectionLabel.Text" xml:space="preserve"><value>檢測逾時 (ms)</value></data>
+  <data name="_sourceLabel.Text" xml:space="preserve"><value>本機影像來源目錄</value></data>
+  <data name="_browse.Text" xml:space="preserve"><value>選擇目錄</value></data>
+  <data name="_diagnostics.Text" xml:space="preserve"><value>尚未建立 Serial session。未經手動確認，不會向設備送出資料。</value></data>
+  <data name="_save.Text" xml:space="preserve"><value>保存 XML 設定</value></data>
+  <data name="_start.Text" xml:space="preserve"><value>手動啟動實體串口</value></data>
+  <data name="_disconnect.Text" xml:space="preserve"><value>停止／斷線</value></data>
+  <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
+</root>

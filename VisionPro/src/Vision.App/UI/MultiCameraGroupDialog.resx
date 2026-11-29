@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="$this.Text" xml:space="preserve"><value>VisionPro 離線多相機群組檢測</value></data>
+  <data name="_runTab.Text" xml:space="preserve"><value>群組檢測</value></data>
+  <data name="_historyTab.Text" xml:space="preserve"><value>群組 History</value></data>
+  <data name="_hint.Text" xml:space="preserve"><value>同一工件選擇 2–8 台相機各自的影像及發布配方；全部相機成果驗證後才提交群組。獨立離線歷史，不納入單相機量產統計或 MES。</value></data>
+  <data name="_cameraLabel.Text" xml:space="preserve"><value>相機識別</value></data>
+  <data name="_recipeLabel.Text" xml:space="preserve"><value>發布配方</value></data>
+  <data name="_sourceLabel.Text" xml:space="preserve"><value>來源影像</value></data>
+  <data name="_serialLabel.Text" xml:space="preserve"><value>工件序號</value></data>
+  <data name="_lotLabel.Text" xml:space="preserve"><value>批號</value></data>
+  <data name="_timeoutLabel.Text" xml:space="preserve"><value>群組總時限（秒）</value></data>
+  <data name="_browse.Text" xml:space="preserve"><value>選擇影像</value></data>
+  <data name="_add.Text" xml:space="preserve"><value>加入相機</value></data>
+  <data name="_remove.Text" xml:space="preserve"><value>移除選取</value></data>
+  <data name="_run.Text" xml:space="preserve"><value>執行群組</value></data>
+  <data name="_stop.Text" xml:space="preserve"><value>停止作業</value></data>
+  <data name="_refresh.Text" xml:space="preserve"><value>更新歷史</value></data>
+  <data name="_load.Text" xml:space="preserve"><value>驗證並開啟</value></data>
+  <data name="_quarantine.Text" xml:space="preserve"><value>隔離未完成群組</value></data>
+  <data name="_original.Text" xml:space="preserve"><value>個別相機原圖</value></data>
+  <data name="_overlay.Text" xml:space="preserve"><value>個別相機疊圖</value></data>
+  <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
+  <data name="_inputCamera.HeaderText" xml:space="preserve"><value>相機 ID</value></data>
+  <data name="_inputRecipe.HeaderText" xml:space="preserve"><value>發布配方</value></data>
+  <data name="_inputSource.HeaderText" xml:space="preserve"><value>獨立來源影像</value></data>
+  <data name="_resultCamera.HeaderText" xml:space="preserve"><value>相機 ID</value></data>
+  <data name="_resultStatus.HeaderText" xml:space="preserve"><value>相機判定</value></data>
+  <data name="_resultRecipe.HeaderText" xml:space="preserve"><value>配方版本</value></data>
+  <data name="_resultRequest.HeaderText" xml:space="preserve"><value>RequestId</value></data>
+  <data name="_resultFrame.HeaderText" xml:space="preserve"><value>FrameId</value></data>
+</root>

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="_idLabel.Text" xml:space="preserve"><value>Camera ID</value></data>
+  <data name="_modeLabel.Text" xml:space="preserve"><value>來源模式</value></data>
+  <data name="_sourceLabel.Text" xml:space="preserve"><value>來源路徑 / 裝置</value></data>
+  <data name="_devicesLabel.Text" xml:space="preserve"><value>Windows 相機清單</value></data>
+  <data name="_timeoutLabel.Text" xml:space="preserve"><value>操作逾時（ms）</value></data>
+  <data name="_stateLabel.Text" xml:space="preserve"><value>狀態</value></data>
+  <data name="_capLabel.Text" xml:space="preserve"><value>實際功能</value></data>
+  <data name="_previewLabel.Text" xml:space="preserve"><value>影像預覽</value></data>
+  <data name="_metadataLabel.Text" xml:space="preserve"><value>影格資訊</value></data>
+  <data name="_status.Text" xml:space="preserve"><value>請選擇來源。</value></data>
+  <data name="_choose.Text" xml:space="preserve"><value>選擇來源</value></data>
+  <data name="_discover.Text" xml:space="preserve"><value>搜尋裝置</value></data>
+  <data name="_save.Text" xml:space="preserve"><value>儲存設定</value></data>
+  <data name="_connect.Text" xml:space="preserve"><value>連線</value></data>
+  <data name="_disconnect.Text" xml:space="preserve"><value>斷線</value></data>
+  <data name="_capture.Text" xml:space="preserve"><value>單張預覽</value></data>
+  <data name="_live.Text" xml:space="preserve"><value>連續預覽</value></data>
+  <data name="_stop.Text" xml:space="preserve"><value>停止</value></data>
+  <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
+  <data name="$this.Text" xml:space="preserve"><value>相機與離線影像模擬</value></data>
+</root>
