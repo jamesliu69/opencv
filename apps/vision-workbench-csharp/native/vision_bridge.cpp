@@ -271,6 +271,9 @@ VW_API int vw_threshold_raw(const void* input, const void* mask_input, double cu
             // 即使只量測門檻，OpenCV 仍會檢查目的矩陣的尺寸與型別。只量測時不寫像素。
             result = dry_run ? source : source.clone();
             *measured = cv::thresholdWithMask(source, result, mask, cutoff, maximum, flags);
+            // OpenCV 的整數邊界捷徑可能填寫整張結果，須還原未選取的樣本。
+            if (!dry_run)
+                source.copyTo(result, mask == 0);
         }
         else
             *measured = cv::threshold(source, result, cutoff, maximum, flags);

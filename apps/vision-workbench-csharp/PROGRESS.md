@@ -2,7 +2,7 @@
 
 工作樹為 `D:\Github\opencv-workbench-csharp`，分支為 `codex/vision-workbench-csharp`。v2 基線是 `9ad5df34b8766edea41d95119c58999d7fc50ef1`。OpenCV 來源提交及逐項狀態見 [OPEN_CV_COVERAGE.md](OPEN_CV_COVERAGE.md)。
 
-從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 至 05 分別為 `7c09c0a0ed`、`950f93c154`、`654537f87a`、`30f7cf8396`、`44182f65d9`。批次 05 的驗收補強為 `5d37962001`。批次 06 的提交主旨為 `feat(vision-workbench): 接入多深度門檻、遮罩與只量測`。
+從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 至 06 分別為 `7c09c0a0ed`、`950f93c154`、`654537f87a`、`30f7cf8396`、`44182f65d9`、`6438799f47`。批次 05 的驗收補強為 `5d37962001`。批次 06 的遮罩修正主旨為 `fix(vision-workbench): 保留整數門檻邊界的遮罩外樣本`。
 
 ## 批次 01　門檻與形態學
 
@@ -51,9 +51,10 @@
 
 - **基線**　同一 OpenCV 靜態庫的已知答案為 8U 遮罩 Otsu 回傳 20、16U Otsu 回傳 1,000、32FC2 固定門檻回傳 0.5。探針也顯示 8U 的不可表示門檻經底層整數轉換後與輸入差異很大，橋接因此檢查數值範圍。原生探針及建置來源在 `.build/evidence/threshold-options`。[對照報告](.build/evidence/threshold-options/probe.txt)
 - **入口**　C# `NativeImage.FromSamples` 可直接建立七種原生深度的二維矩陣。用 `NativeVision.ThresholdRaw` 取得實際門檻與同型像素，可選同尺寸 8UC1 遮罩及 `dryRun`。遮罩外保留來源像素，呼叫端可選只量測數值。
-- **Release 與離線驗收**　14 項成品自測通過。逐樣本核對五種固定模式、負數門檻、16U 遮罩 Otsu、浮點多通道、Triangle 遇均勻零值的門檻 1、全零遮罩、只量測、來源獨立性及錯誤尺寸／深度／數值。[Release 驗收](dist/20261129-081535-736/verification.txt)
-- **桌面回歸**　同一 ZIP 乾淨解壓啟動。既有開啟、反向 Triangle、復原、形態學與各種 PNG／JPEG 匯出皆通過。新增的多深度及遮罩門檻由 C# 成品自測驗證。下一批接桌面門檻數值。[桌面報告](.build/evidence/processing-ui-20261129-081540-132/report.txt)
-- **免安裝包**　`dist/20261129-081535-736/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `D86B059A8FE5CF7DBC6A7051043C626788227BF8050549103A668CD99BB337CF`。
+- **遮罩邊界修正**　OpenCV 整數門檻捷徑可能將遮罩外樣本一同填寫。成品 DLL 重現 8U 遮罩外的 20 被改為 0，橋接補回遮罩外來源值後，原樣本與上下門檻重試均相符。回歸涵蓋 8U、16U、16S 及全零遮罩。[修正前](.build/evidence/threshold-options/masked-boundary-before.txt) [修正後](.build/evidence/threshold-options/masked-boundary-after.txt)
+- **Release 與離線驗收**　14 項成品自測通過。逐樣本核對五種固定模式、負數門檻、16U 遮罩 Otsu、浮點多通道、Triangle 遇均勻零值的門檻 1、全零遮罩、只量測、來源獨立性及錯誤尺寸／深度／數值。[Release 驗收](dist/20261129-081809-199/verification.txt)
+- **桌面回歸**　同一 ZIP 乾淨解壓啟動。既有開啟、反向 Triangle、復原、形態學與各種 PNG／JPEG 匯出皆通過。新增的多深度及遮罩門檻由 C# 成品自測驗證。下一批接桌面門檻數值。[桌面報告](.build/evidence/processing-ui-20261129-081813-585/report.txt)
+- **免安裝包**　`dist/20261129-081809-199/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `D1AF91FEF2400431DD8349AE7EED07A019F135581472CBB11F959B4F926D5C57`。
 - **盤點**　矩陣 54 列，含 19 列已離線驗證、4 列已實作待驗證、10 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
 
 ## 重跑

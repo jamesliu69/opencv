@@ -21,6 +21,14 @@ internal static class RawThresholdVerification
             new short[] { -30000, -8, -8, -8 });
         using var unsigned16 = Create<ushort>([1000, 1000, 60000, 60000], 4, 1, ImageDepth.UInt16);
         using var split = Create<byte>([1, 0, 2, 0], 4, 1, ImageDepth.UInt8);
+        Applied(NativeVision.ThresholdRaw(image, 255, 255, ThresholdMode.Binary, mask: split), 255, image.Layout,
+            new byte[] { 0, 10, 0, 255 });
+        Applied(NativeVision.ThresholdRaw(image, -1, 255, ThresholdMode.Binary, mask: split), -1, image.Layout,
+            new byte[] { 255, 10, 255, 255 });
+        Applied(NativeVision.ThresholdRaw(signed16, short.MaxValue, 255, ThresholdMode.Binary, mask: split),
+            short.MaxValue, signed16.Layout, new short[] { 0, -8, 0, 12000 });
+        Applied(NativeVision.ThresholdRaw(unsigned16, ushort.MaxValue, 65535, ThresholdMode.Binary, mask: split),
+            ushort.MaxValue, unsigned16.Layout, new ushort[] { 0, 1000, 0, 60000 });
         Applied(NativeVision.ThresholdRaw(unsigned16, 0, 65535, ThresholdMode.Binary, ThresholdMethod.Otsu, split),
             1000, unsigned16.Layout, new ushort[] { 0, 1000, 65535, 60000 });
         Require(NativeVision.ThresholdRaw(unsigned16, 0, 65535, ThresholdMode.Binary, ThresholdMethod.Otsu, dryRun: true)
@@ -45,6 +53,8 @@ internal static class RawThresholdVerification
         using var clear = Create(new byte[8], 4, 2, ImageDepth.UInt8);
         Applied(NativeVision.ThresholdRaw(masked, 80, 255, ThresholdMode.Binary, mask: clear),
             80, masked.Layout, maskingSamples);
+        Applied(NativeVision.ThresholdRaw(masked, 255, 255, ThresholdMode.Binary, mask: clear),
+            255, masked.Layout, maskingSamples);
 
         using var uniform = Create<byte>([0, 0, 0, 0], 4, 1, ImageDepth.UInt8);
         Applied(NativeVision.ThresholdRaw(uniform, 0, 255, ThresholdMode.Binary, ThresholdMethod.Triangle),
