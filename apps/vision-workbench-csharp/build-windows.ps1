@@ -38,6 +38,8 @@ if (-not $OpenCvBuild) {
     # shortcut: MSVC 14.52 的 /O2 會在目前 core 原始碼觸發 C1001，待較新版編譯器驗證後再恢復預設旗標。
     $opencvArgs = @(
         '-S', $repo, '-B', $OpenCvBuild
+        # 避免 PATH 中的 MinGW cc 被當成組譯器，使 MSVC 建置誤判為 MINGW 並連結 pthread。
+        '-DCMAKE_ASM_COMPILER=cl.exe'
         '-DCMAKE_CXX_FLAGS_RELEASE=/O1 /Ob1 /DNDEBUG'
         '-DBUILD_LIST=core,imgproc,imgcodecs,objdetect,calib,video'
         '-DBUILD_SHARED_LIBS=OFF', '-DBUILD_WITH_STATIC_CRT=ON'

@@ -85,6 +85,7 @@ internal static class WorkbenchVerification
         Check(results, "OpenCV HSV、HLS、全範圍色相及標記保護", HueColorVerification.Run);
         Check(results, "OpenCV XYZ、YCrCb、三通道 YUV 及演算法提示", ComponentColorVerification.Run);
         Check(results, "OpenCV 輪廓近似、凸包索引、旋轉矩形與極端整數", ContourGeometryVerification.Run);
+        Check(results, "輪廓疊繪衍生幾何", ContourDerivedGeometryVerification.Run);
         Check(results, "點線與封閉幾何、交點、布林運算及標註轉入", GeoVerification.Run);
         if (samples is not null)
         {

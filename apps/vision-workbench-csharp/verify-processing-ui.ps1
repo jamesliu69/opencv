@@ -326,6 +326,17 @@ if ($CheckContours) {
         $ring.Dispose()
     }
     $contourHash = (Get-FileHash -LiteralPath $contourInput).Hash
+    $concaveInput = Join-Path $evidence '凹輪廓來源.png'
+    $concave = [Drawing.Bitmap]::new(15, 15)
+    $graphics = [Drawing.Graphics]::FromImage($concave)
+    try {
+        $graphics.Clear([Drawing.Color]::Black)
+        $graphics.FillRectangle([Drawing.Brushes]::White, 2, 2, 11, 11)
+        $graphics.FillRectangle([Drawing.Brushes]::Black, 7, 2, 4, 5)
+        $concave.Save($concaveInput, [Drawing.Imaging.ImageFormat]::Png)
+    } finally { $graphics.Dispose(); $concave.Dispose() }
+    $concaveHash = (Get-FileHash -LiteralPath $concaveInput).Hash
+    $geometryExports = @{}
     $contourOversize = Join-Path $evidence '超寬輪廓來源.png'
     $oversize = [Drawing.Bitmap]::new(16385, 1)
     try { $oversize.Save($contourOversize, [Drawing.Imaging.ImageFormat]::Png) }
@@ -554,6 +565,27 @@ try {
                 Find-Control $window '2 個輪廓（未計算階層）。' ([Windows.Automation.ControlType]::Text)
             }
         }
+        $click = Start-Click '開啟輪廓影像'
+        Submit-FileDialog $concaveInput
+        $click.GetAwaiter().GetResult()
+        Select-Option '輪廓階層' '外輪廓'
+        foreach ($geometry in @('凸包', '封閉簡化', '最小旋轉框')) {
+            Select-Option '輪廓幾何疊繪' $geometry
+            if ($geometry -eq '封閉簡化') {
+                $epsilon = Wait-For '封閉簡化 epsilon px' { Find-Control $window '封閉簡化 epsilon px' ([Windows.Automation.ControlType]::Edit) }
+                $epsilon.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('20')
+            }
+            (Start-Click '擷取輪廓').GetAwaiter().GetResult()
+            $null = Wait-For "$geometry 輪廓" { Find-Control $window '1 個輪廓，1 個無父層。' ([Windows.Automation.ControlType]::Text) }
+            $files = @{ Png = (Join-Path $evidence "$geometry.png"); Csv = (Join-Path $evidence "$geometry.csv") }
+            foreach ($export in @{ '匯出輪廓 PNG' = $files.Png; '匯出輪廓 CSV' = $files.Csv }.GetEnumerator()) {
+                $click = Start-Click $export.Key
+                Submit-FileDialog $export.Value
+                $click.GetAwaiter().GetResult()
+                $null = Wait-For "$geometry $($export.Key)" { Test-Path -LiteralPath $export.Value }
+            }
+            $geometryExports[$geometry] = $files
+        }
     }
 } finally {
     if (-not $process.HasExited) {
@@ -729,5 +761,34 @@ if ($CheckContours) {
         }
     } finally { $overlay.Dispose() }
     $checks += 'PASS 桌面輪廓階層、外輪廓、LinkRuns、拒絕超寬圖並保留來源、CSV 數值與頂點、原尺寸 PNG 及來源雜湊'
+    $originalRows = $null
+    foreach ($geometry in @('凸包', '封閉簡化', '最小旋轉框')) {
+        $files = $geometryExports[$geometry]
+        $data = @(Import-Csv -LiteralPath $files.Csv)
+        $raw = @($data | Where-Object 記錄 -EQ '頂點' | ForEach-Object { "$($_.X),$($_.Y)" })
+        if ($null -eq $originalRows) { $originalRows = $raw -join ';' }
+        elseif (($raw -join ';') -ne $originalRows) { throw "$geometry 改變了原始輪廓頂點。" }
+        $derived = @($data | Where-Object 記錄 -EQ '衍生頂點')
+        if (@($derived | Where-Object 衍生幾何 -NE $geometry).Count -ne 0) { throw "$geometry 的 CSV 類型不符。" }
+        if ($geometry -eq '封閉簡化') {
+            if ($derived.Count -ne 1) { throw 'epsilon 20 的封閉簡化應只剩一個頂點。' }
+            if ("$($derived[0].衍生X),$($derived[0].衍生Y)" -notin $raw) { throw '封閉簡化頂點不屬於原始輪廓。' }
+        } else {
+            $actual = @($derived | ForEach-Object { '{0},{1}' -f [double]$_.衍生X, [double]$_.衍生Y } | Sort-Object)
+            $expected = @('2,2', '2,12', '12,2', '12,12' | Sort-Object)
+            if (($actual -join ';') -ne ($expected -join ';')) { throw "$geometry 頂點不符：$($actual -join ';')。" }
+        }
+        $image = [Drawing.Bitmap]::new($files.Png)
+        try {
+            if ($geometry -eq '凸包' -and $image.GetPixel(8, 2).ToArgb() -ne [Drawing.Color]::Lime.ToArgb()) { throw '凸包 PNG 未繪出跨越凹口的綠色線段。' }
+            if ($geometry -eq '最小旋轉框' -and $image.GetPixel(8, 2).ToArgb() -ne [Drawing.Color]::Yellow.ToArgb()) { throw '旋轉框 PNG 未繪出跨越凹口的黃色線段。' }
+            if ($geometry -eq '封閉簡化') {
+                $x = [int][double]$derived[0].衍生X; $y = [int][double]$derived[0].衍生Y
+                if ($image.GetPixel($x, $y).ToArgb() -ne [Drawing.Color]::Magenta.ToArgb()) { throw '封閉簡化 PNG 未繪出洋紅頂點。' }
+            }
+        } finally { $image.Dispose() }
+    }
+    if ((Get-FileHash -LiteralPath $concaveInput).Hash -ne $concaveHash) { throw '凹輪廓來源影像已改變。' }
+    $checks += 'PASS 桌面凸包、封閉簡化及最小旋轉框：核對凹輪廓 CSV、PNG 像素與來源雜湊'
 }
 $checks | Tee-Object -FilePath (Join-Path $evidence 'report.txt')

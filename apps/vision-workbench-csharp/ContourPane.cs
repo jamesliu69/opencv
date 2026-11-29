@@ -17,8 +17,9 @@ internal sealed class ContourPane : AoiPaneBase
         }
     }
 
-    /// <summary>持有同一次運算的輪廓、量測及可匯出的原尺寸疊圖。</summary>
-    private sealed record Analysis(ContourResult[] Contours, Bitmap Overlay) : IDisposable
+    /// <summary>持有同一次運算的輪廓、量測、衍生頂點及可匯出的原尺寸疊圖。</summary>
+    private sealed record Analysis(ContourResult[] Contours, ContourPoint[][] Derived, ContourOverlayMode OverlayMode,
+        Bitmap Overlay) : IDisposable
     {
         /// <summary>釋放已完成運算的疊圖。</summary>
         public void Dispose() => Overlay.Dispose();
@@ -34,7 +35,9 @@ internal sealed class ContourPane : AoiPaneBase
     private readonly Label _imageName;
     /// <summary>指定前景閾值、提取階層及邊界點簡化方式。</summary>
     private readonly TextBox _threshold;
-    private readonly ComboBox _foreground, _retrieval, _approximation;
+    private readonly ComboBox _foreground, _retrieval, _approximation, _overlayMode;
+    /// <summary>只在封閉簡化模式使用的最大邊界誤差。</summary>
+    private readonly TextBox _epsilon;
     /// <summary>以虛擬資料列顯示完整結果，避免同時建立數千個表格控制項。</summary>
     private readonly ListView _table;
     /// <summary>依來源與結果啟用擷取及匯出。</summary>
@@ -55,6 +58,10 @@ internal sealed class ContourPane : AoiPaneBase
         _approximation = LabeledChoice(extraction, "輪廓簡化", "全部邊界點", "線段端點", "TC89 L1", "TC89 KCOS");
         _retrieval.SelectedIndex = (int)ContourRetrieval.Tree;
         _approximation.SelectedIndex = (int)ContourApproximation.Simple - 1;
+        var geometry = Row();
+        _overlayMode = LabeledChoice(geometry, "輪廓幾何疊繪", "只有原始輪廓", "凸包", "封閉簡化", "最小旋轉框");
+        _epsilon = Field(geometry, "封閉簡化 epsilon px", "2", 95);
+        _epsilon.Enabled = false;
         _find = Button(Row(), "擷取輪廓", Find);
         var export = Row();
         _savePng = Button(export, "匯出輪廓 PNG", SavePng);
@@ -66,7 +73,7 @@ internal sealed class ContourPane : AoiPaneBase
         ContentPanel.Controls.Add(_previews);
         _original = Preview(_previews, "原始影像");
         _overlay = Preview(_previews, "輪廓疊圖");
-        Hint("青色是無父層的輪廓，橘色是子輪廓。LinkRuns 依本版 OpenCV 回傳平面清單。CSV 含階層、外接框及原圖頂點。");
+        Hint("青色是無父層的輪廓，橘色是子輪廓；衍生幾何以綠色、洋紅或黃色顯示。LinkRuns 依本版 OpenCV 回傳平面清單。CSV 保留原始輪廓，並附所選幾何的原圖頂點。");
         _threshold.TextChanged += (_, _) => InvalidateAnalysis();
         _foreground.SelectedIndexChanged += (_, _) => InvalidateAnalysis();
         _retrieval.SelectedIndexChanged += (_, _) =>
@@ -76,6 +83,15 @@ internal sealed class ContourPane : AoiPaneBase
             InvalidateAnalysis();
         };
         _approximation.SelectedIndexChanged += (_, _) => InvalidateAnalysis();
+        _overlayMode.SelectedIndexChanged += (_, _) =>
+        {
+            _epsilon.Enabled = _overlayMode.SelectedIndex == (int)ContourOverlayMode.ClosedApproximation;
+            InvalidateAnalysis();
+        };
+        _epsilon.TextChanged += (_, _) =>
+        {
+            if (_overlayMode.SelectedIndex == (int)ContourOverlayMode.ClosedApproximation) InvalidateAnalysis();
+        };
         UpdateButtons();
     }
 
@@ -160,7 +176,10 @@ internal sealed class ContourPane : AoiPaneBase
         var retrieval = linkRuns ? ContourRetrieval.CComp :
             hierarchy ? (ContourRetrieval)_retrieval.SelectedIndex : ContourRetrieval.List;
         var approximation = (ContourApproximation)(_approximation.SelectedIndex + 1);
-        Work("正在擷取與量測輪廓…", () => Analyze(source, cutoff, mode, retrieval, approximation, linkRuns, hierarchy), value =>
+        var overlayMode = (ContourOverlayMode)_overlayMode.SelectedIndex;
+        double epsilon = overlayMode == ContourOverlayMode.ClosedApproximation ? ReadEpsilon() : 0;
+        Work("正在擷取與量測輪廓…", () => Analyze(source, cutoff, mode, retrieval, approximation, linkRuns, hierarchy,
+            overlayMode, epsilon), value =>
         {
             _analysis?.Dispose();
             _analysis = value;
@@ -177,13 +196,16 @@ internal sealed class ContourPane : AoiPaneBase
 
     /// <summary>從灰階樣本產生獨立前景遮罩，原圖及來源樣本保持原樣。</summary>
     private static Analysis Analyze(Source source, int cutoff, ThresholdMode mode,
-        ContourRetrieval retrieval, ContourApproximation approximation, bool linkRuns, bool hierarchy)
+        ContourRetrieval retrieval, ContourApproximation approximation, bool linkRuns, bool hierarchy,
+        ContourOverlayMode overlayMode, double epsilon)
     {
         using var mask = NativeVision.ThresholdRaw(source.Gray, cutoff, 255, mode).Image
             ?? throw new InvalidOperationException("無法建立輪廓遮罩。");
         ContourResult[] contours = hierarchy
             ? ContourAnalysis.Find(mask, retrieval, approximation, linkRuns: linkRuns)
             : ContourAnalysis.FindWithoutHierarchy(mask, retrieval, approximation, linkRuns: linkRuns);
+        ContourPoint[][] derived = contours.Select(contour =>
+            ContourDerivedGeometry.Create(contour.Points, overlayMode, epsilon)).ToArray();
         var overlay = (Bitmap)source.Picture.Clone();
         try
         {
@@ -193,16 +215,28 @@ internal sealed class ContourPane : AoiPaneBase
             using var inner = new Pen(Color.Orange);
             using var outerPoint = new SolidBrush(Color.Cyan);
             using var innerPoint = new SolidBrush(Color.Orange);
-            foreach (ContourResult contour in contours)
+            Color derivedColor = overlayMode switch
             {
+                ContourOverlayMode.ConvexHull => Color.Lime,
+                ContourOverlayMode.ClosedApproximation => Color.Magenta,
+                ContourOverlayMode.MinimumAreaRectangle => Color.Yellow,
+                _ => Color.Transparent
+            };
+            using var derivedPen = new Pen(derivedColor);
+            using var derivedPoint = new SolidBrush(derivedColor);
+            for (int index = 0; index < contours.Length; index++)
+            {
+                ContourResult contour = contours[index];
                 Pen pen = contour.Parent < 0 ? outer : inner;
                 Point[] points = contour.Points as Point[] ?? contour.Points.ToArray();
                 if (points.Length >= 3) graphics.DrawPolygon(pen, points);
                 else if (points.Length == 2) graphics.DrawLine(pen, points[0], points[1]);
                 else if (points.Length == 1)
                     graphics.FillRectangle(contour.Parent < 0 ? outerPoint : innerPoint, points[0].X, points[0].Y, 1, 1);
+
+                DrawDerived(graphics, derivedPen, derivedPoint, derived[index]);
             }
-            return new Analysis(contours, overlay);
+            return new Analysis(contours, derived, overlayMode, overlay);
         }
         catch
         {
@@ -228,13 +262,27 @@ internal sealed class ContourPane : AoiPaneBase
     /// <summary>以固定文化顯示編號及面積，避免地區設定改變數字判讀。</summary>
     private static string Number(double value) => value.ToString("0.####", CultureInfo.InvariantCulture);
 
+    /// <summary>只允許有限且符合 OpenCV epsilon 範圍的封閉輪廓簡化誤差。</summary>
+    private double ReadEpsilon()
+    {
+        if (!double.TryParse(_epsilon.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double epsilon) ||
+            !double.IsFinite(epsilon) || epsilon is < 0 or >= 1e30)
+            throw new ArgumentException("封閉簡化 epsilon 須為 0 至小於 1e30 的有限數值。");
+        return epsilon;
+    }
+
+    /// <summary>以選定幾何的原圖座標繪出封閉線段或退化點。</summary>
+    private static void DrawDerived(Graphics graphics, Pen pen, Brush point, ContourPoint[] vertices)
+        => ContourOverlayDrawing.Draw(graphics, pen, point, vertices);
+
     /// <summary>將原尺寸的輪廓疊圖寫至獨立路徑。</summary>
     private void SavePng() => SaveResult("PNG 影像|*.png", "輪廓疊圖.png",
         (path, source, result) => ImageFiles.Save(result.Overlay, path, source.Path));
 
     /// <summary>匯出輪廓量測和原始點座標，保留父子及同層索引。</summary>
     private void SaveCsv() => SaveResult("CSV 檔案|*.csv", "輪廓量測.csv",
-        (path, source, result) => Csv.Write(path, Rows(result.Contours), source.Path));
+        (path, source, result) => Csv.Write(path,
+            ContourCsv.Rows(result.Contours, result.Derived, result.OverlayMode), source.Path));
 
     /// <summary>使用共用另存入口，在寫出期間保留當前來源及分析結果。</summary>
     private void SaveResult(string filter, string filename, Action<string, Source, Analysis> write)
@@ -246,25 +294,6 @@ internal sealed class ContourPane : AoiPaneBase
             throw new ArgumentException($"請使用 {Path.GetExtension(filename)} 副檔名。");
         Work("正在匯出輪廓結果…", () => { write(path, source, result); return path; },
             file => Status.Text = $"已匯出 {Path.GetFileName(file)}。");
-    }
-
-    /// <summary>逐列列舉量測摘要和頂點，匯出時不複製整份資料。</summary>
-    private static IEnumerable<object?[]> Rows(ContourResult[] contours)
-    {
-        yield return ["記錄", "輪廓", "下一個", "上一個", "首個子輪廓", "父輪廓", "框X", "框Y", "寬", "高",
-            "面積px²", "周長px", "點數", "頂點", "X", "Y"];
-        for (int index = 0; index < contours.Length; index++)
-        {
-            ContourResult item = contours[index];
-            yield return ["輪廓", index, item.Next, item.Previous, item.FirstChild, item.Parent, item.Bounds.X,
-                item.Bounds.Y, item.Bounds.Width, item.Bounds.Height, item.Area, item.Perimeter, item.Points.Count, null, null, null];
-            for (int vertex = 0; vertex < item.Points.Count; vertex++)
-            {
-                Point point = item.Points[vertex];
-                yield return ["頂點", index, null, null, null, null, null, null, null, null,
-                    null, null, null, vertex, point.X, point.Y];
-            }
-        }
     }
 
     /// <summary>釋放輪廓分頁保留的來源影像、灰階與疊圖。</summary>

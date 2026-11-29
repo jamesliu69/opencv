@@ -1,6 +1,6 @@
 # C# OpenCV 工作台進度
 
-工作樹為 `D:\Github\opencv-workbench-csharp`，分支為 `codex/vision-workbench-csharp`。v2 基線是 `9ad5df34b8766edea41d95119c58999d7fc50ef1`。OpenCV 來源提交及逐項狀態見 [OPEN_CV_COVERAGE.md](OPEN_CV_COVERAGE.md)。
+目前工作樹為 `D:\Repo\opencv`，本批分支為 `codex/contour-geometry-overlays`。v2 基線是 `9ad5df34b8766edea41d95119c58999d7fc50ef1`。OpenCV 來源提交及逐項狀態見 [OPEN_CV_COVERAGE.md](OPEN_CV_COVERAGE.md)。
 
 從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 至 06 分別為 `7c09c0a0ed`、`950f93c154`、`654537f87a`、`30f7cf8396`、`44182f65d9`、`6438799f47`。批次 05 的驗收補強為 `5d37962001`，批次 06 的遮罩修正為 `da04e4aa90`。批次 07 為 `cbece392de`，批次 08 為 `6a0f88d2bb`，批次 09 為 `1fded291ce`，批次 10 為 `b514abd7b3`，批次 11 為 `e88407ea32`，批次 12 為 `596efa93bf`，批次 13 為 `49b5db02ad`，批次 14 為 `1f817a0a1f`，批次 15 為 `165df5eebf`。盤點重跑修正為 `062586aa5f`，批次 16 為 `d356f7928b`，批次 17 為 `3c2a6dbca6`。批次 18 提交主旨為 `feat(vision-workbench): 接入 HSV 與 HLS 色彩空間`。
 
@@ -185,6 +185,14 @@
 - 交接整合套件自測 25 項全部通過。[成品自測](dist/20261129-091103-471/verification.txt) 前一份整合套件通過 9 組完整桌面測試。[桌面報告](.build/evidence/processing-ui-20261129-090908-798/report.txt) 最新套件的完整桌面回歸遇到控制項逾時。 最新套件通過基礎與輪廓專項。[最新專項報告](.build/evidence/processing-ui-20261129-091229-023/report.txt)
 - 換機及 fork 分支資訊見 [HANDOFF.md](HANDOFF.md)。
 
+## 批次 23　輪廓幾何桌面疊繪
+
+- **入口**　「AOI 輪廓分析」可選凸包、指定 epsilon 的封閉簡化或最小旋轉框；PNG 疊圖及 CSV 使用同一組衍生頂點，原輪廓的量測及頂點保持原義。單點與共線旋轉框分別畫成點及線。CSV 負次像素座標以數值寫出。
+- **建置**　此機 PATH 含 MinGW `cc.exe`，首次建置時 CMake 將其偵測為組譯器，錯誤加入 `pthread` 連結需求；建置腳本現明確使用 MSVC `cl.exe`，重新設定及完整建置通過。本機使用 .NET 11 SDK 建置 `net10.0-windows`。
+- **成品自測**　28 項 PASS，包含凹多邊形、已知旋轉框、單點、共線點、退化疊圖像素及負次像素 CSV 回讀。[成品報告](dist/20261129-100831-389/verification.txt)
+- **桌面驗收**　從乾淨 ZIP 操作三種選項，核對凹輪廓的 PNG 像素、CSV 衍生頂點、原輪廓及來源雜湊。包含編碼、門檻、縮放、旋轉與輪廓的完整桌面回歸通過。[完整報告](.build/evidence/processing-ui-20261129-100949-956/report.txt) [輪廓專項](.build/evidence/processing-ui-20261129-100904-374/report.txt)
+- **免安裝包**　`dist/20261129-100831-389/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 `C748E4FC74E342937B20A51B3BBEDCC2244A5AE6E0E2850E1F1FA054A587291C`。產物僅保存在此電腦。
+
 ## 重跑
 
 ```powershell
@@ -197,8 +205,8 @@ $zip = Get-ChildItem ./dist -Recurse -Filter OpenCV-Vision-Workbench-CSharp-Wind
 
 沒有靜態庫快取時執行 `./build-windows.ps1`。桌面驗收需同一個 Windows 使用者工作階段。相同成品自測可重跑，不需遠端存取、相機或其他設備。`dist` 及 `.build` 內的驗收檔是產物，每個 checkout 以本節命令重新生成。
 
-## 下一批　輪廓幾何桌面入口及 CIE Lab／Luv
+## 下一批　輪廓擬合及 CIE Lab／Luv
 
-- 先用已有 C# 原生入口接入凸包、輪廓簡化和最小旋轉框的疊繪、CSV 及正常桌面驗收。
+- 接續輪廓矩、直線及橢圓擬合。
 - 接續 PROC-023 的 Lab、Luv 與線性 RGB 選項，驗證黑白端點、色度與輸出 alpha。
 - 待細分項包含其他影像基礎和繪圖 API、各媒體後端、模型及硬體依賴。完整待辦見覆蓋矩陣。
