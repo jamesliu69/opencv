@@ -2,7 +2,7 @@
 
 工作樹為 `D:\Github\opencv-workbench-csharp`，分支為 `codex/vision-workbench-csharp`。v2 基線是 `9ad5df34b8766edea41d95119c58999d7fc50ef1`。OpenCV 來源提交及逐項狀態見 [OPEN_CV_COVERAGE.md](OPEN_CV_COVERAGE.md)。
 
-從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 至 06 分別為 `7c09c0a0ed`、`950f93c154`、`654537f87a`、`30f7cf8396`、`44182f65d9`、`6438799f47`。批次 05 的驗收補強為 `5d37962001`，批次 06 的遮罩修正為 `da04e4aa90`。批次 07 為 `cbece392de`，批次 08 為 `6a0f88d2bb`，批次 09 為 `1fded291ce`，批次 10 為 `b514abd7b3`，批次 11 為 `e88407ea32`，批次 12 為 `596efa93bf`，批次 13 為 `49b5db02ad`，批次 14 為 `1f817a0a1f`，批次 15 為 `165df5eebf`。盤點重跑修正為 `062586aa5f`，批次 16 為 `d356f7928b`。批次 17 提交主旨為 `feat(vision-workbench): 接入 BGR565 與 BGR555 色彩`。
+從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 至 06 分別為 `7c09c0a0ed`、`950f93c154`、`654537f87a`、`30f7cf8396`、`44182f65d9`、`6438799f47`。批次 05 的驗收補強為 `5d37962001`，批次 06 的遮罩修正為 `da04e4aa90`。批次 07 為 `cbece392de`，批次 08 為 `6a0f88d2bb`，批次 09 為 `1fded291ce`，批次 10 為 `b514abd7b3`，批次 11 為 `e88407ea32`，批次 12 為 `596efa93bf`，批次 13 為 `49b5db02ad`，批次 14 為 `1f817a0a1f`，批次 15 為 `165df5eebf`。盤點重跑修正為 `062586aa5f`，批次 16 為 `d356f7928b`，批次 17 為 `3c2a6dbca6`。批次 18 提交主旨為 `feat(vision-workbench): 接入 HSV 與 HLS 色彩空間`。
 
 ## 批次 01　門檻與形態學
 
@@ -156,6 +156,15 @@
 - **免安裝包**　`dist/20261129-090226-205/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `4058096B023E77102480D7F3549480414911AF3BB13F797EB529FE2078DA7BE5`。
 - **盤點**　矩陣 62 列，含 30 列已離線驗證、2 列已實作待驗證、9 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
 
+## 批次 18　HSV 與 HLS
+
+- **OpenCV 對照**　8U 青色的一般色相為 90，全範圍為 128。全範圍 8U 量化及回轉使用不同刻度，重建色彩可能偏差。32F 在兩種模式均使用角度。[原生探針](.build/evidence/hue-color/probe.txt)
+- **入口**　C# `ToColorSpace` 與 `FromColorSpace` 支援一般及全範圍 HSV／HLS。原生矩陣保留 `ColorSpace`。可旋轉或縮放原始樣本，再轉回適合預覽或 PNG 的色序。
+- **Release 與離線驗收**　24 項成品自測通過。核對 8U 的四種來源與四種目的色序、已知色相、量化、四通道補 α、PNG 往返及拒絕混用色彩空間。32F 的色相容差為 0.0001°，其餘分量為 0.000001。[Release 驗收](dist/20261129-091206-822/verification.txt)
+- **桌面回歸**　同一 ZIP 乾淨解壓與正常啟動，八組通過。[桌面報告](.build/evidence/processing-ui-20261129-091219-400/report.txt)
+- **免安裝包**　`dist/20261129-091206-822/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `F49DCD8B9BAA84C7147FA582AFF6D5272577872B3D170A4F1A8D8D20C3F39038`。
+- **盤點**　矩陣 63 列，含 31 列已離線驗證、2 列已實作待驗證、9 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
+
 ## 重跑
 
 ```powershell
@@ -168,7 +177,7 @@ $zip = Get-ChildItem ./dist -Recurse -Filter OpenCV-Vision-Workbench-CSharp-Wind
 
 沒有靜態庫快取時執行 `./build-windows.ps1`。桌面驗收需同一個 Windows 使用者工作階段。相同成品自測可重跑，不需遠端存取、相機或其他設備。`dist` 及 `.build` 內的驗收檔是產物，每個 checkout 以本節命令重新生成。
 
-## 下一批　HSV 與 HLS
+## 下一批　XYZ、YCrCb 與三通道 YUV
 
-- 接入 PROC-021 的 HSV、HLS 及各自 `_FULL` 轉換。先讓 C# 原始矩陣保留色彩空間標記並驗證回轉、8U 量化與 32F 容差。[原生探針](.build/evidence/hue-color/probe.txt)
+- 延用原始矩陣的色彩空間標記接入 PROC-022。先用 8U BGR [24,64,128] 逐樣本核對 XYZ [80,75,33]、YCrCb [79,163,97]、YUV [79,101,171]，再驗證 16U／32F 與 OpenCV 演算法提示。[原生探針](.build/evidence/component-color/probe.txt)
 - 待細分項包含其他影像基礎和繪圖 API、各媒體後端、模型及硬體依賴。完整待辦見覆蓋矩陣。

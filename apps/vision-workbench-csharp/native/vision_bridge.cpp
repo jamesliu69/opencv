@@ -754,3 +754,33 @@ VW_API int vw_color_packed(const void* input, int green_bits, int source_rgb, in
         *output = result.release();
     });
 }
+
+/// 依色相刻度與轉換方向選擇 OpenCV 的 HSV／HLS 代碼，維持 8U 或 32F 深度。
+VW_API int vw_color_hue(const void* input, int space, int reverse, int rgb, int target_channels, void** output) noexcept
+{
+    return vw::guard([&]
+    {
+        if (!output)
+            throw std::invalid_argument("色相轉換的輸出指標不可為空。");
+        *output = nullptr;
+        // 同列依序記錄 BGR／RGB 輸入及 BGR／RGB 輸出所用代碼。
+        constexpr int codes[][4] = {
+            {cv::COLOR_BGR2HSV, cv::COLOR_RGB2HSV, cv::COLOR_HSV2BGR, cv::COLOR_HSV2RGB},
+            {cv::COLOR_BGR2HSV_FULL, cv::COLOR_RGB2HSV_FULL, cv::COLOR_HSV2BGR_FULL, cv::COLOR_HSV2RGB_FULL},
+            {cv::COLOR_BGR2HLS, cv::COLOR_RGB2HLS, cv::COLOR_HLS2BGR, cv::COLOR_HLS2RGB},
+            {cv::COLOR_BGR2HLS_FULL, cv::COLOR_RGB2HLS_FULL, cv::COLOR_HLS2BGR_FULL, cv::COLOR_HLS2RGB_FULL}
+        };
+        const auto& source = vw::matrix(input);
+        const int depth = source.depth();
+        if (space < 0 || space >= static_cast<int>(std::size(codes)) ||
+            (reverse != 0 && reverse != 1) || (rgb != 0 && rgb != 1) || (depth != CV_8U && depth != CV_32F))
+            throw std::invalid_argument("色相轉換須使用支援的 HSV／HLS 格式及 8U 或 32F 來源。");
+        const int channels = source.channels();
+        if (reverse ? (channels != 3 || (target_channels != 3 && target_channels != 4))
+                    : ((channels != 3 && channels != 4) || target_channels != 3))
+            throw std::invalid_argument("色相轉換在三通道 HSV／HLS 與三或四通道彩色影像間運算。");
+        auto result = std::make_unique<cv::Mat>();
+        cv::cvtColor(source, *result, codes[space][2 * reverse + rgb], target_channels);
+        *output = result.release();
+    });
+}

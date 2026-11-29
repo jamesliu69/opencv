@@ -81,6 +81,7 @@ internal static class WorkbenchVerification
         Check(results, "OpenCV 原始樣本旋轉、翻轉與尺寸變化", OrientationVerification.Run);
         Check(results, "OpenCV 灰階、RGB 與透明色序轉換", ColorLayoutVerification.Run);
         Check(results, "OpenCV BGR565、BGR555、量化及單位元透明度", PackedColorVerification.Run);
+        Check(results, "OpenCV HSV、HLS、全範圍色相及標記保護", HueColorVerification.Run);
         Check(results, "點線與封閉幾何、交點、布林運算及標註轉入", GeoVerification.Run);
         if (samples is not null)
         {

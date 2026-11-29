@@ -169,3 +169,15 @@ using var preview = NativeVision.UnpackColor(packed, PackedColorFormat.Bgr555, I
 ~~~
 
 色彩量化後再展開，會將被截去的低位元補零。BGR565 展開為四通道時補 alpha 255。BGR555 使用最高位元記錄 alpha，四通道來源的非零 alpha 打包為 1，灰階或三通道來源打包為 0。先展開成灰階、BGR 或 BGRA，便可沿用預覽與 PNG 編碼。
+
+## C# HSV 與 HLS
+
+`ToColorSpace` 可將 8U 或 32F 的 BGR、RGB、BGRA、RGBA 轉成三通道 HSV 或 HLS。選擇 `HsvFull` 或 `HlsFull` 可使用 OpenCV 的 8U 全範圍色相 0～255。一般模式的 8U 色相刻度是 0～180，32F 使用 0～360 度，浮點 RGB 分量使用 0～1。8U 轉回彩色可能有量化誤差。
+
+~~~csharp
+using var hsv = NativeVision.ToColorSpace(bgr8, ImageColorSpace.Hsv);
+byte[] samples = hsv.CopySamples();
+using var preview = NativeVision.FromColorSpace(hsv, ImageColorLayout.Bgr);
+~~~
+
+原生矩陣記錄 `ColorSpace`，外部交錯樣本以 `FromSamples(..., colorSpace: ImageColorSpace.Hsv)` 指定。來源的 alpha 轉成 HSV 或 HLS 時移除。轉回 BGRA 或 RGBA 時，8U 補 255，32F 補 1.0。工作台預覽與 PNG 編碼可用轉回的 8U BGR 結果。

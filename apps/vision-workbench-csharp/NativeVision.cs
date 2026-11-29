@@ -69,6 +69,9 @@ internal enum ImageColorLayout { Gray, Bgr, Rgb, Bgra, Rgba }
 /// <summary>指定 BGR16 位元像素的綠色位元數及對應的打包格式。</summary>
 internal enum PackedColorFormat { Bgr555 = 5, Bgr565 = 6 }
 
+/// <summary>標記三通道色相樣本的色彩空間及 8U 色相刻度。</summary>
+internal enum ImageColorSpace { Hsv = 0, HsvFull = 1, Hls = 2, HlsFull = 3 }
+
 /// <summary>描述原生矩陣的尺寸、OpenCV 深度代碼、通道數及每通道樣本的位元組數。</summary>
 internal readonly record struct ImageSampleLayout(int Width, int Height, int Depth, int Channels, int SampleBytes);
 
@@ -78,10 +81,14 @@ internal sealed class NativeImage : SafeHandle
     /// <summary>辨識 RGB／RGBA 樣本，避免以 BGR／BGRA 解讀後預覽或編碼。</summary>
     internal bool IsRgb { get; }
 
+    /// <summary>標記三通道色相資料，讓預覽與編碼入口能辨識其通道意義。</summary>
+    internal ImageColorSpace? ColorSpace { get; }
+
     /// <summary>接管由橋接 DLL 配置的 cv::Mat；呼叫端不得再次釋放同一指標。</summary>
-    private NativeImage(IntPtr pointer, bool rgb) : base(IntPtr.Zero, true)
+    private NativeImage(IntPtr pointer, bool rgb, ImageColorSpace? colorSpace) : base(IntPtr.Zero, true)
     {
         IsRgb = rgb;
+        ColorSpace = colorSpace;
         SetHandle(pointer);
     }
 
@@ -89,11 +96,11 @@ internal sealed class NativeImage : SafeHandle
     public override bool IsInvalid => handle == IntPtr.Zero;
 
     /// <summary>接管成功呼叫回傳的影像指標，供其他功能共用相同釋放方式。</summary>
-    internal static NativeImage Adopt(IntPtr pointer, bool rgb = false)
+    internal static NativeImage Adopt(IntPtr pointer, bool rgb = false, ImageColorSpace? colorSpace = null)
     {
         if (pointer == IntPtr.Zero)
             throw new InvalidOperationException("原生影像處理未回傳影像。");
-        return new NativeImage(pointer, rgb);
+        return new NativeImage(pointer, rgb, colorSpace);
     }
 
     /// <summary>將 Bitmap 正規化為 BGR 並複製像素，原生端不保留 GDI 記憶體。</summary>
@@ -120,19 +127,31 @@ internal sealed class NativeImage : SafeHandle
         }
     }
 
-    /// <summary>複製 Windows x64 小端序交錯樣本。布林樣本用 0 或 1；彩色預設 BGR／BGRA，可指定 RGB／RGBA。</summary>
-    internal static NativeImage FromSamples(byte[] samples, int width, int height, ImageDepth depth, int channels, bool rgb = false)
+    /// <summary>複製 Windows x64 小端序交錯樣本。布林樣本用 0 或 1；可明確標示 RGB／RGBA 或色相空間。</summary>
+    internal static NativeImage FromSamples(byte[] samples, int width, int height, ImageDepth depth, int channels,
+        bool rgb = false, ImageColorSpace? colorSpace = null)
     {
         ArgumentNullException.ThrowIfNull(samples);
         if (rgb && channels is not (3 or 4))
             throw new ArgumentException("RGB 或 RGBA 標記須搭配三或四通道。", nameof(channels));
+        if (colorSpace is ImageColorSpace space &&
+            (!Enum.IsDefined(space) || rgb || channels != 3 || depth is not (ImageDepth.UInt8 or ImageDepth.Float32)))
+            throw new ArgumentException("色相標記須搭配三通道 8U 或 32F 樣本。", nameof(colorSpace));
         NativeVision.Check(NativeVision.ImageFromSamples(samples, samples.Length, width, height, depth, channels, out var pointer));
-        return Adopt(pointer, rgb);
+        return Adopt(pointer, rgb, colorSpace);
+    }
+
+    /// <summary>預覽、編碼及 BGR 通道運算共用的原始色相標記防護。</summary>
+    internal void RequireBasicColorLayout()
+    {
+        if (ColorSpace.HasValue)
+            throw new InvalidOperationException("色相資料須先轉回 BGR、RGB、BGRA 或 RGBA。");
     }
 
     /// <summary>將 8 位元灰階或 BGR 複製為表單用的 24 位元 Bitmap。</summary>
     internal Bitmap ToBitmap()
     {
+        RequireBasicColorLayout();
         if (IsRgb)
             throw new InvalidOperationException("RGB 原始樣本須先轉成 BGR 才能使用此預覽入口。");
         NativeVision.Check(NativeVision.ImageInfo(this, out var width, out var height));
@@ -234,6 +253,7 @@ internal static class NativeVision
     internal static NativeImage ConvertColor(NativeImage input, ImageColorLayout target)
     {
         ArgumentNullException.ThrowIfNull(input);
+        input.RequireBasicColorLayout();
         var (channels, rgb) = ColorChannels(target);
         Check(ConvertColorImage(input, input.IsRgb ? 1 : 0, channels, rgb ? 1 : 0, out var pointer));
         return NativeImage.Adopt(pointer, rgb);
@@ -243,6 +263,7 @@ internal static class NativeVision
     internal static NativeImage PackColor(NativeImage input, PackedColorFormat format)
     {
         ArgumentNullException.ThrowIfNull(input);
+        input.RequireBasicColorLayout();
         Check(ConvertPackedColor(input, format, input.IsRgb ? 1 : 0, 2, 0, out var pointer));
         return NativeImage.Adopt(pointer);
     }
@@ -253,6 +274,26 @@ internal static class NativeVision
         ArgumentNullException.ThrowIfNull(input);
         var (channels, rgb) = ColorChannels(target);
         Check(ConvertPackedColor(input, format, input.IsRgb ? 1 : 0, channels, rgb ? 1 : 0, out var pointer));
+        return NativeImage.Adopt(pointer, rgb);
+    }
+
+    /// <summary>由 8U 或 32F 彩色矩陣取得有色彩空間標記的三通道 HSV／HLS。</summary>
+    internal static NativeImage ToColorSpace(NativeImage input, ImageColorSpace colorSpace)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        input.RequireBasicColorLayout();
+        Check(ConvertHueColor(input, colorSpace, 0, input.IsRgb ? 1 : 0, 3, out var pointer));
+        return NativeImage.Adopt(pointer, colorSpace: colorSpace);
+    }
+
+    /// <summary>依樣本標記還原三或四通道色彩，新增的不透明通道由 OpenCV 填入。</summary>
+    internal static NativeImage FromColorSpace(NativeImage input, ImageColorLayout target)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ImageColorSpace space = input.ColorSpace ??
+            throw new ArgumentException("來源須具有 HSV 或 HLS 色彩空間標記。", nameof(input));
+        var (channels, rgb) = ColorChannels(target);
+        Check(ConvertHueColor(input, space, 1, rgb ? 1 : 0, channels, out var pointer));
         return NativeImage.Adopt(pointer, rgb);
     }
 
@@ -280,7 +321,7 @@ internal static class NativeVision
     {
         ArgumentNullException.ThrowIfNull(input);
         Check(OrientImage(input, flip ? 1 : 0, value, out var pointer));
-        return NativeImage.Adopt(pointer, input.IsRgb);
+        return NativeImage.Adopt(pointer, input.IsRgb, input.ColorSpace);
     }
 
     /// <summary>依指定輸出尺寸調整原生影像，保留來源的深度及通道順序。</summary>
@@ -290,7 +331,7 @@ internal static class NativeVision
         if (size.Width <= 0 || size.Height <= 0)
             throw new ArgumentOutOfRangeException(nameof(size), "縮放尺寸須為正整數。");
         Check(ResizeImage(input, size.Width, size.Height, 0, 0, interpolation, out var pointer));
-        return NativeImage.Adopt(pointer, input.IsRgb);
+        return NativeImage.Adopt(pointer, input.IsRgb, input.ColorSpace);
     }
 
     /// <summary>讓 OpenCV 依 X／Y 比例計算輸出尺寸並取樣，結果由呼叫端釋放。</summary>
@@ -299,7 +340,7 @@ internal static class NativeVision
     {
         ArgumentNullException.ThrowIfNull(input);
         Check(ResizeImage(input, 0, 0, scaleX, scaleY, interpolation, out var pointer));
-        return NativeImage.Adopt(pointer, input.IsRgb);
+        return NativeImage.Adopt(pointer, input.IsRgb, input.ColorSpace);
     }
 
     /// <summary>執行門檻並回傳使用的數值。可用目的初值保留遮罩外樣本，產生的獨立影像由呼叫端釋放。</summary>
@@ -308,7 +349,8 @@ internal static class NativeVision
         NativeImage? initialDestination = null)
     {
         ArgumentNullException.ThrowIfNull(input);
-        if (initialDestination is not null && initialDestination.IsRgb != input.IsRgb)
+        if (initialDestination is not null &&
+            (initialDestination.IsRgb != input.IsRgb || initialDestination.ColorSpace != input.ColorSpace))
             throw new ArgumentException("目的初值須與來源的通道順序相同。", nameof(initialDestination));
         bool borrowed = false;
         try
@@ -321,7 +363,7 @@ internal static class NativeVision
                 : ThresholdSeededImage(input, maskPointer, initialDestination, cutoff, maximum, mode, method,
                     dryRunFlag, out measured, out pointer);
             Check(status);
-            return (measured, dryRun ? null : NativeImage.Adopt(pointer, input.IsRgb));
+            return (measured, dryRun ? null : NativeImage.Adopt(pointer, input.IsRgb, input.ColorSpace));
         }
         finally
         {
@@ -375,7 +417,7 @@ internal static class NativeVision
                 : MorphologyImage(input, kernelPointer, mode, origin.X, origin.Y, iterations, border,
                     value.First, value.Second, value.Third, value.Fourth, out pointer);
             Check(status);
-            return NativeImage.Adopt(pointer, input.IsRgb);
+            return NativeImage.Adopt(pointer, input.IsRgb, input.ColorSpace);
         }
         finally
         {
@@ -407,6 +449,7 @@ internal static class NativeVision
     internal static byte[] Encode(NativeImage input, bool jpeg, int level, bool progressive)
     {
         ArgumentNullException.ThrowIfNull(input);
+        input.RequireBasicColorLayout();
         if (input.IsRgb)
             throw new InvalidOperationException("RGB 原始樣本須先轉成 BGR 才能編碼。");
         Check(EncodeImage(input, jpeg ? 1 : 0, level, progressive ? 1 : 0, out var owner, out var bytes, out int length));
@@ -417,6 +460,7 @@ internal static class NativeVision
     internal static byte[] EncodePng(NativeImage input, PngEncodingOptions options = default)
     {
         ArgumentNullException.ThrowIfNull(input);
+        input.RequireBasicColorLayout();
         if (input.IsRgb)
             throw new InvalidOperationException("RGB 原始樣本須先轉成 BGR 才能編碼。");
         if (options.Compression < 0 || (int?)options.Strategy < 0 || (int?)options.Filter < 0 || options.ZlibBufferSize < 0)
@@ -536,6 +580,11 @@ internal static class NativeVision
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_color_packed")]
     private static extern int ConvertPackedColor(NativeImage input, PackedColorFormat format, int sourceRgb,
         int targetChannels, int targetRgb, out IntPtr output);
+
+    /// <summary>交由 OpenCV 轉換 HSV／HLS，依方向使用來源或目的的 RGB 標記。</summary>
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_color_hue")]
+    private static extern int ConvertHueColor(NativeImage input, ImageColorSpace space, int reverse,
+        int rgb, int targetChannels, out IntPtr output);
 
     /// <summary>取得編碼向量及其連續位元組，直到釋放擁有者前皆有效。</summary>
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_image_encode")]
