@@ -249,12 +249,17 @@
       <xs:element name="Tool" type="Tool" minOccurs="0" maxOccurs="256"/>
     </xs:sequence>
   </xs:complexType>
+  <xs:complexType name="CalibrationReference">
+    <xs:attribute name="id" type="Guid" use="required"/>
+    <xs:attribute name="version" type="PositiveInt" use="required"/>
+  </xs:complexType>
   <xs:complexType name="Recipe">
     <xs:sequence>
       <xs:element name="Id" type="Guid"/>
       <xs:element name="Version" type="PositiveInt"/>
       <xs:element name="Product" type="ProductName"/>
       <xs:element name="PartNumber" type="PartNumber"/>
+      <xs:element name="Calibration" type="CalibrationReference" minOccurs="0"/>
       <xs:element name="CreatedBy" type="Actor" minOccurs="0"/>
       <xs:element name="CreatedAt" type="xs:dateTime" minOccurs="0"/>
       <xs:element name="ModifiedBy" type="Actor" minOccurs="0"/>

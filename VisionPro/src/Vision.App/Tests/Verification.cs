@@ -9,6 +9,7 @@ namespace VisionPro;
 /// <summary>在隔離目錄使用具已知真值的影像與正式檔案儲存，驗證公開執行路徑。</summary>
 internal static class Verification
 {
+    /// <summary>依序執行隔離檔案、原生影像、Runtime 與安全回歸並輸出證據。</summary>
     internal static int Run(string reportPath, int cycles, string? fixtures = null)
     {
         if (cycles is < 1 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(cycles));
@@ -18,8 +19,23 @@ internal static class Verification
         Directory.CreateDirectory(root);
         using var report = new StreamWriter(fullReport, false, new System.Text.UTF8Encoding(false)) { AutoFlush = true };
         int passed = 0, failed = 0;
+        string current = "（尚未開始）";
+        TimeSpan limit = TimeSpan.FromMinutes(20) + TimeSpan.FromMilliseconds(5L * cycles);
+        // 檢查若在主執行緒建立 WinForms 控件，會安裝沒有訊息迴圈的 SynchronizationContext，讓後續 await 的續體永不執行；
+        // 看門狗讓卡死的自我測試仍留下 FAIL 行與退出碼，而不是無限期等待。
+        var watchdog = new Thread(() =>
+        {
+            try { Thread.Sleep(limit); }
+            catch (ThreadInterruptedException) { return; }
+            report.WriteLine($"FAIL 看門狗：檢查「{current}」超過 {limit.TotalMinutes:F0} 分鐘未完成，已終止自我測試。");
+            report.WriteLine($"TOTAL PASS={passed}; FAIL={failed + 1}");
+            Environment.Exit(2);
+        }) { IsBackground = true, Name = "VisionPro self-test watchdog" };
+        watchdog.Start();
         void Check(string name, Action action)
         {
+            SynchronizationContext.SetSynchronizationContext(null);
+            current = name;
             try { action(); report.WriteLine("PASS " + name); passed++; }
             catch (Exception ex) { report.WriteLine("FAIL " + name + ": " + ex); failed++; }
         }
@@ -118,7 +134,10 @@ internal static class Verification
         Check("Recipe XML 完整驗證", () => RecipeXmlVerification.Run(root, okBytes, Path.Combine(AppContext.BaseDirectory, "recipe-schema.xsd")));
         Check("影像來源 ABI 2、有限重播、識別與取消", () => Require(ImageSourceVerification.Run() == 0, "取像來源測試失敗"));
         Check("Runtime 影像識別、重播、逾時及 CSV/XML 完整往返", () => FrameRuntimeVerification.Run(root));
+        Check("儲存容量：空間不足不取像、不回報 OK、等級變化警示", () => StorageSpaceVerification.Run(root));
         Check("棋盤校正、版本完整性、有效性與去畸變", () => CalibrationVerification.Run(root));
+        Check("校正綁定：Recipe 參照、解析驗證、去畸變強制與公制量測", () => CalibrationBindingVerification.Run(Path.Combine(root, "calibration-binding")));
+        Check("幾何量測原語：放射與線帶邊緣取樣、圓/線擬合與離群值拒絕", () => GeometryPrimitiveVerification.Run(Path.Combine(root, "geometry-primitive")));
         Check("Modbus TCP 本機真實封包、序號交握與重啟復原", () => ModbusVerification.Run(root));
         Check("多工具 OK/NG、原圖和疊圖追溯、工件與結果一對一", () =>
         {
@@ -336,7 +355,11 @@ internal static class Verification
         });
 
         Check("檔案交易、CSV 邊界、Recovery Journal 與完整性", () => StorageVerification.Run(root));
+        Check("資料維護：全根備份、清單驗證、新目錄還原與保留清理", () => MaintenanceVerification.Run(Path.Combine(root, "maintenance")));
+        Check("自動備份排程：到期、當日完成、延後重試與停用", () => AutomaticBackupScheduleVerification.Run());
+        Check("歷史分頁：批次快照、串流分頁、匯出取消與範圍篩選", () => HistoryPagingVerification.Run(Path.Combine(root, "history-paging")));
         Check("品質統計、Pareto、量測、能力指標前提及 CSV", () => QualityStatisticsVerification.Run(root));
+        Check("SPC 規格：XML 往返、非法輸入拒絕、Cpk 可用性與子組對應", () => CapabilitySpecificationVerification.Run(Path.Combine(root, "capability-specs")));
         Check("TXT Log 時間、關鍵字、多行例外與有界搜尋", () => LogQueryVerification.Run(root));
         Check("檔案完整統計、篩選 CSV 與一致性備份", () =>
         {
@@ -346,6 +369,10 @@ internal static class Verification
             var quality = results.AnalyzeQuality(filter, TimeZoneInfo.Local);
             Require(quality.Totals.Total == count.Total && quality.Totals.NG == count.NG && quality.Totals.Yield == count.Yield,
                 "品質報表與歷史篩選資料不一致");
+            var snapshot = results.ReadQualitySnapshot(filter);
+            Require(snapshot.Count == count.Total &&
+                QualityStatistics.Analyze(snapshot, TimeZoneInfo.Local).Totals.Total == count.Total,
+                "品質報表讀取的鎖定快照與篩選計數不一致");
             var empty = results.Count(new ResultRepository.Filter(Serial: "NO-SUCH-SERIAL"));
             Require(empty.Total == 0 && empty.Yield is null, "無樣本仍產出良率");
             string csv = Path.Combine(root, "filtered.csv");
@@ -381,6 +408,7 @@ internal static class Verification
             using var output = Execute(runtime, published!, okPath, "RESUMED");
             Require(output.Record.Status == InspectionStatus.OK, "繼續後檢測失敗");
         });
+        Check("安全性存放區：稽核雜湊鏈完整性、僅附加權限、遷移與長期增長", () => SecurityScaleVerification.Run(Path.Combine(root, "security-scale")));
         Check("本機帳號、角色、鎖定、逾時、稽核與復原", () =>
             Require(SecurityVerification.Run() == 0, "安全驗證失敗"));
         Check("離線 P-256 簽章授權、篡改、期限、裝置綁定及功能權限", () =>
@@ -427,6 +455,7 @@ internal static class Verification
             });
         else report.WriteLine("NOT RUN benchmark: 功能驗收失敗");
         report.WriteLine("NOT RUN 8h/24h、實體相機、PLC/MES、乾淨 Windows 安裝、10 分鐘新手驗收");
+        watchdog.Interrupt();
         report.WriteLine($"TOTAL PASS={passed}; FAIL={failed}");
         return failed == 0 ? 0 : 1;
     }

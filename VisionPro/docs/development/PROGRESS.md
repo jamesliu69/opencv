@@ -1,12 +1,26 @@
 # 開發進度（2026-11-29）
 
-目前原始碼為 ABI 2，HEAD `b48fa91e8c37902b796af163349e1a65600a5ef2`。Native/Imaging 新增實際影像 layout/metadata、有限檔案重播，Runtime 單工件/工件邊界 pause、結果 XML/CSV metadata correlation。Calibration 模組棋盤角點/內參/RMS/版本/有效期/去畸變預覽；ModbusLoopbackServer/Client 提供限定 localhost 協議與序號交握、持久化 journal。未接實際相機/PLC/MES；校正未整合正式世界座標量測。
+目前原始碼為 ABI 2（僅新增原生匯出，`nativeAbi` 維持 2）。2026-11-29 續作已完成並整合：Recipe 綁定校正版本（發布/載入 fail-closed、金樣本與候選皆去畸變、失效回 ERROR）、公制尺度與夾具原點（mm 與 px 並陳、非有限換算回 ERROR、合理邊界為工程預設待確認）、SPC 規格 XML 與主從式輸入 UI（上下限、量測條件、三確認旗標、子組由工程師指定）、稽核僅附加雜湊鏈 `Users.audit.log`（完整性驗證、DACL、v1→v2 遷移、管理員壓縮）、全資料根 ZIP 備份/清單驗證/新目錄還原/受控保留清理/每日自動備份、儲存容量不足不取像且不回報 OK、歷史串流分頁與匯出取消、原生放射/線帶邊緣取樣與圓/線擬合原語（尚未整合為 Recipe 工具）、對話框依工作區尺寸縮放。Native/Imaging 既有實際影像 layout/metadata、有限檔案重播；Runtime 單工件/工件邊界 pause；ModbusLoopbackServer/Client 限定 localhost 協議與序號交握、持久化 journal。未接實際相機/PLC/MES。
 
-Recipe XML/XSD、不可變發布、檔案交易/日 CSV、原圖與疊圖、SHA-256、pending recovery、ZIP 備份/新目錄還原、品質統計/CSV、Serilog TXT 與 LogViewer、本機權限/稽核、離線授權、固定 Designer 表單均有原始碼。History 已有還原及品質匯出入口；完整 SPC 規格/分組 UI 仍待完成。
+Recipe XML/XSD、不可變發布、檔案交易/日 CSV、原圖與疊圖、SHA-256、pending recovery、結果 ZIP 備份/新目錄還原、品質統計/CSV、Serilog TXT 與 LogViewer、本機權限/稽核、離線授權、固定 Designer 表單均有原始碼。本版不刪除任何檢測紀錄資料（僅裁切逾期 OK/NG 影像並在 Manifest 標記 pruned）；整筆紀錄到期刪除為待決產品決策。
 
-## 最新 ABI2 同版本證據（HEAD b48fa91e）
+## 續作同版本證據（HEAD 71e5e15b6b 之後的本機 commit，提交前工作樹）
 
-同一工作樹、同一 Native DLL 依序執行 HANDOFF 全序列，全部 exit 0；數據與 SHA-256 見 [BENCHMARK](../qa/BENCHMARK.md)，逐項見 [TEST_MATRIX](../qa/TEST_MATRIX.md)。
+同一工作樹依序實際執行，全部 exit 0；數字見 [BENCHMARK](../qa/BENCHMARK.md)，逐項見 [TEST_MATRIX](../qa/TEST_MATRIX.md)。舊證據目錄位於前一個 checkout，本機不存在；本輪證據均為新建。
+
+- 基線 `.\scripts\build.ps1 -Cycles 100`（僅 build-lock pin 變更）→ `dist/build-20261129-160600-261-dca71fee`：0 warning/0 error、CTest 3/3、self-test 29/0
+- `.\scripts\build.ps1 -Cycles 100` → `dist/build-20261129-191254-438-539e043d`：0 warning/0 error、CTest 3/3、self-test 37/0
+- `.\scripts\test.ps1 -Cycles 100` → `.build/evidence/test-20261129-191039-793-c75ff8ed`：37/0
+- `.\scripts\verify-ui.ps1` → `.build/evidence/ui-20261129-191724-721-e9babdf5`：183 PASS、DPI=96、27 張截圖
+- `.\scripts\benchmark.ps1 -Cycles 10000` → `.build/evidence/benchmark-20261129-191330-438-74f1356a`：37/0、10000 persisted、0 mismatch、168.8 s
+- `.\scripts\scale-test.ps1 -Rows 1000000` → `.build/evidence/scale-test-20261129-170419-219-6a94ca44/scale-report.txt`：功能 18/0（隔離副本；無預算）
+- publish、installer：續作後未重跑（NOT_RUN）
+
+`scripts/build.ps1` 為本輪新建（之前文件引用的腳本從未存在）；上層 `.gitignore` 的 `build*` 會忽略它，提交須 `git add -f scripts/build.ps1`。
+
+## 前一輪 ABI2 同版本證據（HEAD b48fa91e）
+
+同一工作樹、同一 Native DLL 依序執行 HANDOFF 全序列，全部 exit 0；數據與 SHA-256 見 [BENCHMARK](../qa/BENCHMARK.md)，逐項見 [TEST_MATRIX](../qa/TEST_MATRIX.md)。以下目錄位於前一個 checkout，保留為歷史記錄。
 
 - `.\scripts\build.ps1 -Cycles 100` → `build-20261129-140442-124-0a4d0484`：0 warning/0 error、CTest 3/3、self-test 29/0
 - `.\scripts\verify-ui.ps1` → `ui-20261129-140610-890-7b0bfdd6`：23 PASS、DPI=96
@@ -21,4 +35,4 @@ Recipe XML/XSD、不可變發布、檔案交易/日 CSV、原圖與疊圖、SHA-
 - `current-ui.txt` 先前 UI smoke 有 13 條 PASS、DPI=96、截圖目錄；實際 Designer/多螢幕/人工操作仍未執行。
 - PowerShell 建置/測試腳本 PS5.1/PS7 AST、參數、非零退出已檢查；本輪 build/ui/benchmark/publish/installer 五腳本實際執行皆 exit 0。
 
-商用 gate 未通過；無商用 Inno 授權確認、未執行 8h/24h、百萬筆、乾淨 OS、actual Designer/user onboarding、實機及客戶驗收。詳 [TEST_MATRIX](../qa/TEST_MATRIX.md)。
+商用 gate 未通過；無商用 Inno 授權確認、未執行 8h/24h（續作依指示略過）、乾淨 OS、actual Designer/user onboarding、實機及客戶驗收；百萬筆已量測但無預算、待決策。詳 [TEST_MATRIX](../qa/TEST_MATRIX.md)。

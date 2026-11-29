@@ -27,6 +27,7 @@ partial class QualityReportDialog
     private Label _spcTitle = null!;
     private FlowLayoutPanel _footer = null!;
     private Button _export = null!;
+    private Button _editSpecificationsButton = null!;
     private Button _close = null!;
     private Label _status = null!;
     private System.Windows.Forms.Timer _authorizationTimer = null!;
@@ -87,7 +88,9 @@ partial class QualityReportDialog
     private DataGridViewTextBoxColumn _capabilityGridCol17 = null!;
     private DataGridViewTextBoxColumn _capabilityGridCol18 = null!;
     private DataGridViewTextBoxColumn _capabilityGridCol19 = null!;
+    private DataGridViewTextBoxColumn _capabilityGridCol20 = null!;
 
+    /// <summary>初始化品質報表固定控件與 SPC 規格編輯入口。</summary>
     private void InitializeComponent()
     {
         components = new Container();
@@ -131,6 +134,8 @@ partial class QualityReportDialog
         _footer.Name = "_footer";
         _export = new Button();
         _export.Name = "_export";
+        _editSpecificationsButton = new Button();
+        _editSpecificationsButton.Name = "_editSpecificationsButton";
         _close = new Button();
         _close.Name = "_close";
         _status = new Label();
@@ -410,6 +415,11 @@ partial class QualityReportDialog
         _capabilityGridCol19.HeaderText = resources.GetString("_capabilityGridCol19.HeaderText");
         _capabilityGridCol19.Width = 350;
         _capabilityGridCol19.SortMode = DataGridViewColumnSortMode.NotSortable;
+        _capabilityGridCol20 = new DataGridViewTextBoxColumn();
+        _capabilityGridCol20.Name = "_capabilityGridCol20";
+        _capabilityGridCol20.HeaderText = resources.GetString("_capabilityGridCol20.HeaderText");
+        _capabilityGridCol20.Width = 110;
+        _capabilityGridCol20.SortMode = DataGridViewColumnSortMode.NotSortable;
         _root.Dock = DockStyle.Fill;
         _root.Padding = new Padding(12);
         _root.ColumnCount = 1;
@@ -538,7 +548,7 @@ partial class QualityReportDialog
         _capabilityGrid.BackgroundColor = Color.White;
         _capabilityGrid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
         _capabilityGrid.VirtualMode = true;
-        _capabilityGrid.Columns.AddRange(new DataGridViewColumn[] { _capabilityGridCol0, _capabilityGridCol1, _capabilityGridCol2, _capabilityGridCol3, _capabilityGridCol4, _capabilityGridCol5, _capabilityGridCol6, _capabilityGridCol7, _capabilityGridCol8, _capabilityGridCol9, _capabilityGridCol10, _capabilityGridCol11, _capabilityGridCol12, _capabilityGridCol13, _capabilityGridCol14, _capabilityGridCol15, _capabilityGridCol16, _capabilityGridCol17, _capabilityGridCol18, _capabilityGridCol19 });
+        _capabilityGrid.Columns.AddRange(new DataGridViewColumn[] { _capabilityGridCol0, _capabilityGridCol1, _capabilityGridCol2, _capabilityGridCol3, _capabilityGridCol4, _capabilityGridCol5, _capabilityGridCol6, _capabilityGridCol7, _capabilityGridCol8, _capabilityGridCol9, _capabilityGridCol10, _capabilityGridCol11, _capabilityGridCol12, _capabilityGridCol13, _capabilityGridCol14, _capabilityGridCol15, _capabilityGridCol16, _capabilityGridCol17, _capabilityGridCol18, _capabilityGridCol19, _capabilityGridCol20 });
         _paretoGridCol3.DisplayIndex = 0;
         _paretoGridCol4.DisplayIndex = 1;
         _paretoGridCol5.DisplayIndex = 2;
@@ -565,15 +575,19 @@ partial class QualityReportDialog
         _footer.WrapContents = false;
         _footer.Controls.Add(_close);
         _footer.Controls.Add(_export);
+        _footer.Controls.Add(_editSpecificationsButton);
         _footer.Controls.Add(_status);
         _close.Text = resources.GetString("_close.Text");
         _close.Size = new Size(100, 34);
         _export.Text = resources.GetString("_export.Text");
         _export.Size = new Size(155, 34);
+        _editSpecificationsButton.Text = resources.GetString("_editSpecificationsButton.Text");
+        _editSpecificationsButton.Size = new Size(125, 34);
         _status.AutoSize = true;
         _status.Margin = new Padding(8, 9, 8, 0);
         _status.Text = resources.GetString("_status.Text");
         _export.Click += ExportClicked;
+        _editSpecificationsButton.Click += EditSpecificationsClicked;
         _close.Click += CloseClicked;
         _authorizationTimer.Tick += AuthorizationTick;
         _dailyGrid.CellValueNeeded += DailyValueNeeded;

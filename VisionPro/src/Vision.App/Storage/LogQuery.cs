@@ -4,13 +4,14 @@ using System.Text;
 namespace VisionPro;
 
 /// <summary>逐筆讀取現有 TXT Log，保留例外堆疊；搜尋結果有界，不修改記錄檔。</summary>
-internal static class LogQuery
+internal static partial class LogQuery
 {
     internal static readonly string[] Categories = ["Application", "Inspection", "Camera", "Communication", "Alarm", "Audit"];
     internal sealed record Entry(DateTimeOffset Timestamp, string Category, string Level, string Text);
     private const int MaxEntryCharacters = 64 * 1024;
     private const string TimestampFormat = "yyyy-MM-ddTHH:mm:ss.fffzzz";
 
+    /// <summary>從指定時間範圍與類別中保留符合關鍵字的最新有限筆 Log。</summary>
     internal static IReadOnlyList<Entry> Search(string dataRoot, string category, string keyword,
         DateTimeOffset from, DateTimeOffset toExclusive, int limit, CancellationToken token = default)
     {
@@ -33,21 +34,17 @@ internal static class LogQuery
             DateTimeOffset timestamp = default;
             string? level = null;
             var message = new StringBuilder();
-            void Flush()
-            {
-                if (level is null || timestamp < from || timestamp >= toExclusive) return;
-                string value = message.ToString();
-                if (!value.Contains(keyword, StringComparison.OrdinalIgnoreCase)) return;
-                results.Enqueue(new(timestamp, category, level, value), timestamp);
-                if (results.Count > limit) results.Dequeue();
-            }
             string? line;
             while ((line = reader.ReadLine()) is not null)
             {
                 token.ThrowIfCancellationRequested();
                 if (TryHeader(line, out var currentTime, out var currentLevel))
                 {
-                    Flush();
+                    if (CreateEntry(timestamp, category, level, message, keyword, from, toExclusive) is { } entry)
+                    {
+                        results.Enqueue(entry, entry.Timestamp);
+                        if (results.Count > limit) results.Dequeue();
+                    }
                     timestamp = currentTime;
                     level = currentLevel;
                     message.Clear();
@@ -63,7 +60,11 @@ internal static class LogQuery
                     message.Append(line.AsSpan(0, Math.Min(line.Length, remaining)));
                 }
             }
-            Flush();
+            if (CreateEntry(timestamp, category, level, message, keyword, from, toExclusive) is { } last)
+            {
+                results.Enqueue(last, last.Timestamp);
+                if (results.Count > limit) results.Dequeue();
+            }
         }
         return results.UnorderedItems.Select(x => x.Element).OrderByDescending(x => x.Timestamp).ToArray();
     }

@@ -6,7 +6,7 @@ using static VisionPro.AtomicFileMutation;
 namespace VisionPro;
 
 /// <summary>單一寫入者、不可變檢測資料、原子目錄提交及可重建的日分區 CSV。</summary>
-internal sealed class ResultRepository
+internal sealed partial class ResultRepository
 {
     private const string Layout = "VisionPro.Results/2";
     private const long MinimumFreeBytes = 64L * 1024 * 1024;
@@ -310,14 +310,36 @@ internal sealed class ResultRepository
         }
     }
 
+    /// <summary>載入結果 Record 與 Manifest，容忍有明確 pruned 標記的影像缺檔。</summary>
     private static ResultFileCodec.Stored Load(string directory, bool verifyAll = false)
     {
         var manifest = ResultFileCodec.ReadXml(Path.Combine(directory, "Manifest.xml"));
         if (manifest.Name != "Manifest" || (string?)manifest.Attribute("format") != "1")
             throw new InvalidDataException("檢測 Manifest 無效。");
-        var files = manifest.Elements("File").ToDictionary(
+        var fileElements = manifest.Elements("File").ToDictionary(
             f => (string?)f.Attribute("name") ?? throw new InvalidDataException("Manifest 缺少檔名。"),
-            f => (string?)f.Attribute("sha256") ?? throw new InvalidDataException("Manifest 缺少 SHA-256。"), StringComparer.Ordinal);
+            f => f, StringComparer.Ordinal);
+        var files = fileElements.ToDictionary(
+            f => f.Key,
+            f => (string?)f.Value.Attribute("sha256") ?? throw new InvalidDataException("Manifest 缺少 SHA-256。"),
+            StringComparer.Ordinal);
+        var pruned = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var pair in fileElements)
+        {
+            string? marker = (string?)pair.Value.Attribute("pruned");
+            string? prunedAt = (string?)pair.Value.Attribute("prunedAt");
+            if (marker is not null && marker is not ("true" or "false"))
+                throw new InvalidDataException("檢測 Manifest 的 pruned 標記無效。");
+            if (marker == "true")
+            {
+                if (!DateTimeOffset.TryParseExact(prunedAt, "O", CultureInfo.InvariantCulture,
+                        DateTimeStyles.RoundtripKind, out DateTimeOffset timestamp) || timestamp.Offset != TimeSpan.Zero)
+                    throw new InvalidDataException("檢測 Manifest 的 prunedAt 時間無效。");
+                pruned.Add(pair.Key);
+            }
+            else if (prunedAt is not null)
+                throw new InvalidDataException("檢測 Manifest 未標記 pruned 卻含有 prunedAt。");
+        }
         if (!files.TryGetValue("Record.xml", out string? hash) ||
             ResultFileCodec.HashFile(Path.Combine(directory, "Record.xml")) != hash)
             throw new InvalidDataException("檢測紀錄完整性檢查失敗。");
@@ -327,19 +349,24 @@ internal sealed class ResultRepository
             (stored.SourceFile is null) != string.IsNullOrEmpty(stored.Record.SourceHash) ||
             (stored.Record.Status is InspectionStatus.OK or InspectionStatus.NG && stored.SourceFile is null))
             throw new InvalidDataException("影像紀錄欄位不一致。");
+        if (pruned.Any(name => name != stored.SourceFile && name != stored.OverlayFile))
+            throw new InvalidDataException("檢測 Manifest 只能標記來源影像或疊圖為 pruned。");
         var expected = new HashSet<string>(["Record.xml", "Inspection.csv", "Measurements.csv"], StringComparer.Ordinal);
-        if (stored.SourceFile is not null) expected.Add(stored.SourceFile);
-        if (stored.OverlayFile is not null) expected.Add(stored.OverlayFile);
-        if (!expected.SetEquals(files.Keys) ||
+        if (stored.SourceFile is not null && !pruned.Contains(stored.SourceFile)) expected.Add(stored.SourceFile);
+        if (stored.OverlayFile is not null && !pruned.Contains(stored.OverlayFile)) expected.Add(stored.OverlayFile);
+        if (!expected.SetEquals(files.Keys.Except(pruned, StringComparer.Ordinal)) ||
             (stored.SourceFile is not null && files[stored.SourceFile] != stored.Record.SourceHash) ||
             (stored.OverlayFile is not null && files[stored.OverlayFile] != stored.OverlayHash))
             throw new InvalidDataException("檢測 Manifest 與影像雜湊不一致。");
         if (verifyAll)
         {
-            if (!expected.Append("Manifest.xml").ToHashSet(StringComparer.Ordinal)
-                .SetEquals(Directory.EnumerateFiles(directory).Select(Path.GetFileName)!))
+            var required = expected.Append("Manifest.xml").ToHashSet(StringComparer.Ordinal);
+            var allowed = required.Concat(pruned).ToHashSet(StringComparer.Ordinal);
+            var present = Directory.EnumerateFiles(directory).Select(path => Path.GetFileName(path)!)
+                .ToHashSet(StringComparer.Ordinal);
+            if (!required.IsSubsetOf(present) || present.Except(allowed, StringComparer.Ordinal).Any())
                 throw new InvalidDataException("檢測資料檔案缺少或多出。");
-            foreach (var pair in files)
+            foreach (var pair in files.Where(pair => !pruned.Contains(pair.Key)))
                 if (ResultFileCodec.HashFile(Path.Combine(directory, pair.Key)) != pair.Value)
                     throw new InvalidDataException($"檢測檔案完整性檢查失敗：{pair.Key}");
             // 雜湊只能確認檔案未意外變更；CSV 投影仍須與同一筆 XML 的內容一致。
@@ -446,6 +473,25 @@ internal sealed class ResultRepository
         }
     }
 
+    /// <summary>在結果儲存鎖內讀取完整篩選快照，供需載入外部規格的品質分析使用。</summary>
+    internal IReadOnlyList<InspectionRecord> ReadQualitySnapshot(Filter filter, CancellationToken token = default)
+    {
+        lock (_gate)
+        using (AcquireLock())
+        {
+            RequireLayout();
+            RecoverPending();
+            var records = new List<InspectionRecord>();
+            foreach (var stored in Enumerate(filter, token, lockHeld: true))
+            {
+                if (records.Count == int.MaxValue)
+                    throw new InvalidDataException("篩選結果超過目前品質分析可保留的記憶體索引範圍。");
+                records.Add(stored.Record);
+            }
+            return records.AsReadOnly();
+        }
+    }
+
     internal IReadOnlyList<InspectionRecord> Query(Filter filter, int limit = 200, int offset = 0, CancellationToken token = default)
     {
         if (limit is < 1 or > 100000) throw new ArgumentOutOfRangeException(nameof(limit));
@@ -463,6 +509,7 @@ internal sealed class ResultRepository
 
     internal byte[]? ReadSource(Guid requestId) => ReadBlob(requestId, false);
     internal byte[]? ReadOverlay(Guid requestId) => ReadBlob(requestId, true);
+    /// <summary>依 RequestId 讀取來源或疊圖位元組，已標記 pruned 的影像回傳 null。</summary>
     private byte[]? ReadBlob(Guid requestId, bool overlay)
     {
         RequireLayout();
@@ -471,38 +518,20 @@ internal sealed class ResultRepository
         var s = LoadCommitted(path);
         string? name = overlay ? s.OverlayFile : s.SourceFile;
         if (name is null) return null;
+        XElement manifest = ResultFileCodec.ReadXml(Path.Combine(path, "Manifest.xml"));
+        if ((string?)manifest.Elements("File").Single(file =>
+                string.Equals((string?)file.Attribute("name"), name, StringComparison.Ordinal))
+                .Attribute("pruned") == "true")
+            return null;
         byte[] data = File.ReadAllBytes(Path.Combine(path, name));
         if (ResultFileCodec.Hash(data) != (overlay ? s.OverlayHash : s.Record.SourceHash))
             throw new InvalidDataException("檢測影像完整性檢查失敗。");
         return data;
     }
 
-    internal void ExportCsv(string path, Filter? filter = null)
-    {
-        path = Path.GetFullPath(path);
-        if (!string.Equals(Path.GetExtension(path), ".csv", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("報表副檔名必須為 CSV。");
-        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            using (var writer = new StreamWriter(stream, new UTF8Encoding(true), leaveOpen: true))
-            {
-                writer.WriteLine(ResultFileCodec.InspectionHeader + ",ToolMeasurements");
-                foreach (var s in Enumerate(filter ?? new Filter()))
-                {
-                    writer.Write(ResultFileCodec.InspectionRow(s, Relative(s.Record)));
-                    writer.Write(',');
-                    writer.WriteLine(ResultFileCodec.Csv(string.Join("; ", s.Record.Tools.SelectMany(t =>
-                        (t.Measurements ?? []).Select(m => $"{t.Name}: {m.Name}={m.Value.ToString("R", CultureInfo.InvariantCulture)} {m.Unit}")))));
-                }
-                writer.Flush();
-                stream.Flush(true);
-            }
-            RetryFileMutation(() => File.Move(temporary, path, false));
-        }
-        finally { if (File.Exists(temporary)) RetryFileMutation(() => File.Delete(temporary)); }
-    }
+    /// <summary>匯出符合條件的結果 CSV。</summary>
+    internal void ExportCsv(string path, Filter? filter = null) =>
+        ExportCsv(path, filter, CancellationToken.None);
 
     internal void CheckHealth()
     {

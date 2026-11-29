@@ -6,7 +6,7 @@
   "runtime": "10.0.15",
   "msvcToolset": "14.52.37025",
   "msvcCompiler": "19.52.37029.0",
-  "cmake": "4.3.1",
-  "ninja": "1.13.0.git.kitware.jobserver-pipe-1",
+  "cmake": "4.3.1-msvc1",
+  "ninja": "1.13.2",
   "windowsSdk": "10.0.26100.0"
 }

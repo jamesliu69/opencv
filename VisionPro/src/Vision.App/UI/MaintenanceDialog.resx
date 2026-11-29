@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="$this.Text" xml:space="preserve"><value>資料維護</value></data>
+  <data name="_title.Text" xml:space="preserve"><value>資料維護</value></data>
+  <data name="_backupTab.Text" xml:space="preserve"><value>全根備份 / 自動備份</value></data>
+  <data name="_restoreTab.Text" xml:space="preserve"><value>驗證 / 還原</value></data>
+  <data name="_retentionTab.Text" xml:space="preserve"><value>保留與清理</value></data>
+  <data name="_manualBackupGroup.Text" xml:space="preserve"><value>手動全資料根備份</value></data>
+  <data name="_backupPath.PlaceholderText" xml:space="preserve"><value>選擇新的 ZIP 目的路徑</value></data>
+  <data name="_chooseBackup.Text" xml:space="preserve"><value>選擇 ZIP...</value></data>
+  <data name="_createBackup.Text" xml:space="preserve"><value>建立全根備份</value></data>
+  <data name="_automaticBackupGroup.Text" xml:space="preserve"><value>每日自動備份設定</value></data>
+  <data name="automaticTimeLabel.Text" xml:space="preserve"><value>每日本機時間</value></data>
+  <data name="automaticRetentionLabel.Text" xml:space="preserve"><value>保留份數</value></data>
+  <data name="automaticDestinationLabel.Text" xml:space="preserve"><value>目的資料夾</value></data>
+  <data name="_automaticEnabled.Text" xml:space="preserve"><value>啟用</value></data>
+  <data name="_automaticTime.CustomFormat" xml:space="preserve"><value>HH:mm</value></data>
+  <data name="_automaticDirectory.PlaceholderText" xml:space="preserve"><value>例如 D:\VisionProBackup</value></data>
+  <data name="_chooseAutomaticDirectory.Text" xml:space="preserve"><value>選擇資料夾...</value></data>
+  <data name="_automaticStatus.Text" xml:space="preserve"><value>設定以 XML 保存於 Config\Maintenance.xml。</value></data>
+  <data name="_saveAutomaticSettings.Text" xml:space="preserve"><value>保存設定</value></data>
+  <data name="_archivePath.PlaceholderText" xml:space="preserve"><value>選擇要驗證或還原的 ZIP</value></data>
+  <data name="_chooseArchive.Text" xml:space="preserve"><value>選擇備份...</value></data>
+  <data name="_verifyBackup.Text" xml:space="preserve"><value>驗證 ZIP</value></data>
+  <data name="_restoreDestination.PlaceholderText" xml:space="preserve"><value>選擇新的或空的還原目錄</value></data>
+  <data name="_chooseRestoreDestination.Text" xml:space="preserve"><value>選擇目錄...</value></data>
+  <data name="_restoreBackup.Text" xml:space="preserve"><value>還原至新目錄</value></data>
+  <data name="restoreInformation.Text" xml:space="preserve"><value>還原永不覆寫目前資料根；會先完整驗證 ZIP，再逐檔驗證還原內容。</value></data>
+  <data name="policyApplicationLog.Text" xml:space="preserve"><value>Application Log (天)</value></data>
+  <data name="policyInspectionLog.Text" xml:space="preserve"><value>Inspection Log (天)</value></data>
+  <data name="policyCameraLog.Text" xml:space="preserve"><value>Camera Log (天)</value></data>
+  <data name="policyCommunicationLog.Text" xml:space="preserve"><value>Communication Log (天)</value></data>
+  <data name="policyAlarmLog.Text" xml:space="preserve"><value>Alarm Log (天)</value></data>
+  <data name="policyAuditLog.Text" xml:space="preserve"><value>Audit Log (天)</value></data>
+  <data name="policyOkImage.Text" xml:space="preserve"><value>OK 影像 (天)</value></data>
+  <data name="policyNgImage.Text" xml:space="preserve"><value>NG 影像 (天)</value></data>
+  <data name="policyInspectionCsv.Text" xml:space="preserve"><value>Inspection CSV (天)</value></data>
+  <data name="policyMeasurementCsv.Text" xml:space="preserve"><value>Measurement CSV (天)</value></data>
+  <data name="_retentionNote.Text" xml:space="preserve"><value>Audit Log 365 天由安全性稽核壓縮功能處理；檢測 CSV 至少保留 365 天，本版依完整性契約不刪除。Recipe 歷史永久保留。</value></data>
+  <data name="_pathColumn.Text" xml:space="preserve"><value>相對路徑</value></data>
+  <data name="_categoryColumn.Text" xml:space="preserve"><value>類別</value></data>
+  <data name="_sizeColumn.Text" xml:space="preserve"><value>大小 (bytes)</value></data>
+  <data name="_lastWriteColumn.Text" xml:space="preserve"><value>最後寫入 UTC</value></data>
+  <data name="_reasonColumn.Text" xml:space="preserve"><value>保留期限 / 原因</value></data>
+  <data name="_previewCleanup.Text" xml:space="preserve"><value>預覽清理</value></data>
+  <data name="_applyCleanup.Text" xml:space="preserve"><value>執行清理</value></data>
+  <data name="_cleanupPermission.Text" xml:space="preserve"><value>執行清理僅 Administrator；結果 CSV、稽核檔及 Recipe 歷史受保護。</value></data>
+  <data name="_auditProtectionLabel.Text" xml:space="preserve"><value>稽核檔保護狀態：</value></data>
+  <data name="_auditProtectionStatus.Text" xml:space="preserve"><value>尚未查詢</value></data>
+  <data name="_status.Text" xml:space="preserve"><value>就緒。</value></data>
+  <data name="_diskStatus.Text" xml:space="preserve"><value>資料磁碟容量檢查中…</value></data>
+  <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
+  <data name="BusyClose" xml:space="preserve"><value>維護工作尚未完成，請稍候。</value></data>
+  <data name="LoadingSettings" xml:space="preserve"><value>正在讀取 XML 維護設定…</value></data>
+  <data name="SettingsLoaded" xml:space="preserve"><value>維護設定已讀取；保存時同時保存保留期限。</value></data>
+  <data name="CheckingDisk" xml:space="preserve"><value>正在檢查資料磁碟容量…</value></data>
+  <data name="DiskWarning" xml:space="preserve"><value>磁碟警示：可用 {0}，門檻 {1}</value></data>
+  <data name="DiskAvailable" xml:space="preserve"><value>磁碟可用 {0}</value></data>
+  <data name="LoadingAuditProtection" xml:space="preserve"><value>正在查詢稽核檔保護狀態…</value></data>
+  <data name="AuditProtectionEmpty" xml:space="preserve"><value>回呼未提供狀態摘要。</value></data>
+  <data name="AuditProtectionFailed" xml:space="preserve"><value>查詢失敗：{0}</value></data>
+  <data name="BackupZipFilter" xml:space="preserve"><value>全資料根備份 ZIP|*.zip</value></data>
+  <data name="BackupPathRequired" xml:space="preserve"><value>請先選擇新的 ZIP 目的路徑。</value></data>
+  <data name="CreatingBackup" xml:space="preserve"><value>正在建立並驗證全資料根備份…</value></data>
+  <data name="NoSkipped" xml:space="preserve"><value>無</value></data>
+  <data name="SkippedPathReason" xml:space="preserve"><value>{0}：{1}</value></data>
+  <data name="BackupSkippedItem" xml:space="preserve"><value>{0} — {1}：{2}</value></data>
+  <data name="ExpectedSkipLabel" xml:space="preserve"><value>預期略過</value></data>
+  <data name="UnexpectedSkipLabel" xml:space="preserve"><value>未能備份</value></data>
+  <data name="BackupStatus" xml:space="preserve"><value>備份 ZIP 已建立：{0:N0} 檔、{1:N0} bytes；manifest SHA-256 {2}；略過 {3} 項（預期 {4}、未能備份 {5}）。</value></data>
+  <data name="BackupDetails" xml:space="preserve"><value>備份 ZIP 已建立。&#xD;&#xA;檔案：{0:N0}&#xD;&#xA;位元組：{1:N0}&#xD;&#xA;Manifest SHA-256：{2}&#xD;&#xA;預期略過：{3:N0}&#xD;&#xA;未能備份：{4:N0}&#xD;&#xA;項目：&#xD;&#xA;{5}</value></data>
+  <data name="BackupMessageTitle" xml:space="preserve"><value>全資料根備份</value></data>
+  <data name="ArchiveRequired" xml:space="preserve"><value>請先選擇備份 ZIP。</value></data>
+  <data name="VerifyingBackup" xml:space="preserve"><value>正在驗證 ZIP 與逐項 SHA-256…</value></data>
+  <data name="BackupVerified" xml:space="preserve"><value>驗證通過：{0:N0} 檔、{1:N0} bytes；manifest SHA-256 {2}；預期略過 {3:N0} 項、未能備份 {4:N0} 項。</value></data>
+  <data name="BackupVerificationFailed" xml:space="preserve"><value>驗證失敗：{0}；清單預期略過 {1:N0} 項、未能備份 {2:N0} 項。</value></data>
+  <data name="TextListSeparator" xml:space="preserve"><value>；</value></data>
+  <data name="BackupVerificationFailureTitle" xml:space="preserve"><value>備份驗證失敗</value></data>
+  <data name="RestoreFolderDescription" xml:space="preserve"><value>選取新的或空的目錄；不得選目前使用中的資料根。</value></data>
+  <data name="RestorePathsRequired" xml:space="preserve"><value>請選擇備份 ZIP 與新的或空的還原目錄。</value></data>
+  <data name="RestoreConfirmation" xml:space="preserve"><value>完整驗證後將還原至：&#xD;&#xA;{0}&#xD;&#xA;&#xD;&#xA;不會覆寫目前使用中的資料根，是否繼續？</value></data>
+  <data name="RestoreConfirmationTitle" xml:space="preserve"><value>確認還原</value></data>
+  <data name="RestoringBackup" xml:space="preserve"><value>正在驗證備份並還原到新目錄…</value></data>
+  <data name="RestoreStatus" xml:space="preserve"><value>還原完成：{0:N0} 檔、{1:N0} bytes；目的地 {2}。</value></data>
+  <data name="AutomaticBackupFolderDescription" xml:space="preserve"><value>選擇本機磁碟中的自動備份資料夾。</value></data>
+  <data name="SavingSettings" xml:space="preserve"><value>正在原子保存 XML 維護設定…</value></data>
+  <data name="SettingsSaved" xml:space="preserve"><value>自動備份與保留政策已保存至 Config\Maintenance.xml。</value></data>
+  <data name="SettingsSaveComplete" xml:space="preserve"><value>維護設定保存完成。</value></data>
+  <data name="InvalidRetentionTitle" xml:space="preserve"><value>保留政策無效</value></data>
+  <data name="PreviewingCleanup" xml:space="preserve"><value>正在預覽受控清理…</value></data>
+  <data name="OkImageCategory" xml:space="preserve"><value>OK 影像</value></data>
+  <data name="NgImageCategory" xml:space="preserve"><value>NG 影像</value></data>
+  <data name="ImageRetentionReason" xml:space="preserve"><value>UTC 檢測時間 {0} 超過保留期限。</value></data>
+  <data name="CleanupPreviewStatus" xml:space="preserve"><value>預覽完成：Log 檔 {0:N0} 個；影像紀錄 {1:N0} 筆 / {2:N0} 張；保護說明 {3:N0} 項。</value></data>
+  <data name="CleanupPlanRequired" xml:space="preserve"><value>請先預覽清理計畫。</value></data>
+  <data name="CleanupConfirmation" xml:space="preserve"><value>即將刪除預覽中的 {0:N0} 個 Log 檔與 {1:N0} 張 OK/NG 影像；檢測紀錄、CSV、稽核與 Recipe 歷史不會刪除。&#xD;&#xA;&#xD;&#xA;此操作無法復原，是否繼續？</value></data>
+  <data name="CleanupConfirmationTitle" xml:space="preserve"><value>再次確認清理</value></data>
+  <data name="ApplyingCleanup" xml:space="preserve"><value>正在依計畫逐檔清理…</value></data>
+  <data name="CleanupLogResult" xml:space="preserve"><value>Log 刪除 {0:N0} 檔 / {1:N0} bytes</value></data>
+  <data name="CleanupLogFailed" xml:space="preserve"><value>Log 清理失敗：{0}</value></data>
+  <data name="CleanupImageResult" xml:space="preserve"><value>影像標記 {0:N0} 筆、刪除 {1:N0} 張 / {2:N0} bytes；略過 {3:N0} 項</value></data>
+  <data name="CleanupImageFailed" xml:space="preserve"><value>影像清理失敗：{0}</value></data>
+  <data name="AuditCompactionCompleted" xml:space="preserve"><value>稽核壓縮完成：{0}</value></data>
+  <data name="AuditCompactionFailed" xml:space="preserve"><value>稽核壓縮失敗：{0}</value></data>
+  <data name="AuditCompactionUnavailable" xml:space="preserve"><value>稽核壓縮入口未提供；一般清理不會刪除 Users.xml、Users.audit.log、Users-audit.csv 及其暫存或鎖定檔。</value></data>
+  <data name="CleanupLogSkipped" xml:space="preserve"><value>{0}：{1}</value></data>
+  <data name="CleanupImageSkipped" xml:space="preserve"><value>{0} {1}：{2}</value></data>
+  <data name="CleanupSkippedHeader" xml:space="preserve"><value>清理略過項目：</value></data>
+  <data name="OperationFailed" xml:space="preserve"><value>操作失敗：{0}</value></data>
+  <data name="MaintenanceFailureTitle" xml:space="preserve"><value>資料維護失敗</value></data>
+  <data name="AdministratorPermission" xml:space="preserve"><value>Administrator：可備份、驗證、還原、預覽及執行清理。</value></data>
+  <data name="EngineerPermission" xml:space="preserve"><value>Engineer：可備份、驗證、還原及預覽；執行清理僅 Administrator。</value></data>
+  <data name="NoMaintenancePermission" xml:space="preserve"><value>目前角色 {0} 不具備資料維護操作權限；僅 Administrator 與 Engineer 可使用備份、驗證及還原。</value></data>
+  <data name="CleanupPermission" xml:space="preserve"><value>執行清理僅 Administrator；結果 CSV、稽核檔及 Recipe 歷史受保護。</value></data>
+  <data name="BytesUnit" xml:space="preserve"><value>bytes</value></data>
+  <data name="KibibytesUnit" xml:space="preserve"><value>KiB</value></data>
+  <data name="MebibytesUnit" xml:space="preserve"><value>MiB</value></data>
+  <data name="GibibytesUnit" xml:space="preserve"><value>GiB</value></data>
+  <data name="TebibytesUnit" xml:space="preserve"><value>TiB</value></data>
+</root>

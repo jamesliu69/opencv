@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 
 namespace VisionPro;
 
+/// <summary>管理校正求解、不可變發布、去畸變預覽及可選的公制座標設定。</summary>
 internal sealed partial class CalibrationDialog : Form
 {
     private readonly CalibrationRepository _repository;
@@ -19,6 +20,7 @@ internal sealed partial class CalibrationDialog : Form
             (DateTimeOffset.UtcNow >= Value.ExpiresUtc ? "[已過期]" : "");
     }
 
+    /// <summary>建立校正對話框並接線固定控件，不在建構期間列舉或讀取校正檔案。</summary>
     internal CalibrationDialog(string dataRoot, string actor, Func<bool>? authorized = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(actor);
@@ -26,6 +28,13 @@ internal sealed partial class CalibrationDialog : Form
         _actor = actor;
         _authorized = authorized ?? (() => true);
         InitializeComponent();
+        DialogSizing.FitToWorkingArea(this);
+        _knownLength.AccessibleName = _knownLengthLabel.Text;
+        _measuredPixels.AccessibleName = _measuredPixelsLabel.Text;
+        _scaleNote.AccessibleName = _scaleNoteLabel.Text;
+        _originX.AccessibleName = _originXLabel.Text;
+        _originY.AccessibleName = _originYLabel.Text;
+        _fixtureNote.AccessibleName = _fixtureNoteLabel.Text;
         _select.Click += (_, _) => SelectFiles();
         _solve.Click += async (_, _) => await SolveAsync();
         _publish.Click += async (_, _) => await PublishAsync();
@@ -120,11 +129,24 @@ internal sealed partial class CalibrationDialog : Form
         });
     }
 
+    /// <summary>驗證尺度與治具輸入後，發布含可選量測參數的校正版本。</summary>
     private async Task PublishAsync()
     {
         if (_fit is not { } fit) return;
         string name = _name.Text.Trim();
         if (string.IsNullOrWhiteSpace(name)) { SetStatus("請輸入校正名稱。", true); return; }
+        MetricScale? metricScale;
+        FixtureFrame? fixtureFrame;
+        try
+        {
+            metricScale = ReadMetricScale(_knownLength.Text, _measuredPixels.Text, _scaleNote.Text);
+            fixtureFrame = ReadFixtureFrame(_originX.Text, _originY.Text, _fixtureNote.Text);
+        }
+        catch (InvalidDataException error)
+        {
+            SetStatus(error.Message, true);
+            return;
+        }
         double limit = (double)_rmsLimit.Value;
         if (fit.Model.Rms > limit || fit.Model.ViewErrors.Any(error => error > limit))
         {
@@ -141,7 +163,7 @@ internal sealed partial class CalibrationDialog : Form
             var now = DateTimeOffset.UtcNow;
             // The immutable commit is intentionally not interrupted after it starts.
             CalibrationVersion result = await Task.Run(() => _repository.Publish(id, name, _actor, now,
-                now.AddDays(validityDays), fit.Model, fit.Samples), CancellationToken.None);
+                now.AddDays(validityDays), fit.Model, fit.Samples, metricScale, fixtureFrame), CancellationToken.None);
             var versions = await Task.Run(_repository.List);
             FillVersions(versions, result);
             SetStatus($"已發布 {result.Name} v{result.Version}；有效至 {result.ExpiresUtc.ToLocalTime():yyyy-MM-dd HH:mm}。");
@@ -193,19 +215,98 @@ internal sealed partial class CalibrationDialog : Form
         ShowVersion();
     }
 
+    /// <summary>顯示選定版本摘要，並將其公制尺度與治具原點填入發布欄位。</summary>
     private void ShowVersion()
     {
         if (_refreshing) return;
         if (SelectedVersion is { } version)
         {
             string expiration = DateTimeOffset.UtcNow >= version.ExpiresUtc ? "已過期" : "有效期內";
+            string scaleInfo = version.MetricScale is { } scale
+                ? $"{scale.MillimetersPerPixel.ToString("G17", CultureInfo.InvariantCulture)} mm/px（" +
+                  $"{scale.KnownLengthMillimeters.ToString("G17", CultureInfo.InvariantCulture)} mm ÷ " +
+                  $"{scale.MeasuredLengthPixels.ToString("G17", CultureInfo.InvariantCulture)} px）"
+                : "未設定";
+            string fixtureInfo = version.FixtureFrame is { } fixture
+                ? $"({fixture.OriginXPixels.ToString("G17", CultureInfo.InvariantCulture)}, " +
+                  $"{fixture.OriginYPixels.ToString("G17", CultureInfo.InvariantCulture)}) px"
+                : "未設定";
             _versionInfo.Text = $"{version.Name} / v{version.Version} / {expiration}\r\n" +
                 $"建立：{version.CreatedUtc.ToLocalTime():yyyy-MM-dd HH:mm}　到期：{version.ExpiresUtc.ToLocalTime():yyyy-MM-dd HH:mm}\r\n" +
+                $"尺度：{scaleInfo}\r\n治具原點：{fixtureInfo}\r\n" +
                 Describe(version.Model) + "\r\n" + string.Join("\r\n", version.Samples.Select(s =>
                     $"{s.FileName}：{s.ErrorPx.ToString("F4", CultureInfo.InvariantCulture)} px"));
+            _knownLength.Text = version.MetricScale?.KnownLengthMillimeters.ToString("G17", CultureInfo.InvariantCulture) ?? "";
+            _measuredPixels.Text = version.MetricScale?.MeasuredLengthPixels.ToString("G17", CultureInfo.InvariantCulture) ?? "";
+            _scaleNote.Text = version.MetricScale?.Note ?? "";
+            _originX.Text = version.FixtureFrame?.OriginXPixels.ToString("G17", CultureInfo.InvariantCulture) ?? "";
+            _originY.Text = version.FixtureFrame?.OriginYPixels.ToString("G17", CultureInfo.InvariantCulture) ?? "";
+            _fixtureNote.Text = version.FixtureFrame?.Note ?? "";
         }
-        else _versionInfo.Clear();
+        else
+        {
+            _versionInfo.Clear();
+            _knownLength.Clear();
+            _measuredPixels.Clear();
+            _scaleNote.Clear();
+            _originX.Clear();
+            _originY.Clear();
+            _fixtureNote.Clear();
+        }
         UpdateControls();
+    }
+
+    /// <summary>以純文字輸入解析標件尺度，並驗證公制長度及比例界線。</summary>
+    internal static MetricScale? ReadMetricScale(string knownLengthText, string measuredPixelsText, string? noteText)
+    {
+        bool knownEmpty = string.IsNullOrWhiteSpace(knownLengthText);
+        bool pixelsEmpty = string.IsNullOrWhiteSpace(measuredPixelsText);
+        if (knownEmpty && pixelsEmpty)
+        {
+            if (!string.IsNullOrWhiteSpace(noteText))
+                throw new InvalidDataException("未啟用尺度時不可單獨填寫尺度備註。");
+            return null;
+        }
+        if (knownEmpty || pixelsEmpty)
+            throw new InvalidDataException("啟用公制尺度時，標件長度與實測像素長度都必須填寫。");
+        double known = ParseNumber(knownLengthText, "標件長度");
+        double pixels = ParseNumber(measuredPixelsText, "實測長度");
+        string? note = string.IsNullOrWhiteSpace(noteText) ? null : noteText.Trim();
+        var metric = new MetricScale(known / pixels, known, pixels, note);
+        if (CalibrationRepository.MetricScaleValidationError(metric) is { } error)
+            throw new InvalidDataException(error);
+        return metric;
+    }
+
+    /// <summary>以純文字輸入解析治具像素原點，並驗證有限值與座標界線。</summary>
+    internal static FixtureFrame? ReadFixtureFrame(string originXText, string originYText, string? noteText)
+    {
+        bool xEmpty = string.IsNullOrWhiteSpace(originXText);
+        bool yEmpty = string.IsNullOrWhiteSpace(originYText);
+        if (xEmpty && yEmpty)
+        {
+            if (!string.IsNullOrWhiteSpace(noteText))
+                throw new InvalidDataException("未啟用治具座標時不可單獨填寫治具備註。");
+            return null;
+        }
+        if (xEmpty || yEmpty)
+            throw new InvalidDataException("啟用治具座標時，原點 X 與 Y 都必須填寫。");
+        double x = ParseNumber(originXText, "治具原點 X");
+        double y = ParseNumber(originYText, "治具原點 Y");
+        string? note = string.IsNullOrWhiteSpace(noteText) ? null : noteText.Trim();
+        var fixture = new FixtureFrame(x, y, note);
+        if (CalibrationRepository.FixtureFrameValidationError(fixture) is { } error)
+            throw new InvalidDataException(error);
+        return fixture;
+    }
+
+    /// <summary>以不受 Windows 地區設定影響的格式解析有限數值。</summary>
+    private static double ParseNumber(string text, string field)
+    {
+        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ||
+            !double.IsFinite(value))
+            throw new InvalidDataException($"「{field}」請輸入有效數字（使用小數點）。");
+        return value;
     }
 
     private static string Describe(CalibrationModel model) =>
@@ -245,11 +346,14 @@ internal sealed partial class CalibrationDialog : Form
         _status.ForeColor = error ? Color.Firebrick : Color.DarkSlateGray;
     }
 
+    /// <summary>依目前作業狀態啟用校正、量測參數與預覽控件。</summary>
     private void UpdateControls()
     {
         bool idle = _operation is null;
         _select.Enabled = _columns.Enabled = _rows.Enabled = _square.Enabled = _name.Enabled =
             _days.Enabled = _rmsLimit.Enabled = _versions.Enabled = _newVersion.Enabled = idle;
+        _knownLength.Enabled = _measuredPixels.Enabled = _scaleNote.Enabled =
+            _originX.Enabled = _originY.Enabled = _fixtureNote.Enabled = idle;
         _solve.Enabled = idle && _paths.Length >= 5;
         _publish.Enabled = idle && _fit is not null;
         _corners.Enabled = idle && _fit is not null && _files.CurrentRow is not null;

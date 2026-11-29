@@ -7,5 +7,5 @@
 - XML/TXT/CSV UTF-8、InvariantCulture、ISO 8601；XML 禁 DTD/外部實體。正式結果依 RequestId、Recipe 版本、來源/Frame metadata 與 SHA-256 追溯；原子提交、失敗停止、受控復原，不能將未檢測結果當 OK。保留 pending/recovery 及歷史失敗證據。
 - 單工件 Runtime、取消/逾時及暫停邊界、資源生命週期及權限門控需完整。實體 I/O/PLC/相機/馬達等操作需明確授權；目前 Modbus/TCP 測試限 localhost。
 - 預設資料根 %ProgramData%\VisionPro；產品程式與客戶資料分離。安裝/解除安裝不得覆寫或刪除客戶資料；不得封裝 LicenseIssuer、私鑰、客戶影像或帳號資料。
-- 修改前讀 HANDOFF/TASKS、git status、現行程式與報告。完成後使用 scripts/build.ps1/test.ps1 等驗證實際變更，保留原始證據；失敗不得降低 pin/驗收條件。只在對應版本實際通過時標 PASS，未執行 NOT_RUN，缺條件 BLOCKED。
-- 開發包只允許 DEVELOPMENT/UNSIGNED 標示。8h/24h、百萬筆、實機、乾淨 Windows、VS Designer、新手操作、商用授權及客戶驗收未通過不得宣稱正式版。Inno Setup 非商業授權提示須處理。
+- 修改前讀 HANDOFF/TASKS、git status、現行程式與報告。完成後使用 scripts/build.ps1/test.ps1 等驗證實際變更，保留原始證據；失敗不得降低 pin/驗收條件。只在對應版本實際通過時標 PASS，未執行 NOT_RUN，缺條件 BLOCKED。`scripts/build.ps1` 受上層 `.gitignore` 的 `build*` 規則忽略，提交時須 `git add -f scripts/build.ps1`。
+- 開發包只允許 DEVELOPMENT/UNSIGNED 標示。8h/24h、百萬筆效能預算、實機、乾淨 Windows、VS Designer、新手操作、商用授權及客戶驗收未通過不得宣稱正式版。Inno Setup 非商業授權提示須處理。

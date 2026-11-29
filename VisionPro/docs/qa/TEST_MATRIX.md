@@ -10,11 +10,28 @@
 - **P** = `dist/publish-20261129-141609-101-4fc21909/`（publish.ps1：self-contained、verification.txt、bom.json、build-manifest.json、ZIP+.sha256）
 - **I** = `dist/installer/installer-development-20261129-142437-964-582385c8/`（installer.ps1：Setup.exe+.sha256、installer-build.log）
 
+2026-11-29 續作證據（`71e5e15b6b` 之後的本機變更；同一最終程式樹）：
+
+- **T** = `.build/evidence/test-20261129-191039-793-c75ff8ed/`（test.ps1 -Cycles 100：test-report.txt，TOTAL 37/0）
+- **U2** = `.build/evidence/ui-20261129-191724-721-e9babdf5/`（verify-ui.ps1：ui-report.txt 183 PASS、截圖 `ui-c3a605997af246198bc3d32473b4a633`）
+- **N** = `.build/evidence/integrate-G/native-build.log`（原生增量建置、CTest 3/3、新增 2 個僅附加匯出）
+- **S** = `.build/evidence/scale-test-20261129-170419-219-6a94ca44/scale-report.txt`（scale-test.ps1 百萬筆；於 K1M 隔離副本執行後複製回主樹）
+- **B2** = `dist/build-20261129-191254-438-539e043d/`（build.ps1 -Cycles 100：build.log、ctest.log/xml、verification.txt）
+- **K2** = `.build/evidence/benchmark-20261129-191330-438-74f1356a/`（benchmark.ps1 -Cycles 10000）
+
 | 驗收項目 | 入口／證據 | 狀態 |
 |---|---|---|
-| ABI2 Release Solution、Native ABI/CTest、離線全套 | scripts/build.ps1、test.ps1、Verification.cs | **PASS**（B）：0 warning/0 error、CTest 3/3、TOTAL 29/0 |
+| ABI2 Release Solution、Native ABI/CTest、離線全套 | scripts/build.ps1、test.ps1、Verification.cs | **PASS**（B）：0 warning/0 error、CTest 3/3、TOTAL 29/0；續作 **PASS**（B2、T）：0 warning/0 error、CTest 3/3、TOTAL 37/0 |
 | ABI2 file/folder metadata、取消、replay | ImageSourceVerification、Runtime/Storage 回歸 | **PASS**（B、K） |
-| 棋盤角點/校正版本/有效期/去畸變 | CalibrationVerification | **PASS**（B、K）；世界座標/Recipe 綁定仍 PENDING |
+| 棋盤角點/校正版本/有效期/去畸變 | CalibrationVerification | **PASS**（B、K）；Recipe 綁定見下列 |
+| Recipe 校正綁定、公制尺度/夾具座標、金樣本與候選皆去畸變 | CalibrationBindingVerification | **PASS**（T）；公制合理邊界為工程預設待產品確認；實機 BLOCKED |
+| SPC 規格 XML、主從式輸入 UI、多檔原子提交 | CapabilitySpecificationVerification、UI VerifyInputs | **PASS**（T、U2）；單邊規格不計算能力值 |
+| 全資料根 ZIP 備份、清單驗證、新目錄還原、保留清理、自動備份排程 | MaintenanceVerification、AutomaticBackupScheduleVerification | **PASS**（T）；含 junction、部分備份、reparse point 回歸；異機媒體/實機還原演練 NOT_RUN |
+| 儲存容量不足不取像、不回報 OK、等級變化警示 | StorageSpaceVerification | **PASS**（T）；預警 5 GiB／不足 1 GiB 為開發預設 |
+| 稽核雜湊鏈、僅附加 DACL、v1→v2 遷移、10 萬筆增長 | SecurityScaleVerification | **PASS**（T）；以標準使用者實測僅附加 NOT_RUN |
+| 歷史分頁、匯出取消與範圍篩選 | HistoryPagingVerification | **PASS**（T） |
+| 幾何量測原語（放射/線帶次像素邊緣取樣、圓/線擬合、離群值拒絕） | GeometryPrimitiveVerification、Native CTest | **PASS**（N、T）；合成抗鋸齒影像，不等同實機量測精度 |
+| 自我測試看門狗與每檢查同步內容重置 | Verification.cs | 機制已加入（T 執行未觸發）；逾時 20 分鐘＋5 ms×cycles 即記 FAIL 並 exit 2 |
 | Modbus 本機 TCP 封包/序號/ACK/重啟、pause boundary | ModbusVerification、Verification | **PASS**（B、K）；實機 BLOCKED |
 | 原生工具、Recipe XML、Runtime、持久化及追溯、TCP journal | B、K verification.txt | **PASS**（ABI2）；含間歇失敗修正，見 BENCHMARK |
 | Storage 故障注入、CSV、ZIP 還原、品質、Log、安全、離線授權 | 同上；StorageVerification 等 | **PASS**（ABI2） |
@@ -22,16 +39,19 @@
 | 修正後 10k | final-10000-retry-verification.txt | ABI1 PASS24/FAIL0；10000 persisted、0 mismatch |
 | ABI2 10k（framework-dependent） | scripts/benchmark.ps1 -Cycles 10000 | **PASS**（K）：29/0、10000 persisted、0 mismatch、448.9 s |
 | ABI2 10k（self-contained 發行包） | publish.ps1 內建 | **PASS**（P）：29/0、10000 persisted、0 mismatch、374.3 s |
+| 續作 10k（framework-dependent） | scripts/benchmark.ps1 -Cycles 10000 | **PASS**（K2）：37/0、10000 persisted、0 mismatch、168.8 s |
 | ABI2 UI smoke | verify-ui.ps1 | **PASS**（U）：23 條、DPI=96、1366×768/1920×1080、10 dialog |
+| 對話框納入 1366×768 工作區、截圖含控制項內容 | verify-ui.ps1（DialogSizing） | **PASS**（U2）：11 個對話框、183 條、DPI=96；多螢幕 DPI/螢幕閱讀器 NOT_RUN |
 | 實際 Visual Studio Designer、所有按鈕、實際多螢幕 DPI | 人工操作 | NOT_RUN |
 | 新手 10 分鐘獨立操作 | 真實使用者 | NOT_RUN |
-| 8h / 24h soak | scripts/soak-test.ps1 -Seconds 28800 / 86400 | NOT_RUN |
-| 百萬筆 Query/Count/Export、故障與 OS 斷電重啟 | 隔離資料／VM | NOT_RUN |
+| 8h / 24h soak | scripts/soak-test.ps1 -Seconds 28800 / 86400 | NOT_RUN（2026-11-29 續作依指示略過） |
+| 百萬筆 Query/Count/Export | scripts/scale-test.ps1 -Rows 1000000 | **PASS 功能**（S）：18/0；count 735 s、query 771 s、export 790 s、峰值工作集 101 MB；無明文預算，不宣稱符合 |
+| Windows 實際掉電/強制重啟後 Recovery | 隔離 OS | NOT_RUN |
 | 實際相機/PLC/MES/光學/標準件/客戶真值 | 實體設備及授權 | BLOCKED |
-| PowerShell AST、命令與 failure exit | PS5.1/PS7、非零退出 | PASS（腳本檢查）；本輪 build/ui/benchmark/publish/installer 五腳本實際執行皆 exit 0 |
+| PowerShell AST、命令與 failure exit | PS5.1/PS7、非零退出 | PASS（腳本檢查）；HEAD b48fa91e 的 build/ui/benchmark/publish/installer 五腳本實際執行皆 exit 0；續作的 test.ps1/verify-ui.ps1 實際執行 PASS |
 | Inno Setup 6.7.1 隔離 fixture | ISCC compile、NotSigned | PASS（僅文字 fixture，非產品） |
 | 完整產品 installer 編譯（首次以真實 payload） | installer.ps1 | **PASS 編譯**（I）：39.8 MB、NotSigned；安裝/升級/卸載 NOT_RUN |
-| 開發版 self-contained ZIP/SHA/SBOM | publish.ps1 | **PASS**（P）：304 檔案、CycloneDX 1.5、8 components |
+| 開發版 self-contained ZIP/SHA/SBOM | publish.ps1 | **PASS**（P，HEAD b48fa91e）：304 檔案、CycloneDX 1.5、8 components；續作版本未重跑 publish |
 | 乾淨 Windows 安裝、啟動、升級、卸載、資料保留 | 隔離 OS | NOT_RUN |
 | 商用 Inno 授權及簽章 | 編譯器 Non-commercial use only | BLOCKED |
 

@@ -1,5 +1,6 @@
 namespace VisionPro;
 
+/// <summary>以標準樣本、訓練及獨立驗證建立快速設定配方草稿。</summary>
 internal sealed partial class QuickSetupWizard : Form
 {
     private static readonly string[] Steps =
@@ -10,6 +11,8 @@ internal sealed partial class QuickSetupWizard : Form
 
     private readonly Guid _recipeId = Guid.NewGuid();
     private readonly Guid _toolId = Guid.NewGuid();
+    /// <summary>由呼叫端選擇並解析後，供標準、訓練及驗證影像共用的校正快照。</summary>
+    private readonly CalibrationVersion? _calibration;
 
     private readonly List<Control> _pages = [];
 
@@ -35,8 +38,10 @@ internal sealed partial class QuickSetupWizard : Form
     internal Recipe? RecipeResult { get; private set; }
     internal byte[]? GoldenResult { get; private set; }
 
-    internal QuickSetupWizard()
+    /// <summary>建立精靈；可選擇傳入供本次草稿及樣本處理共用的校正版本。</summary>
+    internal QuickSetupWizard(CalibrationVersion? calibration = null)
     {
+        _calibration = calibration;
         InitializeComponent();
         _initial = new Parameters(_initialThreshold, _initialMinArea, _initialMinCount, _initialMaxCount);
         _manual = new Parameters(_manualThreshold, _manualMinArea, _manualMinCount, _manualMaxCount);
@@ -77,6 +82,7 @@ internal sealed partial class QuickSetupWizard : Form
         _stop.Click += (_, _) => RequestStop();
 
         ShowStep(0);
+        DialogSizing.FitToWorkingArea(this);
     }
 
     private void Next()
@@ -147,6 +153,7 @@ internal sealed partial class QuickSetupWizard : Form
         InvalidateTraining();
     }
 
+    /// <summary>保留原始標準樣本 bytes，並以選定校正準備畫布預覽影像。</summary>
     private async Task LoadGoldenAsync(CancellationToken token, IProgress<string> progress)
     {
         using var dialog = new OpenFileDialog
@@ -161,7 +168,10 @@ internal sealed partial class QuickSetupWizard : Form
             token.ThrowIfCancellationRequested();
             var bytes = Runtime.ReadImageBytes(path);
             using var image = NativeInspector.Open(bytes);
-            var preview = NativeInspector.Preview(image);
+            var reference = _calibration is null ? null : new CalibrationReference(_calibration.Id, _calibration.Version);
+            using var prepared = _calibration is null ? null :
+                Runtime.PrepareFrame(reference, _calibration, image, DateTimeOffset.UtcNow);
+            var preview = NativeInspector.Preview(prepared ?? image);
             try
             {
                 token.ThrowIfCancellationRequested();
@@ -216,8 +226,18 @@ internal sealed partial class QuickSetupWizard : Form
             (AlignmentMode)_alignment.SelectedItem!, Morphology.None, 3);
     }
 
+    /// <summary>依精靈目前輸入建立帶有選擇性校正參照的草稿配方。</summary>
     private Recipe BuildRecipe(Parameters parameters) =>
-        new(_recipeId, 1, _product.Text.Trim(), _part.Text.Trim(), [EnsureTool(parameters)]);
+        new(_recipeId, 1, _product.Text.Trim(), _part.Text.Trim(), [EnsureTool(parameters)])
+        {
+            CalibrationReference = _calibration is null ? null :
+                new CalibrationReference(_calibration.Id, _calibration.Version)
+        };
+
+    /// <summary>建立供訓練與驗證共用的配方及解析校正快照。</summary>
+    private PublishedRecipe? CreateTrainingSnapshot(Recipe recipe, byte[] golden) =>
+        _calibration is null ? null :
+            RecipeRepository.CreatePreview(recipe, golden) with { Calibration = _calibration };
 
     private void InvalidateTraining()
     {
@@ -238,6 +258,7 @@ internal sealed partial class QuickSetupWizard : Form
         _ack.Checked = false;
     }
 
+    /// <summary>使用同一校正快照準備訓練標準樣本與每張訓練候選影像。</summary>
     private async Task TrainAsync(CancellationToken token, IProgress<string> progress)
     {
         var recipe = BuildRecipe(_initial);
@@ -252,7 +273,9 @@ internal sealed partial class QuickSetupWizard : Form
         var dataset = await Task.Run(() => SampleTrainer.ReadDataset(good, bad, excluded, token, progress), token);
         token.ThrowIfCancellationRequested();
         ReserveSamples(_usedTraining, dataset);
-        var result = await Task.Run(() => SampleTrainer.Train(dataset, golden, tool, depth, token, progress), token);
+        var trainingRecipe = CreateTrainingSnapshot(recipe, golden);
+        var result = await Task.Run(() => SampleTrainer.Train(dataset, golden, tool, depth, token,
+            progress, trainingRecipe), token);
         token.ThrowIfCancellationRequested();
         _training = result;
         _trainingReport.Text = FormatTraining(result);
@@ -270,6 +293,7 @@ internal sealed partial class QuickSetupWizard : Form
         InvalidateValidation();
     }
 
+    /// <summary>使用同一校正快照準備驗證標準樣本與每張獨立驗證影像。</summary>
     private async Task ValidateAsync(CancellationToken token, IProgress<string> progress)
     {
         if (_training?.Best is null || !_manualInitialized)
@@ -286,12 +310,14 @@ internal sealed partial class QuickSetupWizard : Form
         }
         var excluded = _usedTraining.Concat(_usedValidation).Concat(_usedGolden).ToArray();
         var golden = _golden!;
+        var trainingRecipe = CreateTrainingSnapshot(recipe, golden);
         var dataset = await Task.Run(() => SampleTrainer.ReadDataset(good, bad, excluded, token, progress), token);
         token.ThrowIfCancellationRequested();
         // Reserve every inspected validation sample before starting. A canceled/partial run cannot
         // be reused as fresh holdout data and cannot leak into subsequent training.
         ReserveSamples(_usedValidation, dataset);
-        var score = await Task.Run(() => SampleTrainer.Validate(dataset, golden, tool, token, progress), token);
+        var score = await Task.Run(() => SampleTrainer.Validate(dataset, golden, tool, token,
+            progress, trainingRecipe), token);
         token.ThrowIfCancellationRequested();
         _validation = score;
         _validationReport.Text = FormatScore(score);

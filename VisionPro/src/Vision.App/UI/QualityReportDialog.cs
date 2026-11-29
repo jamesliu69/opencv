@@ -3,22 +3,35 @@ using System.Globalization;
 
 namespace VisionPro;
 
+/// <summary>顯示唯讀品質統計，並透過授權回呼交由外部編輯及持久化 SPC 規格。</summary>
 internal sealed partial class QualityReportDialog : Form
 {
     private readonly QualityStatistics.Report _report;
     private readonly Func<bool> _authorized;
     private readonly Action<string, string, string>? _audit;
+    /// <summary>保留目前由呼叫端載入的規格，供規格編輯回呼使用。</summary>
+    private IReadOnlyList<QualityStatistics.CapabilitySpecification> _specifications;
+    /// <summary>由呼叫端負責顯示編輯器、保存規格並回傳最新值。</summary>
+    private readonly Func<IReadOnlyList<QualityStatistics.CapabilitySpecification>,
+        IReadOnlyList<QualityStatistics.CapabilitySpecification>?>? _editSpecifications;
     private bool _exporting;
     private bool _revoked;
 
+    /// <summary>建立品質報表，並可選擇傳入目前規格及規格編輯回呼。</summary>
     internal QualityReportDialog(QualityStatistics.Report report, Func<bool> authorized,
-        Action<string, string, string>? audit = null)
+        Action<string, string, string>? audit = null,
+        IReadOnlyList<QualityStatistics.CapabilitySpecification>? specifications = null,
+        Func<IReadOnlyList<QualityStatistics.CapabilitySpecification>,
+            IReadOnlyList<QualityStatistics.CapabilitySpecification>?>? editSpecifications = null)
     {
         _report = report ?? throw new ArgumentNullException(nameof(report));
         _authorized = authorized ?? throw new ArgumentNullException(nameof(authorized));
         _audit = audit;
+        _specifications = specifications?.ToArray() ?? [];
+        _editSpecifications = editSpecifications;
         if (!Authorized()) throw new UnauthorizedAccessException("目前沒有品質報表權限。");
         InitializeComponent();
+        _editSpecificationsButton.Enabled = _editSpecifications is not null;
         var t = report.Totals;
         _summary.Text = $"總量 {t.Total:N0}　　OK {t.OK:N0}　　NG {t.NG:N0}　　良率 {Percent(t.Yield)}\r\n" +
             $"錯誤 {t.Error:N0}　　逾時 {t.Timeout:N0}　　未檢測 {t.NotInspected:N0}　　平均週期 {Number(report.CycleTimeMs.Mean)} ms\r\n" +
@@ -36,6 +49,7 @@ internal sealed partial class QualityReportDialog : Form
             top.Select(x => (double?)x.NgCount), bars: true, fixedMinimum: 0,
             cumulative: top.Select(x => x.CumulativeFraction));
         CapabilitySelectionChanged(this, EventArgs.Empty);
+        DialogSizing.FitToWorkingArea(this);
     }
 
     protected override void OnShown(EventArgs e)
@@ -56,6 +70,7 @@ internal sealed partial class QualityReportDialog : Form
         if (!Authorized()) Revoke();
     }
 
+    /// <summary>撤銷權限後隱藏報表並停用匯出及規格編輯。</summary>
     private void Revoke()
     {
         _revoked = true;
@@ -63,6 +78,7 @@ internal sealed partial class QualityReportDialog : Form
         _tabs.Visible = false;
         _summary.Text = "品質報表權限已失效。";
         _export.Enabled = false;
+        _editSpecificationsButton.Enabled = false;
         if (!_exporting) Close();
     }
 
@@ -73,6 +89,26 @@ internal sealed partial class QualityReportDialog : Form
     }
 
     private void CloseClicked(object? sender, EventArgs e) => Close();
+
+    /// <summary>呼叫外部編輯器保存規格，成功後通知主畫面重新分析。</summary>
+    private void EditSpecificationsClicked(object? sender, EventArgs e)
+    {
+        if (_revoked || _editSpecifications is null) return;
+        if (!Authorized()) { Revoke(); return; }
+        try
+        {
+            var updated = _editSpecifications(_specifications);
+            if (updated is null) return;
+            if (!Authorized()) { Revoke(); return; }
+            _specifications = updated.ToArray();
+            SpecificationsChanged?.Invoke();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!_revoked)
+                MessageBox.Show(this, ex.Message, "SPC 規格保存失敗", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
 
     private async void ExportClicked(object? sender, EventArgs e)
     {
@@ -124,6 +160,9 @@ internal sealed partial class QualityReportDialog : Form
     private static string Number(double? value) => value?.ToString("G6", CultureInfo.InvariantCulture) ?? "—";
     private static string Percent(double? value) => value?.ToString("P2", CultureInfo.InvariantCulture) ?? "—";
 
+    /// <summary>規格保存完成時通知呼叫端關閉舊報表並重新分析。</summary>
+    internal event Action? SpecificationsChanged;
+
     private void DailyValueNeeded(object? sender, DataGridViewCellValueEventArgs e)
     {
         if (e.RowIndex < 0 || e.RowIndex >= _report.DailyYield.Count) return;
@@ -164,6 +203,7 @@ internal sealed partial class QualityReportDialog : Form
         };
     }
 
+    /// <summary>依選取報表列提供能力指標、不可用原因及未分組數量。</summary>
     private void CapabilityValueNeeded(object? sender, DataGridViewCellValueEventArgs e)
     {
         if (e.RowIndex < 0 || e.RowIndex >= _report.Capabilities.Count) return;
@@ -176,10 +216,11 @@ internal sealed partial class QualityReportDialog : Form
             8 => x.SampleCount, 9 => x.SubgroupCount, 10 => x.SubgroupSize,
             11 => Number(x.WithinSigma), 12 => Number(x.OverallSigma), 13 => Number(x.Cp), 14 => Number(x.Cpk),
             15 => Number(x.Pp), 16 => Number(x.Ppk), 17 => x.UnavailableReason ?? "可計算",
-            18 => x.MeasurementConditions, 19 => k.Tool.Recipe.RecipeHash, _ => null
+            18 => x.MeasurementConditions, 19 => k.Tool.Recipe.RecipeHash, 20 => x.UnassignedSubgroupCount, _ => null
         };
     }
 
+    /// <summary>更新選取量測的能力狀態與 X-bar/R 管制圖。</summary>
     private void CapabilitySelectionChanged(object? sender, EventArgs e)
     {
         int index = _capabilityGrid.CurrentCell?.RowIndex ?? -1;
@@ -192,7 +233,8 @@ internal sealed partial class QualityReportDialog : Form
         }
         var capability = _report.Capabilities[index];
         string name = $"{capability.Key.Tool.ToolName} / {capability.Key.Measurement} ({capability.Key.Unit})";
-        _spcTitle.Text = name + " — " + (capability.UnavailableReason ?? "製程能力已計算");
+        _spcTitle.Text = name + " — " + (capability.UnavailableReason ?? "製程能力已計算") +
+            $"；未分組量測 {capability.UnassignedSubgroupCount:N0} 筆";
         if (capability.Chart is not { } chart)
         {
             _xChart.Clear("X-bar 管制圖", capability.UnavailableReason ?? "沒有子組資料");

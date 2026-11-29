@@ -5,6 +5,7 @@ namespace VisionPro;
 
 internal sealed partial class MainForm
 {
+    /// <summary>在隔離資料根執行主畫面、對話框及固定尺寸 UI 驗證。</summary>
     internal static int VerifyUi(string reportPath)
     {
         string reportFile = Path.GetFullPath(reportPath);
@@ -17,12 +18,39 @@ internal sealed partial class MainForm
             if (!condition) throw new InvalidDataException(message);
             report.WriteLine("PASS " + message);
         }
+        // 尚未顯示的表單其子控件沒有視窗控制代碼，直接 DrawToBitmap 只會得到空白客戶區；
+        // 因此先移到所有螢幕之外短暫顯示，取得與實際操作相同的外觀後立即隱藏。
         void Snapshot(Form form, string name)
         {
+            bool hidden = !form.Visible;
+            var start = form.StartPosition;
+            var location = form.Location;
+            if (hidden)
+            {
+                form.StartPosition = FormStartPosition.Manual;
+                form.Location = new Point(SystemInformation.VirtualScreen.Right + 64, SystemInformation.VirtualScreen.Top);
+                form.Show();
+                Application.DoEvents();
+            }
             form.PerformLayout();
             using var image = new Bitmap(form.Width, form.Height);
             form.DrawToBitmap(image, new Rectangle(Point.Empty, image.Size));
             image.Save(Path.Combine(root, name + ".png"), ImageFormat.Png);
+            if (hidden)
+            {
+                form.Hide();
+                form.StartPosition = start;
+                form.Location = location;
+            }
+            RequireCheck(HasContent(image, form.Height - form.ClientSize.Height), name + " 截圖含控制項內容");
+        }
+        // 客戶區取樣後只有單一顏色即視為空白截圖（子控件未被繪製），不能當成 UI 證據。
+        bool HasContent(Bitmap image, int chromeHeight)
+        {
+            var colors = new HashSet<int>();
+            for (int y = chromeHeight + 4; y < image.Height - 4; y += 6)
+                for (int x = 4; x < image.Width - 4; x += 6) colors.Add(image.GetPixel(x, y).ToArgb());
+            return colors.Count > 1;
         }
         try
         {
@@ -31,6 +59,7 @@ internal sealed partial class MainForm
             security.CreateFirstAdministrator("ui-test", password);
             var session = security.Login("ui-test", password) ?? throw new InvalidOperationException("UI test login failed");
             using var form = new MainForm(root, security, session, LicensePolicy.Open(root));
+            MaintenanceDialog.VerifyUi(RequireCheck);
             form.Show();
             Application.DoEvents();
             RequireCheck(form.WindowState == FormWindowState.Maximized, "主畫面預設最大化");
@@ -56,6 +85,7 @@ internal sealed partial class MainForm
             RequireCheck(form.ProcessCmdKey(ref message, Keys.F11) && form._fullscreen && form.FormBorderStyle == FormBorderStyle.None, "F11 進入全螢幕");
             Snapshot(form, "fullscreen");
             RequireCheck(form.ProcessCmdKey(ref message, Keys.Escape) && !form._fullscreen && form.FormBorderStyle != FormBorderStyle.None, "Esc 還原視窗");
+            RequireCheck(CapabilitySpecificationDialog.VerifyInputs(), "SPC 規格主從編輯、未確認預設及輸入驗證");
             var tool = new InspectionTool(Guid.NewGuid(), "UI test", ToolKind.Bright, true, null, 40, 4, 0, 0, -1, AlignmentMode.Fixed, Morphology.None, 3);
             var recipe = form._recipes.Publish(new Recipe(Guid.NewGuid(), 1, "UI Fixture", "UI-001", [tool]), null);
             string frames = Path.Combine(root, "Fixtures");
@@ -100,6 +130,9 @@ internal sealed partial class MainForm
             Application.DoEvents();
             RequireCheck(form._historyGrid.Rows.Count == 2, "歷史 UI 顯示兩筆真實工件紀錄");
             Snapshot(form, "history-completed");
+            // 以最小支援解析度 1366 × 768 的工作區走各對話框的正式建構流程；尺寸不另由測試強制縮放。
+            var workArea = new Rectangle(0, 0, 1366, 728);
+            DialogSizing.WorkingAreaOverride = workArea;
             using var wizard = new QuickSetupWizard();
             using var editor = new ToolEditor(tool);
             using var credentials = new VisionPro.UI.CredentialDialog("UI test", "isolated", true, true);
@@ -110,13 +143,33 @@ internal sealed partial class MainForm
                 TimeSpan.FromSeconds(30), () => true, (_, _, _) => { }, session.Username);
             using var modbus = new ModbusLoopbackDialog(Path.Combine(root, "Recovery", "Modbus"), recipe, form._runtime,
                 TimeSpan.FromSeconds(30), () => true, (_, _, _) => { }, session.Username);
-            using var quality = new QualityReportDialog(form._results.AnalyzeQuality(new(), TimeZoneInfo.Local), () => true);
-            foreach (Form dialog in new Form[] { wizard, editor, credentials, users, logs, calibration, tcp, modbus, quality })
+            var recipeKey = new QualityStatistics.RecipeKey(recipe.Recipe.Id, recipe.Recipe.Version, recipe.Hash);
+            var toolKey = new QualityStatistics.ToolKey(recipeKey, tool.Id, tool.Name);
+            var firstMeasurement = new QualityStatistics.MeasurementKey(toolKey, "A 尺寸", "mm");
+            var secondMeasurement = new QualityStatistics.MeasurementKey(toolKey, "B 尺寸", "mm");
+            var specifications = new[]
+            {
+                new QualityStatistics.CapabilitySpecification(firstMeasurement, 5, 15, "同一校正條件",
+                    false, false, false, null, SubgroupMode.ByLot)
+            };
+            using var capability = new CapabilitySpecificationDialog(
+                [firstMeasurement, secondMeasurement], specifications);
+            var qualityReport = form._results.AnalyzeQuality(new(), TimeZoneInfo.Local);
+            using var quality = new QualityReportDialog(qualityReport, () => true,
+                specifications: specifications, editSpecifications: _ => null);
+            using var maintenance = new MaintenanceDialog(root, session.Role, _ => "COMPACT removed=0 retained=0", () => "已保護");
+            foreach (Form dialog in new Form[] { wizard, editor, credentials, users, logs, calibration, tcp, modbus, quality, capability, maintenance })
             {
                 dialog.CreateControl();
                 RequireCheck(dialog.Controls.Count > 0, dialog.GetType().Name + " 初始化");
+                RequireCheck(dialog.Width <= workArea.Width && dialog.Height <= workArea.Height,
+                    dialog.GetType().Name + " 於 1366x768 工作區可完整顯示");
                 Snapshot(dialog, dialog.GetType().Name);
             }
+            var (columnsWidth, visibleWidth) = maintenance.SelectRetentionTabForVerification();
+            RequireCheck(columnsWidth <= visibleWidth, "MaintenanceDialog 清理清單欄寬不超出可視寬度");
+            Snapshot(maintenance, "MaintenanceDialog-cleanup");
+            DialogSizing.WorkingAreaOverride = null;
             form.Close();
             report.WriteLine("DPI=" + form.DeviceDpi + "; screenshots=" + root);
             report.WriteLine("NOT_RUN Visual Studio Designer、實際多螢幕 DPI、所有人工操作與設備測試");

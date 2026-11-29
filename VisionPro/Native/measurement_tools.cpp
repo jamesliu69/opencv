@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <vector>
 
 namespace {
@@ -33,7 +34,27 @@ bool textured(const cv::Mat& values) {
 
 struct Edge { double position, gradient; };
 
-Edge find_edge(const std::vector<double>& gradient, int polarity, double minimum) {
+std::optional<Edge> refine_edge(const std::vector<double>& gradient, size_t start, size_t end,
+    double sign) {
+    if (start == 0 || end + 1 >= gradient.size() || end - start > 1) return std::nullopt;
+    const auto value = [&](size_t i) { return gradient[i] * sign; };
+    const double peak = value(start);
+    double position = (static_cast<double>(start) + static_cast<double>(end)) / 2.0 + 0.5;
+    double refined = peak;
+    if (start == end) {
+        const double left = value(start - 1), right = value(start + 1);
+        const double curvature = left - 2 * peak + right;
+        const double delta = 0.5 * (left - right) / curvature;
+        if (!std::isfinite(delta) || std::abs(delta) > 0.5) return std::nullopt;
+        position += delta;
+        refined = peak - 0.25 * (left - right) * delta;
+    }
+    if (!std::isfinite(position) || !std::isfinite(refined)) return std::nullopt;
+    return Edge{position, sign * refined};
+}
+
+std::optional<Edge> find_edge(const std::vector<double>& gradient, int polarity, double minimum,
+    bool first_only) {
     const double sign = polarity == 0 ? 1.0 : -1.0;
     const auto value = [&](size_t i) { return gradient[i] * sign; };
     Edge edge{};
@@ -45,25 +66,32 @@ Edge find_edge(const std::vector<double>& gradient, int polarity, double minimum
         const double peak = value(start);
         if (peak >= minimum && (start == 0 || peak > value(start - 1)) &&
             (end + 1 == n || peak > value(end + 1))) {
-            require(start > 0 && end + 1 < n, "Caliper edge is too close to the ROI boundary.");
-            require(end - start <= 1, "Caliper edge has a broad, ambiguous gradient plateau.");
-            require(++count == 1, "Multiple qualifying caliper edges of the requested polarity.");
-            double position = (static_cast<double>(start) + static_cast<double>(end)) / 2.0 + 0.5;
-            double refined = peak;
-            if (start == end) {
-                const double left = value(start - 1), right = value(start + 1);
-                const double curvature = left - 2 * peak + right;
-                const double delta = 0.5 * (left - right) / curvature;
-                require(std::isfinite(delta) && std::abs(delta) <= 0.5, "Invalid subpixel edge interpolation.");
-                position += delta;
-                refined = peak - 0.25 * (left - right) * delta;
+            auto candidate = refine_edge(gradient, start, end, sign);
+            if (!candidate) {
+                require(first_only, "Invalid caliper edge peak or subpixel interpolation.");
+            } else if (first_only) {
+                return candidate;
+            } else {
+                require(++count == 1, "Multiple qualifying caliper edges of the requested polarity.");
+                edge = *candidate;
             }
-            edge = {position, sign * refined};
         }
         start = end + 1;
     }
+    if (first_only) return std::nullopt;
     require(count == 1, "No qualifying caliper edge of the requested polarity.");
     return edge;
+}
+
+double bilinear_sample(const cv::Mat& image, double x, double y) {
+    x = std::clamp(x, 0.0, static_cast<double>(image.cols - 1));
+    y = std::clamp(y, 0.0, static_cast<double>(image.rows - 1));
+    const int x0 = static_cast<int>(std::floor(x)), y0 = static_cast<int>(std::floor(y));
+    const int x1 = std::min(x0 + 1, image.cols - 1), y1 = std::min(y0 + 1, image.rows - 1);
+    const double fx = x - x0, fy = y - y0;
+    const double top = image.at<double>(y0, x0) * (1 - fx) + image.at<double>(y0, x1) * fx;
+    const double bottom = image.at<double>(y1, x0) * (1 - fx) + image.at<double>(y1, x1) * fx;
+    return top * (1 - fy) + bottom * fy;
 }
 
 // Normalize coordinates before fitting, avoiding loss of precision for large offsets.
@@ -170,17 +198,116 @@ int vp_caliper_measure(const void* handle, const VpRect* roi, int axis, int firs
         const double* samples = profile.ptr<double>();
         for (int i = 0; i < length - 1; ++i) gradient[static_cast<size_t>(i)] = samples[i + 1] - samples[i];
         const double origin = axis == 0 ? zone.x : zone.y;
-        const auto first = find_edge(gradient, first_polarity, minimum_gradient);
-        VpCaliper result{origin + first.position, first.gradient, 0, 0, 0, 0};
+        const auto first = find_edge(gradient, first_polarity, minimum_gradient, false);
+        VpCaliper result{origin + first->position, first->gradient, 0, 0, 0, 0};
         if (measure_pair) {
-            const auto second = find_edge(gradient, 1 - first_polarity, minimum_gradient);
-            require(second.position > first.position, "Caliper edge pair is not in the requested order.");
-            result.second_position = origin + second.position;
-            result.second_gradient = second.gradient;
-            result.distance = second.position - first.position;
+            const auto second = find_edge(gradient, 1 - first_polarity, minimum_gradient, false);
+            require(second->position > first->position, "Caliper edge pair is not in the requested order.");
+            result.second_position = origin + second->position;
+            result.second_gradient = second->gradient;
+            result.distance = second->position - first->position;
             result.has_second = 1;
         }
         *output = result;
+    });
+}
+
+int vp_sample_radial_edges(const void* handle, double center_x, double center_y,
+    double minimum_radius, double maximum_radius, int ray_count, int polarity, double minimum_gradient,
+    VpPoint* output, int capacity, int* output_count) {
+    return vw::guard([&] {
+        require(output_count != nullptr, "Missing radial edge count output.");
+        *output_count = 0;
+        require(output != nullptr && capacity >= 0, "Missing radial edge point buffer or invalid capacity.");
+        const auto& source = checked_image(handle);
+        require(ray_count >= 4 && ray_count <= 4096 && capacity >= ray_count,
+            "Radial ray count or output capacity is outside 4..4096.");
+        require((polarity == 0 || polarity == 1) && std::isfinite(minimum_gradient) &&
+            minimum_gradient > 0 && minimum_gradient <= (source.depth() == CV_16U ? 65535 : 255),
+            "Invalid radial edge polarity or raw gradient threshold.");
+        require(std::isfinite(center_x) && std::isfinite(center_y) &&
+            center_x >= 0 && center_y >= 0 && center_x <= source.cols - 1 && center_y <= source.rows - 1 &&
+            std::isfinite(minimum_radius) && std::isfinite(maximum_radius) &&
+            minimum_radius >= 0 && maximum_radius > minimum_radius && maximum_radius - minimum_radius >= 3 &&
+            center_x - maximum_radius >= 0 && center_y - maximum_radius >= 0 &&
+            center_x + maximum_radius <= source.cols - 1 && center_y + maximum_radius <= source.rows - 1,
+            "Radial center and complete radius interval must fit inside the image; radius span must be at least 3 px.");
+
+        const int sample_count = static_cast<int>(std::floor(maximum_radius - minimum_radius)) + 1;
+        require(sample_count >= 4, "Radial profile requires at least four samples.");
+        const cv::Mat gray = vw::gray(source);
+        cv::Mat gray64;
+        gray.convertTo(gray64, CV_64F);
+        std::vector<double> profile(static_cast<size_t>(sample_count));
+        std::vector<double> gradient(static_cast<size_t>(sample_count - 1));
+        const double full_turn = 2 * std::acos(-1.0);
+        for (int ray = 0; ray < ray_count; ++ray) {
+            const double angle = full_turn * ray / ray_count;
+            const double dx = std::cos(angle), dy = std::sin(angle);
+            for (int sample = 0; sample < sample_count; ++sample) {
+                const double radius = minimum_radius + sample;
+                profile[static_cast<size_t>(sample)] =
+                    bilinear_sample(gray64, center_x + radius * dx, center_y + radius * dy);
+            }
+            for (int sample = 0; sample < sample_count - 1; ++sample)
+                gradient[static_cast<size_t>(sample)] =
+                    profile[static_cast<size_t>(sample + 1)] - profile[static_cast<size_t>(sample)];
+            const auto edge = find_edge(gradient, polarity, minimum_gradient, true);
+            if (edge) {
+                const double radius = minimum_radius + edge->position;
+                output[*output_count] = {
+                    static_cast<float>(center_x + radius * dx),
+                    static_cast<float>(center_y + radius * dy)
+                };
+                ++*output_count;
+            }
+        }
+    });
+}
+
+int vp_sample_band_edges(const void* handle, const VpRect* roi, int axis, int polarity,
+    double minimum_gradient, int stride, VpPoint* output, int capacity, int* output_count) {
+    return vw::guard([&] {
+        require(output_count != nullptr, "Missing band edge count output.");
+        *output_count = 0;
+        require(output != nullptr && capacity >= 0, "Missing band edge point buffer or invalid capacity.");
+        const auto& source = checked_image(handle);
+        require((axis == 0 || axis == 1) && (polarity == 0 || polarity == 1) &&
+            std::isfinite(minimum_gradient) && minimum_gradient > 0 &&
+            minimum_gradient <= (source.depth() == CV_16U ? 65535 : 255) && stride >= 1,
+            "Invalid band edge axis, polarity, stride, or raw gradient threshold.");
+        const auto zone = checked_roi(roi, source.size());
+        const int profile_length = axis == 0 ? zone.width : zone.height;
+        const int perpendicular_length = axis == 0 ? zone.height : zone.width;
+        require(profile_length >= 4, "Band edge profile requires at least four samples.");
+        const int profile_count = (perpendicular_length - 1) / stride + 1;
+        require(profile_count >= 1 && profile_count <= 4096 && capacity >= profile_count,
+            "Band profile count or output capacity is outside 1..4096.");
+
+        const cv::Mat gray = vw::gray(source(zone));
+        std::vector<double> profile(static_cast<size_t>(profile_length));
+        std::vector<double> gradient(static_cast<size_t>(profile_length - 1));
+        const auto sample = [&](int x, int y) {
+            return gray.depth() == CV_8U ? static_cast<double>(gray.at<uint8_t>(y, x)) :
+                static_cast<double>(gray.at<uint16_t>(y, x));
+        };
+        for (int line = 0, offset = 0; line < profile_count; ++line, offset += stride) {
+            for (int position = 0; position < profile_length; ++position) {
+                const int x = axis == 0 ? position : offset;
+                const int y = axis == 0 ? offset : position;
+                profile[static_cast<size_t>(position)] = sample(x, y);
+            }
+            for (int position = 0; position < profile_length - 1; ++position)
+                gradient[static_cast<size_t>(position)] =
+                    profile[static_cast<size_t>(position + 1)] - profile[static_cast<size_t>(position)];
+            const auto edge = find_edge(gradient, polarity, minimum_gradient, true);
+            if (edge) {
+                const double x = axis == 0 ? zone.x + edge->position : zone.x + offset;
+                const double y = axis == 0 ? zone.y + offset : zone.y + edge->position;
+                output[*output_count] = {static_cast<float>(x), static_cast<float>(y)};
+                ++*output_count;
+            }
+        }
     });
 }
 

@@ -1,12 +1,29 @@
 # 開發續作交接（2026-11-29）
 
-主 checkout `D:\Repo\opencv\VisionPro`；工作分支/HEAD/隔離狀態以即時 git status、git rev-parse 為準。ABI 2 工作已提交為本機 commit `b48fa91e8c37902b796af163349e1a65600a5ef2`（分支 `codex/visionpro-aoi`）；本輪證據文件已提交並推送至自有 fork `jamesliu69/opencv` 同名分支（commit `23219a9ad0`，推送前已核對 `origin` 唯一 push URL，無遠端指向 `opencv/opencv`）。若後續有未提交變更，禁止 reset/clean/覆蓋。外層 Git 與商用私有隔離由主代理處理。禁止 push 至官方 opencv/opencv。
+主 checkout `D:\Github\opencv\VisionPro`（位於外層 OpenCV 儲存庫 `D:\Github\opencv` 內，無巢狀 .git；舊文件中的 `D:\Repo\opencv\VisionPro` 為前一個 checkout 路徑）；工作分支/HEAD/隔離狀態以即時 git status、git rev-parse 為準。ABI 2 工作已提交為本機 commit `b48fa91e8c37902b796af163349e1a65600a5ef2`（分支 `codex/visionpro-aoi`）；該輪證據文件已提交並推送至自有 fork `jamesliu69/opencv` 同名分支（commit `23219a9ad0`，推送前已核對 `origin` 唯一 push URL，無遠端指向 `opencv/opencv`）。2026-11-29 續作（HEAD `71e5e15b6b` 之後）已提交為本機 commit，**未推送**。若後續有未提交變更，禁止 reset/clean/覆蓋。外層 Git 與商用私有隔離由主代理處理。禁止 push 至官方 opencv/opencv。
+
+`scripts/build.ps1` 於續作之前從未存在（舊文件引用的 `build-20261129-140442-124-0a4d0484` 無法由該腳本重現，且該目錄位於前一個 checkout），續作依 `publish.ps1` 形式新建為 `build-windows.ps1 -Mode Build` 的薄包裝。上層 OpenCV `.gitignore` 的 `build*` 規則會忽略它，提交須 `git add -f scripts/build.ps1`。`build-lock.json` 的 cmake/ninja pin 由 `4.3.1`/`1.13.0.git.kitware.jobserver-pipe-1` 改為本機實際的 `4.3.1-msvc1`（VS 2026 內附）/`1.13.2`，其餘 pin 不變。cmake/ninja 不在 PATH，執行建置腳本前須把 `C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin` 與 `C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja` 加入 PATH。
 
 現行原始碼鎖定 native ABI 2（build-lock.json），OpenCV source pin b38a5ae71e482a33c288d66edd2a41945cb4ece4。已見 file/folder 取像 metadata、棋盤校正、Modbus localhost、pause boundary、結果 ZIP 還原、品質 CSV、TXT Log、installer。
 
-## 最新同版本證據（HEAD b48fa91e）
+## 續作同版本證據（HEAD 71e5e15b6b 之後的本機 commit）
 
-HANDOFF 全序列已於同一工作樹執行完畢，全部 exit 0；詳 [BENCHMARK](../qa/BENCHMARK.md) 與 [TEST_MATRIX](../qa/TEST_MATRIX.md)。
+同一工作樹依序實際執行，全部 exit 0；詳 [BENCHMARK](../qa/BENCHMARK.md) 與 [TEST_MATRIX](../qa/TEST_MATRIX.md)。自我測試 37 項。publish/installer 於續作後未重跑。
+
+| 步驟 | 證據目錄 |
+|---|---|
+| build.ps1 -Cycles 100（含 CTest 3/3） | `dist/build-20261129-191254-438-539e043d`（基線：`dist/build-20261129-160600-261-dca71fee`，29/0） |
+| test.ps1 -Cycles 100 | `.build/evidence/test-20261129-191039-793-c75ff8ed` |
+| verify-ui.ps1 | `.build/evidence/ui-20261129-191724-721-e9babdf5`（183 PASS、DPI=96） |
+| benchmark.ps1 -Cycles 10000 | `.build/evidence/benchmark-20261129-191330-438-74f1356a`（37/0、0 mismatch、168.8 s） |
+| scale-test.ps1 -Rows 1000000 | `.build/evidence/scale-test-20261129-170419-219-6a94ca44/scale-report.txt`（功能 18/0；隔離副本；無預算） |
+| publish.ps1、installer.ps1 | 續作後未重跑（NOT_RUN） |
+
+續作期間的失敗證據保留於 `.build/evidence/`（如 `integrate-K08-K07` 的稽核檔首次建立被拒、各 lane 的 `*-first-fail.txt`、K13 的 `self-test-metric-hang.txt`），不改標、不刪除。
+
+## 前一輪同版本證據（HEAD b48fa91e）
+
+HANDOFF 全序列已於同一工作樹執行完畢，全部 exit 0；詳 [BENCHMARK](../qa/BENCHMARK.md) 與 [TEST_MATRIX](../qa/TEST_MATRIX.md)。以下目錄位於前一個 checkout，本機不存在，保留為歷史記錄。
 
 | 步驟 | 證據目錄 |
 |---|---|
@@ -21,25 +38,30 @@ HANDOFF 全序列已於同一工作樹執行完畢，全部 exit 0；詳 [BENCHM
 ## 續作順序（原始碼有變更時全部重跑）
 
 ```powershell
-Set-Location D:\Repo\opencv\VisionPro
+Set-Location D:\Github\opencv\VisionPro
 git status --short
 git rev-parse HEAD
+# cmake/ninja 不在 PATH：先加入 VS 內附目錄（見上方說明）
 .\scripts\build.ps1 -Cycles 100
-.\scripts\benchmark.ps1 -Cycles 10000
+.\scripts\test.ps1 -Cycles 100
 .\scripts\verify-ui.ps1
+.\scripts\benchmark.ps1 -Cycles 10000
 $zip = .\scripts\publish.ps1
 .\scripts\installer.ps1 -PublishDirectory (Join-Path (Split-Path -Parent $zip) 'VisionPro')
 ```
 
-本機實測耗時：build ≈ 1 min、UI ≈ 10 s、10k ≈ 7.5 min、publish（含 10k）≈ 8 min、installer ≈ 1 min。
+本機實測耗時：build ≈ 1.7 min（已建好 OpenCV 快取）、UI ≈ 10 s、10k ≈ 2.8 min、publish（含 10k）、installer 以前一輪估 ≈ 8＋1 min。
 
 確認 exe/native DLL 來自本輪相符建置，不從舊 dist 猜測；若 cache 不符合 pin，停止並記錄原因。每次保存新 timestamp 目錄、build.log、ctest.log/xml、verification.txt、UI report/screenshots、SHA-256、工作版本與環境。先確認最新短回歸再跑 10k；長測、實機、實際安裝需適當隔離及授權。8h/24h、百萬筆見 [BENCHMARK](../qa/BENCHMARK.md)。Inno 6.7.1 明示 Non-commercial use only，商業授權/實際安裝/簽章 gate 未通過。
 
 ## 尚未執行（接手者優先序）
 
-1. 8h soak（`.\scripts\soak-test.ps1 -Seconds 28800`）— 需隔離資料根、確認磁碟容量；通過後再 24h。
-2. 實際安裝/升級/卸載於隔離 Windows（VM），確認 ProgramData 客戶資料不被覆寫。
-3. 實際 VS Designer 開啟每個 Form 並編輯/保存；多螢幕 DPI。
-4. 百萬筆 Query/Count/Export 獨立 fixture。
-5. 功能缺口：SPC 規格輸入 UI（K08）、校正綁定 Recipe/世界座標（K13）、全資料根備份/保留政策（K06）。
-6. BLOCKED 需外部條件：實機相機/PLC/MES、Inno 商用授權、正式簽章、客戶驗收。
+1. 8h soak（`.\scripts\soak-test.ps1 -Seconds 28800`）— 2026-11-29 續作依指示略過；需隔離資料根、確認磁碟容量；通過後再 24h。
+2. publish 與 installer 於續作後重跑（`publish.ps1` 含 self-contained 10k 與 SBOM；`installer.ps1`）。
+3. 實際安裝/升級/卸載於隔離 Windows（VM），確認 ProgramData 客戶資料不被覆寫。
+4. 實際 VS Designer 開啟每個 Form 並編輯/保存；多螢幕 DPI；螢幕閱讀器。
+5. 稽核檔權限：以標準使用者實測僅附加（需第二個 Windows 帳號）；ACL 還原失敗路徑需提升權限才能重現。
+6. 百萬筆於合併後主樹重跑（本輪僅於隔離副本執行一次，約 70 分鐘、約 16 GB）。
+7. 功能缺口（下一批，依 todo.md 13.2「第一階段先完成線性流程及多 ROI」）：每工具多 ROI → Geometry 工具整合（原生圓/線邊緣取樣與擬合原語已具備）→ 名義值/上下限/公差 → 條件分支/平行/DAG、多相機。OCR 與一維條碼函式庫選型屬依賴與商業決策，需負責人授權。
+8. BLOCKED 需外部條件：實機相機/PLC/MES、Inno 商用授權、正式簽章與公鑰、客戶 License 流程、私有 Git 隔離、新手 10 分鐘驗收、客戶驗收。
+9. 待產品決策（目前為工程預設，程式內已註記）：整筆檢測紀錄到期刪除（本版不刪任何檢測紀錄，只裁切逾期 OK/NG 影像）；百萬筆效能預算與每日索引（儲存 Layout 升級）；儲存容量門檻 5 GiB 預警／1 GiB 不足；公制尺度合理邊界（1e-9–1e3 mm/px）；稽核壓縮目前僅由管理員在維護視窗手動觸發。

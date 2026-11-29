@@ -11,10 +11,12 @@ internal sealed partial class ToolEditor : Form
 
     public InspectionTool Value { get; private set; }
 
+    /// <summary>以指定工具初始化編輯器；建立參數列與選項清單，並依工具種類顯示適用欄位。</summary>
     public ToolEditor(InspectionTool tool)
     {
         Value = tool;
         InitializeComponent();
+        DialogSizing.FitToWorkingArea(this);
         _rows.Add(_name, (_nameLabel, 0));
         _rows.Add(_kind, (_kindLabel, 1));
         _rows.Add(_enabled, (_enabledLabel, 2));

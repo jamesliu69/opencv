@@ -27,6 +27,7 @@ internal sealed partial class LoopbackDialog : Form
     private bool _revoked;
 
     // audit(action, target, outcome): the caller supplies a closure bound to the current session.
+    /// <summary>建立 TCP 檢測模擬器；驗證傳入的配方快照後固定本次使用的配方、日誌路徑與逾時，並初始化請求識別與操作按鈕。</summary>
     internal LoopbackDialog(string journalPath, PublishedRecipe recipe, Runtime runtime, TimeSpan timeout,
         Func<bool> authorized, Action<string, string, string> audit, string actor)
     {
@@ -68,6 +69,7 @@ internal sealed partial class LoopbackDialog : Form
                 RevokeAndStop();
         };
         UpdateControls();
+        DialogSizing.FitToWorkingArea(this);
     }
 
     private void Browse()

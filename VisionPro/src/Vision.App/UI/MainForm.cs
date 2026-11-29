@@ -17,7 +17,10 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private const string ImageFilter = "影像檔案|*.png;*.bmp;*.jpg;*.jpeg;*.pgm;*.ppm|所有檔案|*.*";
 
     private readonly RecipeRepository _recipes;
+    private readonly CalibrationRepository _calibrations;
     private readonly ResultRepository _results;
+    /// <summary>依資料根目錄保存各 Recipe 的 SPC XML 規格。</summary>
+    private readonly CapabilitySpecificationStore _capabilitySpecifications;
     private readonly Runtime _runtime;
     private readonly string _dataRoot;
     private readonly SecurityStore _security;
@@ -37,6 +40,10 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private readonly List<InspectionTool> _tools = [];
     private byte[]? _golden;
     private string? _previewSource;
+    /// <summary>校正綁定下拉選單各項目對應的校正參照；索引 0 固定為「無」。</summary>
+    private readonly List<CalibrationReference?> _calibrationItems = [null];
+    private bool _calibrationsListed;
+    private bool _refreshingCalibrations;
     private CancellationTokenSource? _job;
     private bool _loading;
     private bool _dirty;
@@ -44,9 +51,14 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private bool _productionJob;
     private TaskCompletionSource<bool>? _pauseGate;
     private double? _lastCycleMs;
+    /// <summary>記住當日自動備份是否已完成並排定失敗重試，由每分鐘備份計時器詢問。</summary>
+    private readonly AutomaticBackupSchedule _backupSchedule = new();
+    /// <summary>自動備份進行中的旗標；非 0 表示背景備份尚未結束，計時器不再觸發第二次。</summary>
+    private int _backupRunning;
     private long _lastCpuTimestamp;
     private TimeSpan _lastProcessorTime;
 
+    /// <summary>初始化資料服務與主畫面，不在此處載入 SPC 規格檔。</summary>
     internal MainForm(string dataRoot, SecurityStore security, AuthSession session, LicensePolicy license)
     {
         _license = license;
@@ -57,11 +69,13 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _session = session;
         _security.Require(_session, SecurityPermission.View);
         var root = _dataRoot = Path.GetFullPath(dataRoot);
-        _recipes = new RecipeRepository(Path.Combine(root, "Recipes"));
+        _calibrations = new CalibrationRepository(Path.Combine(root, "Calibration"));
+        _recipes = new RecipeRepository(Path.Combine(root, "Recipes"), _calibrations);
         _results = new ResultRepository(Path.Combine(root, "Results"));
+        _capabilitySpecifications = new CapabilitySpecificationStore(root);
         _runtime = new Runtime(_results);
 
-        _engineInputs.AddRange([_loadDraftButton, _editCopyButton, _newRecipeButton, _wizardButton, _saveDraftButton, _publishButton, _loadPreviewButton, _loadGoldenButton, _clearGoldenButton, _importRecipeButton, _exportRecipeButton, _restoreRecipeButton, _addToolButton, _editToolButton, _removeToolButton, _moveUpButton, _moveDownButton, _wholeImageButton, _previewButton, _drafts, _enginePublished, _product, _part, _toolGrid]);
+        _engineInputs.AddRange([_loadDraftButton, _editCopyButton, _newRecipeButton, _wizardButton, _saveDraftButton, _publishButton, _loadPreviewButton, _loadGoldenButton, _clearGoldenButton, _importRecipeButton, _exportRecipeButton, _restoreRecipeButton, _addToolButton, _editToolButton, _removeToolButton, _moveUpButton, _moveDownButton, _wholeImageButton, _previewButton, _drafts, _enginePublished, _product, _part, _calibrationReference, _toolGrid]);
         _productionInputs.AddRange([_productionRecipes, _serial, _lot, _timeout, _inspectFileButton, _inspectFolderButton, _loopbackButton, _refreshRecipesButton]);
         _engineInputs.Add(_calibrationButton);
         _productionInputs.Add(_modbusButton);
@@ -71,6 +85,10 @@ internal sealed partial class MainForm : Form, IMessageFilter
         LoadRecipe(_recipe, null);
         _product.TextChanged += (_, _) => MarkDirty();
         _part.TextChanged += (_, _) => MarkDirty();
+        _calibrationReference.Items.Add("無");
+        _calibrationReference.SelectedIndex = 0;
+        _calibrationReference.SelectedIndexChanged += (_, _) => CalibrationBindingChanged();
+        _calibrationReference.DropDown += (_, _) => Safe(() => RefreshCalibrationBindings(SelectedCalibration()));
         _engineImage.RegionDrawn += region => SetSelectedRegion(region);
         _toolGrid.SelectionChanged += (_, _) => ShowSelectedRegion();
         _toolGrid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) Safe(EditTool); };
@@ -101,10 +119,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
             CheckSession();
         });
         _sessionTimer.Tick += (_, _) => Safe(() => { CheckSession(); UpdateSystemStatus(); });
+        _backupTimer.Tick += _backupTimer_Tick;
         Shown += (_, _) => Safe(() =>
         {
             Application.AddMessageFilter(this);
             _sessionTimer.Start();
+            _backupTimer.Start();
             RefreshRecipes();
             RefreshHistory();
             ApplySession();
@@ -150,6 +170,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
             ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.EditRecipes) &&
             _security.IsAuthorized(session, SecurityPermission.EditRecipes));
         dialog.ShowDialog(this);
+        // 精靈與綁定選單需要看到剛發布的校正版本。
+        RefreshCalibrationBindings(SelectedCalibration());
     });
 
     private void _addToolButton_Click(object? sender, EventArgs e) => Safe(() => { Require(SecurityPermission.View); Require(SecurityPermission.EditRecipes); AddTool(); });
@@ -265,6 +287,74 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _license.Require(LicenseFeature.ExportResults);
         SetFooter("已匯出操作稽核：" + _security.ExportAuditCsv(_session!));
     });
+
+    /// <summary>開啟資料維護視窗；備份、還原與清理的操作權限由視窗依目前 session 角色限制。</summary>
+    private void _maintenanceButton_Click(object? sender, EventArgs e) => Safe(() =>
+    {
+        Require(SecurityPermission.View);
+        var session = _session;
+        using var dialog = new MaintenanceDialog(_dataRoot, session?.Role ?? SecurityRole.Viewer,
+            retention => _security.CompactAudit(session!, retention).ToString(),
+            () => _security.AuditProtectionStatus);
+        dialog.ShowDialog(this);
+        if (_job is null) RefreshHistory();
+    });
+
+    /// <summary>每分鐘詢問自動備份排程；到期且非檢測中時在背景執行一次，失敗一律顯示並延後重試。</summary>
+    private async void _backupTimer_Tick(object? sender, EventArgs e)
+    {
+        if (_job is not null || Volatile.Read(ref _backupRunning) != 0) return;
+        var now = DateTimeOffset.UtcNow;
+        MaintenanceSettings settings;
+        try { settings = DataMaintenance.LoadMaintenanceSettings(_dataRoot); }
+        catch (Exception ex)
+        {
+            // 設定讀取失敗同樣延後重試，避免每分鐘重複記錄同一筆錯誤；畫面與警報日誌都要看得到。
+            _backupSchedule.Report(new AutomaticBackupResult(true, false, ex.Message, null, null, [ex.Message]), now);
+            AppLog.For("Alarm", nameof(MainForm), "AUTO_BACKUP").Error(ex, "自動備份設定載入失敗");
+            SetFooter("自動備份設定載入失敗，稍後重試：" + ex.Message);
+            _footer.ForeColor = Color.Firebrick;
+            return;
+        }
+        if (!_backupSchedule.ShouldRun(settings, now)) return;
+        Interlocked.Exchange(ref _backupRunning, 1);
+        try
+        {
+            AutomaticBackupResult result = await Task.Run(() => DataMaintenance.RunAutomaticBackupIfNeeded(_dataRoot, settings));
+            // 使用者可能已在備份期間選擇立即關閉；表單回收後不得再碰控件。
+            if (IsDisposed || Disposing) return;
+            var finished = DateTimeOffset.UtcNow;
+            _backupSchedule.Report(result, finished);
+            if (result.Executed)
+            {
+                SetFooter(result.Succeeded
+                    ? "自動備份完成：" + result.ArchivePath + (result.ExpectedSkipCount > 0 ? $"（預期略過 {result.ExpectedSkipCount} 項）" : "")
+                    : "自動備份失敗：" + result.Reason);
+                _footer.ForeColor = result.Succeeded ? Color.DarkSlateGray : Color.Firebrick;
+                if (!result.Succeeded)
+                {
+                    AppLog.For("Alarm", nameof(MainForm), "AUTO_BACKUP")
+                        .Error("自動備份失敗：{Reason}；問題：{Problems}", result.Reason, string.Join("；", result.Problems));
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _backupSchedule.Report(new AutomaticBackupResult(true, false, ex.Message, null, null, [ex.Message]), DateTimeOffset.UtcNow);
+            AppLog.For("Alarm", nameof(MainForm), "AUTO_BACKUP").Error(ex, "自動備份未預期失敗");
+            if (!IsDisposed && !Disposing)
+            {
+                SetFooter("自動備份失敗：" + ex.Message);
+                _footer.ForeColor = Color.Firebrick;
+            }
+        }
+        finally { Volatile.Write(ref _backupRunning, 0); }
+        if (_closeRequested && _job is null && !IsDisposed)
+        {
+            _closeRequested = false;
+            Close();
+        }
+    }
 
     private void _logViewerButton_Click(object? sender, EventArgs e) => Safe(() =>
     {
@@ -469,7 +559,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     }
 
     private void UpdateVersion() => _version.Text = $"草稿 v{_recipe.Version} / {_recipe.Id.ToString("N")[..8]}" + (_dirty ? " · 未儲存" : "");
-    private Recipe Snapshot() => _recipe with { Product = _product.Text.Trim(), PartNumber = _part.Text.Trim(), Tools = _tools.ToArray() };
+    private Recipe Snapshot() => _recipe with { Product = _product.Text.Trim(), PartNumber = _part.Text.Trim(), CalibrationReference = SelectedCalibration(), Tools = _tools.ToArray() };
 
     private Recipe Stamp(Recipe recipe)
     {
@@ -484,6 +574,9 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private void LoadRecipe(Recipe recipe, byte[]? golden)
     {
+        // 先更新綁定選單：列校正失敗時不留下半套載入狀態。建構時的新草稿沒有參照，不碰校正目錄。
+        if (_calibrationsListed || recipe.CalibrationReference is not null)
+            RefreshCalibrationBindings(recipe.CalibrationReference);
         _loading = true;
         try
         {
@@ -511,10 +604,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private void RunWizard()
     {
         if (!CanReplaceDraft()) return;
-        using var wizard = new QuickSetupWizard();
+        var calibrationReference = SelectedCalibration();
+        using var wizard = new QuickSetupWizard(ResolveCalibration(calibrationReference));
         if (wizard.ShowDialog(this) != DialogResult.OK || wizard.RecipeResult is null) return;
         Require(SecurityPermission.EditRecipes);
-        LoadRecipe(wizard.RecipeResult, wizard.GoldenResult);
+        // 精靈以綁定校正的前處理產生工具區域，草稿須帶著同一個參照才一致。
+        LoadRecipe(wizard.RecipeResult with { CalibrationReference = calibrationReference }, wizard.GoldenResult);
         MarkDirty();
         SetFooter("已建立精靈草稿，請確認參數後儲存或發佈。");
     }
@@ -739,15 +834,87 @@ internal sealed partial class MainForm : Form, IMessageFilter
         var file = SelectImage(this);
         if (file is null) return;
         Require(SecurityPermission.EditRecipes);
+        ShowPreviewImage(file);
+        _previewSource = file;
+        _sourceLabel.Text = "測試影像：" + Path.GetFileName(file);
+    }
+
+    /// <summary>依目前綁定的校正顯示測試影像；綁定時顯示去畸變結果，ROI 才會落在實際檢測的座標上。</summary>
+    private void ShowPreviewImage(string file)
+    {
         var bytes = Runtime.ReadImageBytes(file);
         using var native = NativeInspector.Open(bytes);
-        _engineImage.SetImage(NativeInspector.Preview(native));
+        var reference = SelectedCalibration();
+        using var prepared = Runtime.PrepareFrame(reference, ResolveCalibration(reference), native, DateTimeOffset.UtcNow);
+        _engineImage.SetImage(NativeInspector.Preview(prepared ?? native));
         _previewImage.SetImage(null);
         _engineViews.SelectedIndex = 0;
         _engineResult.Clear();
-        _previewSource = file;
-        _sourceLabel.Text = "測試影像：" + Path.GetFileName(file);
         ShowSelectedRegion();
+    }
+
+    /// <summary>目前下拉選單選取的校正參照；未選或選「無」時為 null。</summary>
+    private CalibrationReference? SelectedCalibration()
+    {
+        int index = _calibrationReference.SelectedIndex;
+        return index >= 0 && index < _calibrationItems.Count ? _calibrationItems[index] : null;
+    }
+
+    /// <summary>解析綁定參照為有效的校正版本；未綁定回傳 null，缺少或過期時擲出例外。</summary>
+    private CalibrationVersion? ResolveCalibration(CalibrationReference? reference) =>
+        reference is null ? null : CalibrationBinding.Resolve(reference, _calibrations, DateTimeOffset.UtcNow);
+
+    /// <summary>為草稿快照附上已解析的校正，讓預覽與正式執行走同一套前處理。</summary>
+    private PublishedRecipe Bind(PublishedRecipe snapshot) =>
+        snapshot with { Calibration = ResolveCalibration(snapshot.Recipe.CalibrationReference) };
+
+    /// <summary>重新列出已發布校正到綁定選單並選回指定參照；找不到的參照以提示項目保留，不靜默清除綁定。</summary>
+    private void RefreshCalibrationBindings(CalibrationReference? selected)
+    {
+        var items = _calibrations.List();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        _refreshingCalibrations = true;
+        try
+        {
+            _calibrationItems.Clear();
+            _calibrationItems.Add(null);
+            var texts = new List<string> { "無" };
+            foreach (var item in items)
+            {
+                _calibrationItems.Add(new CalibrationReference(item.Id, item.Version));
+                texts.Add($"{item.Name} v{item.Version} · 到期 {item.ExpiresUtc.ToLocalTime():yyyy-MM-dd}" +
+                    (now >= item.ExpiresUtc ? "（已過期）" : ""));
+            }
+            int index = selected is null ? 0 : _calibrationItems.IndexOf(selected);
+            if (selected is not null && index < 0)
+            {
+                _calibrationItems.Add(selected);
+                texts.Add($"找不到 {selected.Id.ToString("N")[..8]} v{selected.Version}");
+                index = _calibrationItems.Count - 1;
+            }
+            _calibrationReference.BeginUpdate();
+            try
+            {
+                _calibrationReference.Items.Clear();
+                foreach (var text in texts) _calibrationReference.Items.Add(text);
+                _calibrationReference.SelectedIndex = index;
+            }
+            finally { _calibrationReference.EndUpdate(); }
+            // 下拉清單不受欄寬 280 px 限制，讓校正名稱、版本、到期日與過期註記可完整顯示。
+            _calibrationReference.DropDownWidth = Math.Min(720, Math.Max(_calibrationReference.Width,
+                texts.Max(text => TextRenderer.MeasureText(text, _calibrationReference.Font).Width) +
+                SystemInformation.VerticalScrollBarWidth + 12));
+            _calibrationsListed = true;
+        }
+        finally { _refreshingCalibrations = false; }
+    }
+
+    /// <summary>綁定變更時標記草稿變更，並以新幾何重繪已載入的測試影像，ROI 才會落在實際檢測座標。</summary>
+    private void CalibrationBindingChanged()
+    {
+        if (_refreshingCalibrations) return;
+        MarkDirty();
+        if (_previewSource is not null) Safe(() => ShowPreviewImage(_previewSource));
     }
 
     private void LoadGolden()
@@ -801,6 +968,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _usersButton.Enabled = idle;
         _qualityReportButton.Enabled = idle && _session is not null && _license.Allows(LicenseFeature.ExportResults);
         _auditExportButton.Enabled = idle && _session?.Role == SecurityRole.Administrator && _license.Allows(LicenseFeature.ExportResults);
+        _maintenanceButton.Enabled = idle && _session is not null;
         _backupHistoryButton.Enabled = idle && _session?.Role == SecurityRole.Administrator;
         _restoreHistoryButton.Enabled = idle && _session?.Role == SecurityRole.Administrator;
         _batchPause.Enabled = _productionJob && !idle && _job?.IsCancellationRequested == false;
@@ -814,7 +982,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         Require(SecurityPermission.EditRecipes);
         _license.Require(LicenseFeature.Inspect);
         if (_previewSource is null) throw new InvalidOperationException("請先載入測試影像。");
-        var draft = RecipeRepository.CreatePreview(Snapshot(), _golden);
+        var draft = Bind(RecipeRepository.CreatePreview(Snapshot(), _golden));
         BeginJob();
         _engineResult.Text = "預覽中（不儲存草稿、不寫入生產歷史）…";
         _previewImage.SetImage(null);
@@ -1027,7 +1195,14 @@ internal sealed partial class MainForm : Form, IMessageFilter
         var records = _results.Query(_appliedFilter, 200);
         var counts = _results.Count(_appliedFilter);
         _historySummary.Text = $"符合 {counts.Total:N0} 筆（顯示最近 {records.Count:N0}） · OK {counts.OK:N0} / NG {counts.NG:N0} / ERROR {counts.ERROR:N0} / TIMEOUT {counts.TIMEOUT:N0} / 未檢測 {counts.NOT_INSPECTED:N0} · 良率（OK+NG）{(counts.Yield.HasValue ? counts.Yield.Value.ToString("P2") : "無有效樣本")}";
-        _storageInfo.Text = _results.FreeBytes is long free ? $"磁碟可用 {free / (1024d * 1024 * 1024):F1} GiB" : "磁碟容量無法取得";
+        long? freeBytes = _results.FreeBytes;
+        int spaceLevel = Runtime.StorageLevel(freeBytes);
+        _storageInfo.Text = spaceLevel == 2
+            ? $"磁碟空間不足 {freeBytes / 1048576d:F0} MiB（低於 {Runtime.StorageCriticalBytes / 1048576d:F0} MiB）· 不回報 OK"
+            : spaceLevel == 1
+                ? $"容量預警：磁碟可用 {freeBytes / 1048576d:F0} MiB（低於 {Runtime.StorageWarningBytes / 1048576d:F0} MiB）"
+                : freeBytes is long free ? $"磁碟可用 {free / (1024d * 1024 * 1024):F1} GiB" : "磁碟容量無法取得";
+        _storageInfo.ForeColor = spaceLevel == 2 ? Color.Red : spaceLevel == 1 ? Color.DarkOrange : SystemColors.ControlText;
         _history.Clear();
         _history.AddRange(records);
         _historyGrid.Rows.Clear();
@@ -1105,6 +1280,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         Audit("history-export", "CSV", "success");
     }
 
+    /// <summary>讀取目前篩選結果、載入 Recipe 規格並顯示可重新分析的品質報表。</summary>
     private async Task ShowQualityAsync()
     {
         Require(SecurityPermission.View);
@@ -1114,21 +1290,77 @@ internal sealed partial class MainForm : Form, IMessageFilter
         var session = _session!;
         BeginJob();
         var token = _job!.Token;
+        bool reanalyze = false;
         try
         {
             SetFooter("品質報表計算中…");
-            var report = await Task.Run(() => _results.AnalyzeQuality(filter, TimeZoneInfo.Local, token), token);
+            var analysis = await Task.Run(() =>
+            {
+                var records = _results.ReadQualitySnapshot(filter, token);
+                Guid[] recipeIds = records.Select(record => record.RecipeId).Distinct().ToArray();
+                var specifications = _capabilitySpecifications.LoadForRecipes(recipeIds);
+                var report = QualityStatistics.Analyze(records, TimeZoneInfo.Local, specifications, token);
+                return (Report: report, Specifications: specifications, RecipeIds: recipeIds);
+            }, token);
+            var report = analysis.Report;
             token.ThrowIfCancellationRequested();
             Require(SecurityPermission.View);
             _license.Require(LicenseFeature.ExportResults);
+            Func<IReadOnlyList<QualityStatistics.CapabilitySpecification>,
+                IReadOnlyList<QualityStatistics.CapabilitySpecification>?>? editSpecifications = null;
+            if (report.Measurements.Count != 0 && _license.Allows(LicenseFeature.EditRecipes) &&
+                _security.IsAuthorized(session, SecurityPermission.EditRecipes))
+            {
+                editSpecifications = currentSpecifications =>
+                {
+                    _security.Require(session, SecurityPermission.EditRecipes);
+                    _license.Require(LicenseFeature.EditRecipes);
+                    using var editor = new CapabilitySpecificationDialog(
+                        report.Measurements.Select(item => item.Key), currentSpecifications);
+                    if (editor.ShowDialog(this) != DialogResult.OK) return null;
+                    if (!ReferenceEquals(_session, session))
+                        throw new UnauthorizedAccessException("登入已變更，不能保存 SPC 規格。");
+                    _security.Require(session, SecurityPermission.EditRecipes);
+                    _license.Require(LicenseFeature.EditRecipes);
+                    string target = string.Join(",", analysis.RecipeIds.Select(id => id.ToString("N")));
+                    _security.Audit(session, "specifications-save", target, "requested");
+                    try { _capabilitySpecifications.Save(editor.Specifications); }
+                    catch (Exception saveError) when (saveError is not OutOfMemoryException)
+                    {
+                        TryAuditSpecificationOutcome(session, target, "error");
+                        AppLog.For("Alarm", "CapabilitySpecifications", "SPECIFICATIONS_SAVE")
+                            .Error(saveError, "SPC 規格保存失敗");
+                        throw;
+                    }
+                    TryAuditSpecificationOutcome(session, target, "success");
+                    return _capabilitySpecifications.LoadForRecipes(analysis.RecipeIds);
+                };
+            }
             using var dialog = new QualityReportDialog(report,
                 () => ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.ExportResults) &&
                     _security.IsAuthorized(session, SecurityPermission.View),
-                (action, target, outcome) => _security.Audit(session, action, target, outcome));
+                (action, target, outcome) => _security.Audit(session, action, target, outcome),
+                analysis.Specifications, editSpecifications);
+            dialog.SpecificationsChanged += () =>
+            {
+                reanalyze = true;
+                dialog.Close();
+            };
             SetFooter("品質報表完成：" + report.Totals.Total.ToString("N0") + " 筆資料。");
             dialog.ShowDialog(this);
         }
         finally { EndJob(); }
+        if (reanalyze) await ShowQualityAsync();
+    }
+
+    /// <summary>記錄 SPC 規格保存結果；稽核寫入失敗時只寫 Alarm Log，不改變已回報給使用者的保存結果。</summary>
+    private void TryAuditSpecificationOutcome(AuthSession session, string target, string outcome)
+    {
+        try { _security.Audit(session, "specifications-save", target, outcome); }
+        catch (Exception auditError) when (auditError is not OutOfMemoryException)
+        {
+            AppLog.For("Alarm", "CapabilitySpecifications", "AUDIT_FAULT").Error(auditError, "SPC 規格保存稽核失敗");
+        }
     }
 
     private void BackupHistory()
@@ -1178,6 +1410,15 @@ internal sealed partial class MainForm : Form, IMessageFilter
             _job.Cancel();
             SetFooter("正在取消檢測，結束後關閉。");
         }
+        else if (_job is null && Volatile.Read(ref _backupRunning) != 0 &&
+                 MessageBox.Show(this, "自動備份進行中。要等備份完成後再關閉？\n\n選擇「否」會立即關閉並中斷備份。", "關閉確認",
+                     MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1) == DialogResult.Yes)
+        {
+            // 備份以暫存檔寫入後才改名；等待完成可避免留下中斷的暫存檔。
+            e.Cancel = true;
+            _closeRequested = true;
+            SetFooter("自動備份進行中，完成後關閉。");
+        }
         else if (_session is not null && !CanReplaceDraft())
         {
             _closeRequested = false;
@@ -1190,6 +1431,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
     {
         _sessionTimer.Stop();
         _sessionTimer.Dispose();
+        _backupTimer.Stop();
+        _backupTimer.Dispose();
         Application.RemoveMessageFilter(this);
         if (_session is not null)
         {

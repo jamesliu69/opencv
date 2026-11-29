@@ -4,10 +4,12 @@ namespace VisionPro.UI;
 
 internal sealed partial class UserManagementDialog : Form
 {
+    /// <summary>建立帳號管理對話框；先驗證工作階段具備管理帳號權限，再建立固定的帳號清單與操作按鈕。</summary>
     internal UserManagementDialog(SecurityStore store, AuthSession session)
     {
         store.Require(session, SecurityPermission.ManageUsers);
         InitializeComponent();
+        DialogSizing.FitToWorkingArea(this);
         var form = this;
         SecurityUser? Selected() => grid.SelectedRows.Count == 1 ? grid.SelectedRows[0].Tag as SecurityUser : null;
         void RefreshUsers()

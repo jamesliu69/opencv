@@ -2,8 +2,9 @@ namespace VisionPro;
 
 internal static class ToolExecutor
 {
+    /// <summary>依工具類型執行檢測，並可附加已發布校正的公制量測。</summary>
     internal static NativeToolResult Execute(VisionImage candidate, VisionImage? reference,
-        InspectionTool tool, bool render)
+        InspectionTool tool, bool render, CalibrationVersion? calibration = null)
     {
         return tool.Kind switch
         {
@@ -11,8 +12,8 @@ internal static class ToolExecutor
                 NativeInspector.Inspect(candidate, reference, tool, render),
             ToolKind.ImageQuality => Quality(candidate, tool, render),
             ToolKind.QrCode => Qr(candidate, tool, render),
-            ToolKind.TemplateLocation => Locate(candidate, reference, tool, render),
-            ToolKind.Caliper => Caliper(candidate, tool, render),
+            ToolKind.TemplateLocation => Locate(candidate, reference, tool, render, calibration),
+            ToolKind.Caliper => Caliper(candidate, tool, render, calibration),
             _ => throw new InvalidDataException("不支援的檢測工具。")
         };
     }
@@ -65,7 +66,9 @@ internal static class ToolExecutor
         };
     }
 
-    private static NativeToolResult Locate(VisionImage candidate, VisionImage? reference, InspectionTool tool, bool render)
+    /// <summary>輸出模板像素定位、可用的 mm 座標與相似度。</summary>
+    private static NativeToolResult Locate(VisionImage candidate, VisionImage? reference, InspectionTool tool,
+        bool render, CalibrationVersion? calibration)
     {
         var settings = tool.Template ?? throw new InvalidDataException("缺少模板定位設定。");
         if (reference is null) throw new InvalidDataException("模板定位需要標準影像。");
@@ -87,12 +90,26 @@ internal static class ToolExecutor
         {
             new("定位 X", found.X, "px"), new("定位 Y", found.Y, "px"), new("匹配相似度", found.Score, "ratio")
         };
+        if (calibration?.MetricScale is { } scale)
+        {
+            // 世界座標沿用影像軸向（X 向右、Y 向下）；未設定治具原點時僅以影像原點表示。
+            var fixture = calibration.FixtureFrame;
+            double originX = fixture?.OriginXPixels ?? 0;
+            double originY = fixture?.OriginYPixels ?? 0;
+            string frameName = fixture is null ? "影像原點" : "治具座標";
+            double xMillimeters = RequireFiniteMillimeters((found.X - originX) * scale.MillimetersPerPixel);
+            double yMillimeters = RequireFiniteMillimeters((found.Y - originY) * scale.MillimetersPerPixel);
+            metrics.Add(new($"定位 X ({frameName})", xMillimeters, "mm"));
+            metrics.Add(new($"定位 Y ({frameName})", yMillimeters, "mm"));
+        }
         if (found.RunnerUpScore.HasValue) metrics.Add(new("次佳相似度", found.RunnerUpScore.Value, "ratio"));
         return new NativeToolResult(true, "模板唯一定位成功（未變換後續工具座標）。", [], overlay)
             { Measurements = metrics.ToArray() };
     }
 
-    private static NativeToolResult Caliper(VisionImage candidate, InspectionTool tool, bool render)
+    /// <summary>維持原有像素允收判定，並在有尺度時附加配對邊緣的 mm 距離。</summary>
+    private static NativeToolResult Caliper(VisionImage candidate, InspectionTool tool, bool render,
+        CalibrationVersion? calibration)
     {
         var settings = tool.Caliper ?? throw new InvalidDataException("缺少 Caliper 允收設定。");
         var result = NativeMeasurementTools.MeasureCaliper(candidate, tool.Region, settings.Axis,
@@ -101,6 +118,9 @@ internal static class ToolExecutor
             ? result.DistancePx ?? throw new InvalidDataException("缺少第二個有效邊緣。")
             : result.First.PositionPx;
         bool passed = value >= settings.MinimumPx && value <= settings.MaximumPx;
+        double? distanceMillimeters = settings.MeasurePair && calibration?.MetricScale is { } scale
+            ? RequireFiniteMillimeters(value * scale.MillimetersPerPixel)
+            : null;
         var metrics = new List<ImageMeasurement>
         {
             new("第一邊緣位置", result.First.PositionPx, "px"),
@@ -111,6 +131,8 @@ internal static class ToolExecutor
             metrics.Add(new("第二邊緣位置", second.PositionPx, "px"));
             metrics.Add(new("第二邊緣梯度", second.GradientDnPerPx, "DN/px"));
             metrics.Add(new("邊緣間距", value, "px"));
+            if (distanceMillimeters.HasValue)
+                metrics.Add(new("邊緣間距", distanceMillimeters.Value, "mm"));
         }
         Bitmap? overlay = null;
         if (render)
@@ -135,4 +157,8 @@ internal static class ToolExecutor
         return new NativeToolResult(passed, passed ? "像素量測符合允收範圍。" : "像素量測超出允收範圍。",
             [], overlay) { Measurements = metrics.ToArray() };
     }
+
+    /// <summary>拒絕非有限的校正衍生公制量測，讓 Runtime 將工具記為 ERROR。</summary>
+    private static double RequireFiniteMillimeters(double value) =>
+        double.IsFinite(value) ? value : throw new InvalidDataException("公制換算結果非有限值。");
 }

@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 
 namespace VisionPro;
 
-/// <summary>Offline, deterministic threshold selection using exactly the native inspection rules.</summary>
+/// <summary>使用原生檢測規則對標記樣本執行可重現的門檻訓練與獨立驗證。</summary>
 internal static class SampleTrainer
 {
     internal const int MaxPerLabel = 200;
@@ -97,12 +97,14 @@ internal static class SampleTrainer
         }
     }
 
+    /// <summary>評分候選門檻，並可選擇以同一校正快照準備標準與訓練影像。</summary>
     internal static TrainingResult Train(Dataset dataset, byte[] golden, InspectionTool initial,
-        int bitDepth, CancellationToken token, IProgress<string>? progress = null)
+        int bitDepth, CancellationToken token, IProgress<string>? progress = null,
+        PublishedRecipe? calibrationRecipe = null)
     {
         int max = bitDepth == 16 ? 65535 : 255;
         int[] candidates = Thresholds(initial.Threshold, max);
-        var scores = Evaluate(dataset, golden, initial, candidates, token, progress);
+        var scores = Evaluate(dataset, golden, initial, candidates, token, progress, calibrationRecipe);
         // An evaluation error cannot be treated as a correct rejection or ignored.
         // Equal scores prefer the threshold closest to the user's initial value, then the lower value.
         var best = scores.Where(s => s.Errors == 0)
@@ -112,9 +114,10 @@ internal static class SampleTrainer
         return new TrainingResult(dataset, scores, best);
     }
 
+    /// <summary>以固定門檻驗證獨立樣本，並可選擇套用與訓練相同的校正快照。</summary>
     internal static Score Validate(Dataset dataset, byte[] golden, InspectionTool tool,
-        CancellationToken token, IProgress<string>? progress = null)
-        => Evaluate(dataset, golden, tool, [tool.Threshold], token, progress)[0];
+        CancellationToken token, IProgress<string>? progress = null, PublishedRecipe? calibrationRecipe = null)
+        => Evaluate(dataset, golden, tool, [tool.Threshold], token, progress, calibrationRecipe)[0];
 
     private static int[] Thresholds(int initial, int max)
     {
@@ -125,21 +128,25 @@ internal static class SampleTrainer
         return values.Order().ToArray();
     }
 
+    /// <summary>對每張候選與標準影像使用相同校正前處理，再套用既有原生評分規則。</summary>
     private static Score[] Evaluate(Dataset dataset, byte[] golden, InspectionTool template,
-        int[] thresholds, CancellationToken token, IProgress<string>? progress)
+        int[] thresholds, CancellationToken token, IProgress<string>? progress,
+        PublishedRecipe? calibrationRecipe)
     {
         ArgumentNullException.ThrowIfNull(golden);
         if (template.Kind is not (ToolKind.Bright or ToolKind.Dark or ToolKind.GoldenDifference))
             throw new ArgumentException("參數建議僅適用於亮區、暗區及基準差異工具。");
         token.ThrowIfCancellationRequested();
-        using var reference = NativeInspector.Open(golden);
+        using var rawReference = NativeInspector.Open(golden);
+        using var preparedReference = calibrationRecipe is null ? null :
+            Runtime.PrepareFrame(calibrationRecipe, rawReference, DateTimeOffset.UtcNow);
+        var reference = preparedReference ?? rawReference;
         var counters = thresholds.Select(x => new Counter(x)).ToArray();
         int processed = 0;
         foreach (var sample in dataset.Samples)
         {
             token.ThrowIfCancellationRequested();
             progress?.Report($"檢測 {processed + 1}/{dataset.Samples.Length}：{Path.GetFileName(sample.Path)}");
-            VisionImage? candidate = null;
             try
             {
                 // Check the same bytes that are passed into OpenCV, not merely the original path.
@@ -147,7 +154,10 @@ internal static class SampleTrainer
                 if (Hash(encoded) != sample.Hash)
                     throw new InvalidDataException("影像內容已變更，請重新選取樣本。");
                 token.ThrowIfCancellationRequested();
-                candidate = NativeInspector.Open(encoded);
+                using var rawCandidate = NativeInspector.Open(encoded);
+                using var preparedCandidate = calibrationRecipe is null ? null :
+                    Runtime.PrepareFrame(calibrationRecipe, rawCandidate, DateTimeOffset.UtcNow);
+                var candidate = preparedCandidate ?? rawCandidate;
                 if (candidate.Width != reference.Width || candidate.Height != reference.Height ||
                     candidate.BitDepth != reference.BitDepth)
                     throw new InvalidDataException($"影像尺寸或位元深度與標準樣本不符：{candidate.Width}×{candidate.Height}, {candidate.BitDepth}-bit。");
@@ -175,7 +185,6 @@ internal static class SampleTrainer
             {
                 foreach (var counter in counters) counter.Error(sample, ex);
             }
-            finally { candidate?.Dispose(); }
             processed++;
         }
         token.ThrowIfCancellationRequested();

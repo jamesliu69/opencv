@@ -27,6 +27,7 @@ internal sealed partial class ModbusLoopbackDialog : Form
         ["Ready", "Busy", "Done", "OK", "NG", "Error", "Ack", "Sequence", "Trigger", "ResultAck"];
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
+    /// <summary>建立 Modbus 檢測模擬器；驗證配方快照、固定日誌路徑與逾時，並恢復先前儲存的站點綁定路徑。</summary>
     internal ModbusLoopbackDialog(string journalPath, PublishedRecipe recipe, Runtime runtime, TimeSpan timeout,
         Func<bool> authorized, Action<string, string, string> audit, string actor)
     {
@@ -46,6 +47,7 @@ internal sealed partial class ModbusLoopbackDialog : Form
         _audit = audit ?? throw new ArgumentNullException(nameof(audit));
         _actor = actor;
         InitializeComponent();
+        DialogSizing.FitToWorkingArea(this);
         _actorText.Text = actor;
         _recipeText.Text = $"{_recipe.Recipe.Product} / {_recipe.Recipe.PartNumber} / v{_recipe.Recipe.Version}";
         _choose.Click += (_, _) => ChooseFile();

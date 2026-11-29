@@ -32,11 +32,11 @@ internal static partial class QualityStatistics
                 MeasurementHeader + ",SampleCount,Mean,Min,Max,SampleStdDev,ExpectedParts,InvalidParts,MissingParts",
                 report.Measurements.Select(x => (object?[])[.. MeasurementCells(x.Key), .. DistributionCells(x.Values),
                     x.ExpectedParts, x.InvalidParts, x.MissingParts]));
-            WriteTable(temporary, "Capability.csv",
-                MeasurementHeader + ",LowerSpecLimit,UpperSpecLimit,MeasurementConditions,SampleCount,SubgroupCount,SubgroupSize,WithinSigma_RbarOverD2,OverallSampleSigma,Cp,Cpk,Pp,Ppk,UnavailableReason",
+             WriteTable(temporary, "Capability.csv",
+                MeasurementHeader + ",LowerSpecLimit,UpperSpecLimit,MeasurementConditions,SampleCount,SubgroupCount,SubgroupSize,WithinSigma_RbarOverD2,OverallSampleSigma,Cp,Cpk,Pp,Ppk,UnavailableReason,UnassignedSubgroupCount",
                 report.Capabilities.Select(x => (object?[])[.. MeasurementCells(x.Key), x.LowerLimit, x.UpperLimit,
                     x.MeasurementConditions, x.SampleCount, x.SubgroupCount, x.SubgroupSize, x.WithinSigma, x.OverallSigma,
-                    x.Cp, x.Cpk, x.Pp, x.Ppk, x.UnavailableReason]));
+                    x.Cp, x.Cpk, x.Pp, x.Ppk, x.UnavailableReason, x.UnassignedSubgroupCount]));
             WriteTable(temporary, "Subgroups.csv",
                 MeasurementHeader + ",SubgroupId,Start,End,Count,Mean,Range,XbarCenter,XbarLCL,XbarUCL,RCenter,RLCL,RUCL",
                 report.Capabilities.Where(x => x.Chart is not null).SelectMany(x => x.Chart!.Points.Select(p => (object?[])

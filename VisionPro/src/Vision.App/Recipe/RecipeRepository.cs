@@ -8,10 +8,14 @@ internal sealed class RecipeRepository
 {
     internal const int MaxEncodedBytes = 128 * 1024 * 1024;
     private readonly string _root;
+    /// <summary>提供發布與已發布載入時解析配方校正參照的存放區。</summary>
+    private readonly CalibrationRepository? _calibrations;
 
-    internal RecipeRepository(string root)
+    /// <summary>建立配方存放區，並可選擇設定供發布及載入解析的校正存放區。</summary>
+    internal RecipeRepository(string root, CalibrationRepository? calibrations = null)
     {
         _root = Path.GetFullPath(root);
+        _calibrations = calibrations;
         Directory.CreateDirectory(_root);
     }
 
@@ -30,6 +34,7 @@ internal sealed class RecipeRepository
             .OrderBy(x => x.Product, StringComparer.CurrentCulture).ToArray()
         : [];
 
+    /// <summary>先驗證綁定校正，再以不可覆寫版本發布配方與基準圖。</summary>
     internal PublishedRecipe Publish(Recipe recipe, byte[]? golden)
     {
         Validate(recipe, golden, true);
@@ -55,14 +60,20 @@ internal sealed class RecipeRepository
             .DefaultIfEmpty(0).Max();
         var next = recipe with { Version = checked(latest + 1) };
         string path = PublishedPath(next.Id, next.Version);
+        XElement payload = RecipeXml.CreatePayload(next, golden);
+        var candidate = new PublishedRecipe(next, Hash(RecipeXml.Serialize(payload)), golden?.ToArray())
+            { IsPublished = true };
+        candidate = ResolveCalibration(candidate, DateTimeOffset.UtcNow);
         WriteAtomic(path, Encode(next, golden), false);
-        return Read(path, true, next.Id, next.Version);
+        // 回讀驗證寫出的檔案為標準化快照（LoadPublished 日後才讀得回來），再附上已解析的校正。
+        return Read(path, true, next.Id, next.Version) with { Calibration = candidate.Calibration };
     }
 
+    /// <summary>載入已發布配方，並在有參照時解析有效的校正快照。</summary>
     internal PublishedRecipe LoadPublished(Guid id, int version)
     {
         if (version < 1) throw new ArgumentOutOfRangeException(nameof(version));
-        return Read(PublishedPath(id, version), true, id, version);
+        return ResolveCalibration(Read(PublishedPath(id, version), true, id, version), DateTimeOffset.UtcNow);
     }
 
     internal IReadOnlyList<RecipeSummary> ListPublished()
@@ -136,6 +147,7 @@ internal sealed class RecipeRepository
         return new(copy.Recipe, Hash(RecipeXml.Serialize(payload)), copy.GoldenSample);
     }
 
+    /// <summary>驗證配方基本資料、工具參數及選擇性校正參照。</summary>
     internal static void Validate(Recipe recipe, byte[]? golden, bool ready)
     {
         ArgumentNullException.ThrowIfNull(recipe);
@@ -148,6 +160,9 @@ internal sealed class RecipeRepository
         if (recipe.CreatedBy is { Length: > 64 } || recipe.ModifiedBy is { Length: > 64 } ||
             (recipe.CreatedAt.HasValue && recipe.ModifiedAt.HasValue && recipe.CreatedAt > recipe.ModifiedAt))
             throw new ArgumentException("配方作者或時間欄位無效。");
+        if (recipe.CalibrationReference is { } calibration &&
+            (calibration.Id == Guid.Empty || calibration.Version <= 0))
+            throw new ArgumentException("配方綁定的校正識別碼或版本無效。");
         if (ready && !recipe.Tools.Any(t => t is { Enabled: true }))
             throw new ArgumentException("至少啟用一個檢測工具。");
         var ids = new HashSet<Guid>();
@@ -220,6 +235,16 @@ internal sealed class RecipeRepository
     private string PublishedDirectory(Guid id) => Path.Combine(_root, "published", id.ToString("N"));
     private string PublishedPath(Guid id, int version) => Path.Combine(PublishedDirectory(id), $"{version:D8}.xml");
     private static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
+
+    /// <summary>為已發布配方載入其指定校正版本，或拒絕缺少校正存放區的綁定配方。</summary>
+    private PublishedRecipe ResolveCalibration(PublishedRecipe snapshot, DateTimeOffset now)
+    {
+        if (snapshot.Recipe.CalibrationReference is null)
+            return snapshot with { Calibration = null };
+        if (_calibrations is null)
+            throw new InvalidOperationException("配方綁定校正尚未解析；請設定校正存放區後再發布或載入。");
+        return CalibrationBinding.Resolve(snapshot, _calibrations, now);
+    }
 
     private static byte[] Encode(Recipe recipe, byte[]? golden)
     {

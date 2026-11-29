@@ -10,6 +10,7 @@ internal static class RecipeXml
     internal const long MaxDocumentBytes = 240L * 1024 * 1024;
     private const int SchemaVersion = 1;
 
+    /// <summary>依固定欄位順序建立含可選校正參照的配方 payload。</summary>
     internal static XElement CreatePayload(Recipe recipe, byte[]? golden) =>
         new("Payload", new XAttribute("schemaVersion", SchemaVersion),
             new XElement("Recipe",
@@ -17,6 +18,8 @@ internal static class RecipeXml
                 new XElement("Version", recipe.Version),
                 new XElement("Product", recipe.Product),
                 new XElement("PartNumber", recipe.PartNumber),
+                recipe.CalibrationReference is not { } calibration ? null :
+                    new XElement("Calibration", new XAttribute("id", calibration.Id), new XAttribute("version", calibration.Version)),
                 recipe.CreatedBy is null ? null : new XElement("CreatedBy", recipe.CreatedBy),
                 recipe.CreatedAt is null ? null : new XElement("CreatedAt", XmlConvert.ToString(recipe.CreatedAt.Value)),
                 recipe.ModifiedBy is null ? null : new XElement("ModifiedBy", recipe.ModifiedBy),
@@ -95,6 +98,7 @@ internal static class RecipeXml
         }
     }
 
+    /// <summary>讀取配方 payload，並保留選擇性校正參照與基準圖。</summary>
     internal static (Recipe Recipe, byte[]? GoldenSample) ParsePayload(XElement payload)
     {
         try
@@ -103,9 +107,13 @@ internal static class RecipeXml
                 throw new InvalidDataException("配方 XML Schema 版本不符。");
             var r = Required(payload, "Recipe");
             var tools = Required(r, "Tools").Elements("Tool").Take(257).Select(ReadTool).ToArray();
+            var calibration = r.Element("Calibration");
             var recipe = new Recipe((Guid)Required(r, "Id"), (int)Required(r, "Version"),
                 (string)Required(r, "Product"), (string)Required(r, "PartNumber"), tools)
             {
+                CalibrationReference = calibration is null ? null :
+                    new CalibrationReference((Guid?)calibration.Attribute("id") ?? throw new InvalidDataException("配方校正參照缺少 id。"),
+                        (int?)calibration.Attribute("version") ?? throw new InvalidDataException("配方校正參照缺少 version。")),
                 CreatedBy = (string?)r.Element("CreatedBy"),
                 CreatedAt = (DateTimeOffset?)r.Element("CreatedAt"),
                 ModifiedBy = (string?)r.Element("ModifiedBy"),

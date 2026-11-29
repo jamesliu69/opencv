@@ -1,15 +1,35 @@
 using System.Diagnostics;
 using System.Drawing.Imaging;
+using System.Globalization;
 
 namespace VisionPro;
 
 /// <summary>單工件執行，原生呼叫返回後才確認停止或逾時；完成紀錄持久化之前不回傳判定。</summary>
 internal sealed class Runtime
 {
+    /// <summary>結果磁碟剩餘空間低於此值時記錄儲存容量預警，檢測照常執行。</summary>
+    internal const long StorageWarningBytes = 5L * 1024 * 1024 * 1024;
+
+    /// <summary>結果磁碟剩餘空間低於此值時不取像、不執行工具且不回報 OK，並記錄磁碟空間不足警示。</summary>
+    internal const long StorageCriticalBytes = 1L * 1024 * 1024 * 1024;
+
+    private const double BytesPerMiB = 1024d * 1024d;
+
     private readonly ResultRepository _results;
+    // 結果磁碟剩餘空間的讀數來源；驗證以注入讀數重現空間不足，讀不到時為 null。
+    private readonly Func<long?> _freeBytes;
+    // 上次已警示的容量等級：0 正常、1 預警、2 不足；等級未變時不重複寫 Alarm。
+    private int _spaceLevel;
+    private int _spaceAlarms;
+    /// <summary>本次程序因容量等級變化而寫入 Alarm 的次數。</summary>
+    internal int SpaceAlarmCount => Volatile.Read(ref _spaceAlarms);
     private int _state = (int)RuntimeState.Ready;
     internal RuntimeState State => (RuntimeState)Volatile.Read(ref _state);
-    internal Runtime(ResultRepository results) => _results = results;
+    internal Runtime(ResultRepository results, Func<long?>? freeBytes = null)
+    {
+        _results = results;
+        _freeBytes = freeBytes ?? (() => results.FreeBytes);
+    }
 
     internal void PauseAtBoundary()
     {
@@ -56,6 +76,7 @@ internal sealed class Runtime
             persist, render, actor, new ImageRequest(request, triggerId ?? request), cameraId, timer, timestamp));
     }
 
+    /// <summary>取得原始工件、先套用綁定校正，再執行工具並保存完整結果。</summary>
     private async Task<InspectionOutput> RunAsync(PublishedRecipe snapshot, IImageSource imageSource,
         string source, string serial, string lot, TimeSpan timeout, CancellationToken token, bool persist,
         bool render, string? actor, ImageRequest request, string cameraId, Stopwatch timer, DateTimeOffset timestamp)
@@ -99,7 +120,16 @@ internal sealed class Runtime
                 var copy = RecipeRepository.CreatePreview(snapshot.Recipe, snapshot.GoldenSample);
                 if (!string.Equals(copy.Hash, snapshot.Hash, StringComparison.Ordinal))
                     throw new InvalidDataException("配方快照於讀取時變更。");
+                copy = copy with { Calibration = snapshot.Calibration };
                 executionRecipe = copy.Recipe;
+                // 容量不足時不取像、不執行工具，由下方統一轉為 ERROR 紀錄，絕不回報 OK。
+                long? freeBefore = _freeBytes();
+                int levelBefore = StorageLevel(freeBefore);
+                ReportStorageLevel(levelBefore, freeBefore, requestId);
+                if (levelBefore == 2)
+                    throw new IOException("磁碟空間不足（剩餘 " + MiB(freeBefore) + "，下限 " +
+                        (StorageCriticalBytes / BytesPerMiB).ToString("F0", CultureInfo.InvariantCulture) +
+                        " MiB），未執行檢測。");
                 using var frame = await imageSource.AcquireAsync(request, deadline.Token).ConfigureAwait(false);
                 if (frame.Metadata.RequestId != requestId || frame.Metadata.TriggerId != request.TriggerId ||
                     frame.Metadata.CameraId != cameraId || frame.Metadata.FrameId == Guid.Empty ||
@@ -123,9 +153,13 @@ internal sealed class Runtime
                 sourceHash = frame.SourceHash;
                 log = log.ForContext("FrameId", frameMetadata.FrameId);
                 CheckBoundary();
-                var candidate = frame.Image;
-                using var reference = copy.Recipe.Tools.Any(t => t.Enabled && (t.Kind is ToolKind.GoldenDifference or ToolKind.TemplateLocation))
+                DateTimeOffset preparationTime = DateTimeOffset.UtcNow;
+                using var prepared = PrepareFrame(copy, frame.Image, preparationTime);
+                var candidate = prepared ?? frame.Image;
+                using var rawReference = copy.Recipe.Tools.Any(t => t.Enabled && (t.Kind is ToolKind.GoldenDifference or ToolKind.TemplateLocation))
                     ? NativeInspector.Open(copy.GoldenSample!) : null;
+                using var preparedReference = rawReference is null ? null : PrepareFrame(copy, rawReference, preparationTime);
+                var reference = preparedReference ?? rawReference;
                 status = InspectionStatus.OK;
                 foreach (var tool in copy.Recipe.Tools)
                 {
@@ -139,7 +173,7 @@ internal sealed class Runtime
                     NativeToolResult? native = null;
                     try
                     {
-                        native = ToolExecutor.Execute(candidate, reference, tool, render);
+                        native = ToolExecutor.Execute(candidate, reference, tool, render, copy.Calibration);
                         CheckBoundary();
                         var stepStatus = native.Passed ? InspectionStatus.OK : InspectionStatus.NG;
                         tools.Add(new(tool.Id, tool.Name, stepStatus, stepTimer.Elapsed.TotalMilliseconds,
@@ -201,6 +235,21 @@ internal sealed class Runtime
                 overlayBytes = null;
             }
 
+            // 判定完成後再讀一次：執行期間若已低於不足門檻，OK 不得回報為正常成功；NG 非成功判定，維持原狀。
+            long? freeAfter = _freeBytes();
+            int levelAfter = StorageLevel(freeAfter);
+            ReportStorageLevel(levelAfter, freeAfter, requestId);
+            if (status == InspectionStatus.OK && levelAfter == 2)
+            {
+                status = InspectionStatus.ERROR;
+                detail = "磁碟空間不足（剩餘 " + MiB(freeAfter) + "，下限 " +
+                    (StorageCriticalBytes / BytesPerMiB).ToString("F0", CultureInfo.InvariantCulture) +
+                    " MiB），不採計 OK 判定。";
+                overlay?.Dispose();
+                overlay = null;
+                overlayBytes = null;
+            }
+
             if (executionRecipe is not null)
                 foreach (var tool in executionRecipe.Tools.Where(t => tools.All(r => r.ToolId != t.Id)))
                     tools.Add(new(tool.Id, tool.Name, InspectionStatus.NOT_INSPECTED, 0, "未執行。", []));
@@ -233,6 +282,57 @@ internal sealed class Runtime
             if (!transferred) overlay?.Dispose();
             Volatile.Write(ref _state, (int)(faulted ? RuntimeState.Faulted : RuntimeState.Ready));
         }
+    }
+
+    /// <summary>依剩餘位元組數換算容量等級：0 正常、1 預警、2 不足；讀不到容量時視為正常。</summary>
+    internal static int StorageLevel(long? freeBytes) =>
+        freeBytes is null ? 0 : freeBytes < StorageCriticalBytes ? 2 : freeBytes < StorageWarningBytes ? 1 : 0;
+
+    /// <summary>容量等級變化時寫入一筆 Alarm 並累計次數；等級不變時不寫入。</summary>
+    private void ReportStorageLevel(int level, long? freeBytes, Guid requestId)
+    {
+        int previous = _spaceLevel;
+        _spaceLevel = level;
+        if (level == previous) return;
+        Interlocked.Increment(ref _spaceAlarms);
+        var alarm = AppLog.For("Alarm", "Runtime", "DISK_SPACE").ForContext("RequestId", requestId)
+            .ForContext("FreeBytes", freeBytes);
+        if (level == 2)
+            alarm.Error("磁碟空間不足（剩餘 {Free}，下限 {Limit} MiB）：不執行檢測、不回報正常成功。",
+                MiB(freeBytes), StorageCriticalBytes / BytesPerMiB);
+        else if (level == 1)
+            alarm.Warning("儲存容量預警（剩餘 {Free}，門檻 {Limit} MiB）。", MiB(freeBytes), StorageWarningBytes / BytesPerMiB);
+        else
+            alarm.Information("磁碟空間恢復至門檻以上（剩餘 {Free}）。", MiB(freeBytes));
+    }
+
+    /// <summary>把剩餘位元組數格式化為不因文化而異的 MiB 文字；讀不到時顯示未知。</summary>
+    private static string MiB(long? freeBytes) => freeBytes is null ? "未知" :
+        (freeBytes.Value / BytesPerMiB).ToString("F0", CultureInfo.InvariantCulture) + " MiB";
+
+    /// <summary>確認綁定快照一致，並在有校正時回傳擁有者需釋放的去畸變影像。</summary>
+    internal static VisionImage? PrepareFrame(PublishedRecipe recipe, VisionImage image, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(recipe);
+        return PrepareFrame(recipe.Recipe.CalibrationReference, recipe.Calibration, image, now);
+    }
+
+    /// <summary>依參照與校正快照是否成對一致，原樣保留或回傳去畸變影像。</summary>
+    internal static VisionImage? PrepareFrame(CalibrationReference? reference, CalibrationVersion? calibration,
+        VisionImage image, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        if (reference is null)
+        {
+            if (calibration is not null)
+                throw new InvalidOperationException("未綁定校正的配方不可攜帶校正快照。");
+            return null;
+        }
+        if (calibration is null)
+            throw new InvalidOperationException("配方已綁定校正，但校正版本尚未解析，禁止執行。");
+        if (calibration.Id != reference.Id || calibration.Version != reference.Version)
+            throw new InvalidOperationException("配方參照與已解析的校正版本不一致。");
+        return calibration.Undistort(image, now);
     }
 
     internal void Recover()

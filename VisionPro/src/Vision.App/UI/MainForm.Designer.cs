@@ -7,6 +7,7 @@ namespace VisionPro;
 partial class MainForm
 {
     private System.Windows.Forms.Timer _sessionTimer = null!;
+    private System.Windows.Forms.Timer _backupTimer = null!;
     private Label _account = null!;
     private Button _sessionButton = null!;
     private Button _usersButton = null!;
@@ -20,6 +21,8 @@ partial class MainForm
     private ComboBox _enginePublished = null!;
     private TextBox _product = null!;
     private TextBox _part = null!;
+    private Label _calibrationLabel = null!;
+    private ComboBox _calibrationReference = null!;
     private Label _version = null!;
     private Label _goldenLabel = null!;
     private Label _sourceLabel = null!;
@@ -139,6 +142,7 @@ partial class MainForm
     private Button _restoreHistoryButton = null!;
     private Button _qualityReportButton = null!;
     private Button _auditExportButton = null!;
+    private Button _maintenanceButton = null!;
     private Button _logViewerButton = null!;
     private Button _resultImageButton = null!;
     private Button _originalImageButton = null!;
@@ -154,6 +158,7 @@ partial class MainForm
         var resources = new System.ComponentModel.ComponentResourceManager(typeof(MainForm));
         SuspendLayout();
         _sessionTimer = new System.Windows.Forms.Timer();
+        _backupTimer = new System.Windows.Forms.Timer();
         _account = new Label();
         _sessionButton = new Button();
         _usersButton = new Button();
@@ -171,6 +176,8 @@ partial class MainForm
         _enginePublished = new ComboBox();
         _product = new TextBox();
         _part = new TextBox();
+        _calibrationLabel = new Label();
+        _calibrationReference = new ComboBox();
         _version = new Label();
         _goldenLabel = new Label();
         _sourceLabel = new Label();
@@ -319,6 +326,7 @@ partial class MainForm
         _restoreHistoryButton = new Button();
         _qualityReportButton = new Button();
         _auditExportButton = new Button();
+        _maintenanceButton = new Button();
         _logViewerButton = new Button();
         _resultImageButton = new Button();
         _originalImageButton = new Button();
@@ -334,6 +342,7 @@ partial class MainForm
         _historyLayout = new TableLayoutPanel();
         _historyLayout.SuspendLayout();
         _sessionTimer.Interval = 1000;
+        _backupTimer.Interval = 60000;
         _account.AutoSize = true;
         _account.ForeColor = Color.White;
         _account.Margin = new Padding(5, 12, 5, 3);
@@ -387,6 +396,13 @@ partial class MainForm
         _product.Name = "_product";
         _part.Width = 150;
         _part.Name = "_part";
+        _calibrationLabel.AutoSize = true;
+        _calibrationLabel.Margin = new Padding(4, 9, 4, 3);
+        _calibrationLabel.Name = "_calibrationLabel";
+        resources.ApplyResources(_calibrationLabel, "_calibrationLabel");
+        _calibrationReference.Width = 280;
+        _calibrationReference.DropDownStyle = ComboBoxStyle.DropDownList;
+        _calibrationReference.Name = "_calibrationReference";
         _version.AutoSize = true;
         _version.Name = "_version";
         _goldenLabel.AutoSize = true;
@@ -408,23 +424,23 @@ partial class MainForm
         _toolGrid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.None;
         _toolGrid.RowTemplate.Height = 30;
         _toolGrid.Name = "_toolGrid";
-        _toolIndexColumn.Width = 42;
+        _toolIndexColumn.Width = 36;
         _toolIndexColumn.SortMode = DataGridViewColumnSortMode.NotSortable;
         _toolIndexColumn.HeaderText = "#";
         _toolIndexColumn.Name = "_toolIndexColumn";
-        _toolNameColumn.Width = 132;
+        _toolNameColumn.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
         _toolNameColumn.SortMode = DataGridViewColumnSortMode.NotSortable;
         _toolNameColumn.HeaderText = "名稱";
         _toolNameColumn.Name = "_toolNameColumn";
-        _toolKindColumn.Width = 108;
+        _toolKindColumn.Width = 100;
         _toolKindColumn.SortMode = DataGridViewColumnSortMode.NotSortable;
         _toolKindColumn.HeaderText = "類型";
         _toolKindColumn.Name = "_toolKindColumn";
-        _toolEnabledColumn.Width = 52;
+        _toolEnabledColumn.Width = 48;
         _toolEnabledColumn.SortMode = DataGridViewColumnSortMode.NotSortable;
         _toolEnabledColumn.HeaderText = "啟用";
         _toolEnabledColumn.Name = "_toolEnabledColumn";
-        _toolRoiColumn.Width = 120;
+        _toolRoiColumn.Width = 104;
         _toolRoiColumn.SortMode = DataGridViewColumnSortMode.NotSortable;
         _toolRoiColumn.HeaderText = "ROI";
         _toolRoiColumn.Name = "_toolRoiColumn";
@@ -675,7 +691,7 @@ partial class MainForm
         _recipeInfoFlow.WrapContents = true;
         _recipeInfoFlow.Padding = new Padding(0, 4, 0, 4);
         _recipeInfoFlow.Name = "_recipeInfoFlow";
-        _recipeInfoFlow.Controls.AddRange(new Control[] { _productLabel, _product, _partLabel, _part, _version, _saveDraftButton, _publishButton });
+        _recipeInfoFlow.Controls.AddRange(new Control[] { _productLabel, _product, _partLabel, _part, _calibrationLabel, _calibrationReference, _version, _saveDraftButton, _publishButton });
         _loadPreviewButton.AutoSize = true;
         _loadPreviewButton.MinimumSize = new Size(76, 32);
         _loadPreviewButton.Margin = new Padding(3);
@@ -1039,6 +1055,11 @@ partial class MainForm
         _auditExportButton.Margin = new Padding(3);
         _auditExportButton.Name = "_auditExportButton";
         resources.ApplyResources(_auditExportButton, "_auditExportButton");
+        _maintenanceButton.AutoSize = true;
+        _maintenanceButton.MinimumSize = new Size(76, 32);
+        _maintenanceButton.Margin = new Padding(3);
+        _maintenanceButton.Name = "_maintenanceButton";
+        resources.ApplyResources(_maintenanceButton, "_maintenanceButton");
         _logViewerButton.AutoSize = true;
         _logViewerButton.MinimumSize = new Size(76, 32);
         _logViewerButton.Margin = new Padding(3);
@@ -1070,7 +1091,7 @@ partial class MainForm
         _historyActions.WrapContents = true;
         _historyActions.Padding = new Padding(0, 4, 0, 4);
         _historyActions.Name = "_historyActions";
-        _historyActions.Controls.AddRange(new Control[] { _refreshHistoryButton, _exportHistoryButton, _qualityReportButton, _backupHistoryButton, _restoreHistoryButton, _auditExportButton, _logViewerButton, _resultImageButton, _originalImageButton, _historyFitButton, _historyActualButton, _storageInfo });
+        _historyActions.Controls.AddRange(new Control[] { _refreshHistoryButton, _exportHistoryButton, _qualityReportButton, _backupHistoryButton, _restoreHistoryButton, _auditExportButton, _maintenanceButton, _logViewerButton, _resultImageButton, _originalImageButton, _historyFitButton, _historyActualButton, _storageInfo });
         _historyListLayout.Dock = DockStyle.Fill;
         _historyListLayout.ColumnCount = 1;
         _historyListLayout.RowCount = 2;
@@ -1152,6 +1173,7 @@ partial class MainForm
         _batchPause.Click += _batchPause_Click;
         _qualityReportButton.Click += _qualityReportButton_Click;
         _auditExportButton.Click += _auditExportButton_Click;
+        _maintenanceButton.Click += _maintenanceButton_Click;
         _logViewerButton.Click += _logViewerButton_Click;
         _resultImageButton.Click += _resultImageButton_Click;
         _originalImageButton.Click += _originalImageButton_Click;

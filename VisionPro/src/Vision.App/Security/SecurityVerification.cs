@@ -5,6 +5,7 @@ namespace VisionPro.Security;
 /// <summary>真實 XML/CSV 隔離驗證，不接觸產品資料。</summary>
 internal static class SecurityVerification
 {
+    /// <summary>驗證帳號、角色、鎖定、稽核鏈、CSV、交易回復及拒絕損壞資料。</summary>
     internal static int Run()
     {
         string root = Path.Combine(Path.GetTempPath(), "VisionPro-Security-" + Guid.NewGuid().ToString("N"));
@@ -87,12 +88,14 @@ internal static class SecurityVerification
             clock.Advance(TimeSpan.FromSeconds(31));
             Check(!reopened.IsAuthorized(second, SecurityPermission.View), "polling does not renew");
 
-            var entries = XDocument.Load(path).Root!.Element("audit")!.Elements("entry").ToArray();
-            Check(entries.Count(e => (string?)e.Attribute("action") == "publish-recipe" &&
-                (string?)e.Attribute("actor") == "admin" && (string?)e.Attribute("target") == "fixture" &&
-                (string?)e.Attribute("outcome") == "success") == 1, "durable operation audit");
-            Check(entries.Count(e => (string?)e.Attribute("outcome") == "denied") >= 10, "durable denied audit");
-            Check(!File.ReadAllText(path).Contains(password, StringComparison.Ordinal), "no password in XML");
+            string auditPath = Path.Combine(root, "security.audit.log");
+            AuditRecord[] entries = AuditLog.ReadRecords(auditPath).ToArray();
+            Check(entries.Count(e => e.Action == "publish-recipe" && e.Actor == "admin" &&
+                e.Target == "fixture" && e.Outcome == "success") == 1, "durable operation audit");
+            Check(entries.Count(e => e.Outcome == "denied") >= 10, "durable denied audit");
+            Check(!File.ReadAllText(path).Contains(password, StringComparison.Ordinal) &&
+                !File.ReadAllText(auditPath).Contains(password, StringComparison.Ordinal), "no password in XML or audit");
+            Check(reopened.VerifyAuditIntegrity().IsComplete, "audit integrity");
 
             second = reopened.Login("admin2", password)!;
             string csv = reopened.ExportAuditCsv(second);
@@ -107,8 +110,8 @@ internal static class SecurityVerification
                 Throws<IOException>(() => reopened.CreateUser(second, "rollback", password, SecurityRole.Operator));
             Check(!reopened.ListUsers(second).Any(u => u.Username == "rollback"),
                 "atomic replacement failure rolls back user creation and audit");
-            Check(!XDocument.Load(path).Root!.Element("audit")!.Elements("entry")
-                .Any(e => (string?)e.Attribute("target") == "rollback"), "failed replacement has no audit");
+            Check(!AuditLog.ReadRecords(auditPath).Any(e => e.Target == "rollback"),
+                "failed replacement has no audit");
 
             // Competing stores must serialize the entire read/modify/write operation.
             var competing = new SecurityStore(path, TimeSpan.FromMinutes(2), clock);
@@ -118,9 +121,9 @@ internal static class SecurityVerification
                 () => competing.CreateUser(competingAdmin, "parallel2", password, SecurityRole.Viewer));
             Check(reopened.ListUsers(second).Count(u => u.Username.StartsWith("parallel", StringComparison.Ordinal)) == 2,
                 "concurrent stores retain both writes");
-            var concurrentEntries = XDocument.Load(path).Root!.Element("audit")!.Elements("entry");
-            Check(concurrentEntries.Count(e => ((string?)e.Attribute("target"))?.StartsWith("parallel",
-                StringComparison.Ordinal) == true) == 2, "concurrent audit retains both writes");
+            var concurrentEntries = AuditLog.ReadRecords(auditPath);
+            Check(concurrentEntries.Count(e => e.Target.StartsWith("parallel", StringComparison.Ordinal)) == 2,
+                "concurrent audit retains both writes");
 
             // A malformed or missing store must not authorize or reopen as a first run.
             File.WriteAllText(path, "<security version=\"1\" initialized=\"true\"><users/></security>");

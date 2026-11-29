@@ -38,6 +38,9 @@ baseline-verification.txt
 *.db-wal
 *.db-shm
 **/Users.xml
+**/Users.xml.lock.txt
+**/Users.audit.log
+**/Users-audit.csv
 **/License.xml
 **/appsettings.Local.json
 .env

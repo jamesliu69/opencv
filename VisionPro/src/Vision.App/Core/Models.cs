@@ -40,8 +40,12 @@ internal sealed record ImageMeasurement(string Name, double Value, string Unit);
 internal sealed record CodeCorner(float X, float Y);
 internal sealed record CodeObservation(string? Text, CodeCorner[] Corners);
 
+/// <summary>保存配方識別、工具設定及可選的正式校正版本參照。</summary>
 internal sealed record Recipe(Guid Id, int Version, string Product, string PartNumber, InspectionTool[] Tools)
 {
+    /// <summary>指定此配方執行時要求使用的不可變校正識別碼與版本。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CalibrationReference? CalibrationReference { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? CreatedBy { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -52,9 +56,15 @@ internal sealed record Recipe(Guid Id, int Version, string Product, string PartN
     public DateTimeOffset? ModifiedAt { get; init; }
 }
 
+/// <summary>識別正式配方所綁定的校正版本。</summary>
+internal sealed record CalibrationReference(Guid Id, int Version);
+
+/// <summary>攜帶已發布配方的校正版本快照，供檢測路徑重複驗證適用性。</summary>
 internal sealed record PublishedRecipe(Recipe Recipe, string Hash, byte[]? GoldenSample)
 {
     internal bool IsPublished { get; init; }
+    /// <summary>解析後與配方參照一致的校正版本；未綁定時為 null。</summary>
+    internal CalibrationVersion? Calibration { get; init; }
 }
 internal sealed record RecipeSummary(Guid Id, int Version, string Product, string PartNumber);
 

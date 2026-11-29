@@ -46,9 +46,10 @@ function Invoke-VisionVerification {
     param(
         [Parameter(Mandatory=$true)][string]$ExePath,
         [Parameter(Mandatory=$true)][string]$Report,
-        [Parameter(Mandatory=$true)][ValidateSet('Test','Benchmark','Soak','UI')][string]$Kind,
+        [Parameter(Mandatory=$true)][ValidateSet('Test','Benchmark','Soak','Scale','UI')][string]$Kind,
         [ValidateRange(1,1000000)][int]$Cycles = 100,
         [ValidateRange(1,172800)][int]$Seconds = 28800,
+        [ValidateRange(1,2147483647)][int]$Rows = 1000000,
         [string]$Fixtures
     )
     $Report = [IO.Path]::GetFullPath($Report)
@@ -58,6 +59,7 @@ function Invoke-VisionVerification {
         'Test'      { @('--self-test',(Quote-VisionArgument $Report),"$Cycles",(Quote-VisionArgument $Fixtures)) }
         'Benchmark' { @('--self-test',(Quote-VisionArgument $Report),"$Cycles",(Quote-VisionArgument $Fixtures)) }
         'Soak'      { @('--soak-test',(Quote-VisionArgument $Report),"$Seconds") }
+        'Scale'     { @('--scale-test',(Quote-VisionArgument $Report),"$Rows") }
         'UI'        { @('--ui-test',(Quote-VisionArgument $Report)) }
     }
     $parameters = @{
@@ -70,9 +72,10 @@ function Invoke-VisionVerification {
         throw "$Kind verification produced no report (exit $($process.ExitCode)): $Report"
     }
     $reportText = Get-Content -LiteralPath $Report -Raw -Encoding UTF8
-    if ($Kind -in @('Test','Benchmark')) { $valid = $reportText -match '(?m)^TOTAL PASS=[1-9][0-9]*; FAIL=0\r?$' }
+    if ($Kind -in @('Test','Benchmark','Scale')) { $valid = $reportText -match '(?m)^TOTAL PASS=[1-9][0-9]*; FAIL=0\r?$' }
     else { $valid = $reportText -match '(?m)^PASS ' }
     if ($Kind -eq 'Benchmark') { $valid = $valid -and ($reportText -match '(?m)^BENCH total_s=') -and ($reportText -match "mismatched=0; persisted=$Cycles(?:\r?\n|$)") }
+    if ($Kind -eq 'Scale') { $valid = $valid -and ($reportText -match '(?m)^SCALE rows=') }
     if ($process.ExitCode -ne 0 -or -not $valid -or $reportText -match '(?m)^FAIL ') {
         throw "$Kind verification failed or incomplete (exit $($process.ExitCode)): $Report"
     }

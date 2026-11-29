@@ -13,6 +13,7 @@
   <data name="_spcTitle.Text" xml:space="preserve"><value>選擇量測項目以查看 X-bar / R 管制圖。</value></data>
   <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
   <data name="_export.Text" xml:space="preserve"><value>匯出完整 6 CSV</value></data>
+  <data name="_editSpecificationsButton.Text" xml:space="preserve"><value>規格…</value></data>
   <data name="_status.Text" xml:space="preserve"><value>良率 = OK / (OK + NG)</value></data>
   <data name="_dailyGridCol0.HeaderText" xml:space="preserve"><value>日期</value></data>
   <data name="_dailyGridCol1.HeaderText" xml:space="preserve"><value>總量</value></data>
@@ -67,4 +68,5 @@
   <data name="_capabilityGridCol17.HeaderText" xml:space="preserve"><value>不可用原因</value></data>
   <data name="_capabilityGridCol18.HeaderText" xml:space="preserve"><value>量測條件</value></data>
   <data name="_capabilityGridCol19.HeaderText" xml:space="preserve"><value>Recipe SHA-256</value></data>
+  <data name="_capabilityGridCol20.HeaderText" xml:space="preserve"><value>未分組樣本</value></data>
 </root>

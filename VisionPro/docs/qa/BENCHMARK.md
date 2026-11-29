@@ -21,7 +21,7 @@
 
 初次 `.build/evidence/final-10000-verification.txt` 為 PASS22/FAIL1（循環儲存寫入失敗），保留作失敗證據；修正版另存成功報告。更早 integration-10000.txt 僅歷史基線。**上述皆不可當成 ABI2 PASS。**
 
-## 最新 ABI2 完整回歸（2026-11-29，commit b48fa91e）
+## 前一輪 ABI2 完整回歸（2026-11-29，commit b48fa91e）
 
 同一原始碼版本、同一次工作樹（HEAD `b48fa91e8c37902b796af163349e1a65600a5ef2`，Native DLL SHA-256 前綴 `E654EF02E4C9A399`）。所有報告為新建 timestamp 目錄，未覆寫任何舊證據。
 
@@ -52,12 +52,51 @@
 
 歷史間歇失敗保留：`abi2-full-regression.txt`（13:09，PASS27/FAIL1，`wrong recipe accepted`）根因為 Journal 檔案 rename 遇 Windows 暫時共享鎖未重試，導致 `_faulted` 連鎖回 JournalFault；13:11 加入 `AtomicFileMutation.RetryFileMutation` 修正，之後 `abi2-journal-retry.txt` 及本輪兩次 10k 均 PASS。原失敗報告不刪除、不改標。
 
+## 2026-11-29 續作（HEAD 71e5e15b6b 之後的本機 commit，提交前工作樹）
+
+續作內容：校正綁定 Recipe 與公制換算、SPC 規格 XML 與輸入 UI、稽核僅附加雜湊鏈、全資料根備份/還原/保留清理/自動備份、儲存容量防護、歷史串流分頁、原生圓/線邊緣取樣原語、對話框工作區尺寸策略。自我測試由 29 項增為 37 項。以下全部在同一工作樹依序實際執行，全部 exit 0；數字只記錄實測，不宣稱與前一輪差異的因果。
+
+| 步驟 | 命令 | 證據 | 結果 |
+|---|---|---|---|
+| Build + CTest + 100 循環 | `.\scripts\build.ps1 -Cycles 100` | `dist/build-20261129-191254-438-539e043d/` | PASS：0 warning/0 error；CTest 3/3；TOTAL 37/0；100 persisted、0 mismatch |
+| 短回歸 | `.\scripts\test.ps1 -Cycles 100` | `.build/evidence/test-20261129-191039-793-c75ff8ed/` | PASS 37/0 |
+| UI smoke | `.\scripts\verify-ui.ps1` | `.build/evidence/ui-20261129-191724-721-e9babdf5/` | PASS 183 條、DPI=96、27 張截圖；11 個對話框於 1366×768 工作區完整顯示且截圖含控制項內容 |
+| 10k（framework-dependent） | `.\scripts\benchmark.ps1 -Cycles 10000` | `.build/evidence/benchmark-20261129-191330-438-74f1356a/` | PASS 37/0；10000 persisted、0 mismatch |
+| 百萬筆 Query/Count/Export | `.\scripts\scale-test.ps1 -Rows 1000000` | `.build/evidence/scale-test-20261129-170419-219-6a94ca44/scale-report.txt` | 功能 PASS 18/0；無效能預算；於隔離副本執行（見下） |
+| Publish / installer | `.\scripts\publish.ps1`、`.\scripts\installer.ps1` | — | 續作後未重跑（NOT_RUN） |
+
+`.\scripts\build.ps1` 於本輪之前不存在（舊章節引用的 `build-20261129-140442-124-0a4d0484` 位於前一個 checkout，本機不存在），本輪依 `publish.ps1` 形式新建。`build-lock.json` 的 cmake/ninja pin 改為本機實際的 `4.3.1-msvc1`（VS 2026 內附）與 `1.13.2`，其餘 pin 不變。
+
+| 10k 指標 | 續作（framework-dependent） | 前一輪 ABI2（b48fa91e，參考） |
+|---|---:|---:|
+| TOTAL PASS / FAIL | 37 / 0 | 29 / 0 |
+| 持久化 / 錯配 | 10000 / 0 | 10000 / 0 |
+| 總耗時 s | 168.760 | 448.907 |
+| Mean ms | 16.848 | 44.866 |
+| P95 ms | 37.813 | 77.283 |
+| P99 ms | 45.556 | 126.466 |
+| Max ms | 82.867 | 1699.322 |
+| CPU s | 181.625 | 314.938 |
+| Peak RSS bytes | 130048000 | 103661568 |
+| GC0 / GC1 / GC2 | 202 / 16 / 1 | 1069 / 47 / 6 |
+
+條件同前：64×64 PNG、2 工具、每筆原圖持久化、無疊圖、單一離線程序；runtime 10.0.15，Windows NT 10.0.26200.0 x64，未提供完整硬體配置。續作每 1000 筆 RSS 維持 117.6–123.7 MB。Peak RSS 高於前一輪（約 +25 MB），耗時低於前一輪；兩輪的自我測試項目數、程序緒與 GC 狀態及機器負載皆不同，不得據此宣稱效能改善或退化，也不得外推至實機、高解析度或客戶節拍。
+
+### 百萬筆歷史查詢（§29.4）
+
+`SCALE rows=1000000 generate_s=1920.778 count_ms=735263 query_ms=771043 filter_ms=12362 page_ms=771043 export_ms=789951 cancel_ms=2 log_count_ms=352 log_query_ms=322 log_export_ms=2712 peakWS=101187584 PASS=18; FAIL=0`；匯出 CSV 443,111,611 bytes。
+
+- fixture 由正式編碼批次建立，只含 ERROR/TIMEOUT/NOT_INSPECTED（無影像）；生成約 1921 s、逐筆 Insert 約 45 ms/筆。
+- Count、全量 Query、全量匯出約 0.74–0.79 ms/筆（百萬筆約 12–13 分鐘）；帶時間範圍篩選的 Query 12.4 s；取消 2 ms 內生效；Log 百萬行 Count/Query 約 0.35 s。
+- **沒有明文時間或記憶體預算**：本項只證明功能正確與資源有界，不作效能符合宣稱。UI 歷史分頁成本隨篩選範圍總筆數成長；改善需每日索引（儲存 Layout 升級），列為待決產品決策（KNOWN_ISSUES K05）。
+- 執行位置為隔離副本；合併後的主樹僅以 250 筆例行分頁回歸（HistoryPagingVerification，約 0.9 s）驗證，未重跑百萬筆。
+
 ## 商用效能 gate
 
 | 驗收 | 狀態 |
 |---|---|
-| 8h / 24h soak | NOT_RUN |
-| 百萬筆 Query/Count/Export | NOT_RUN |
+| 8h / 24h soak | NOT_RUN（2026-11-29 續作依指示略過） |
+| 百萬筆 Query/Count/Export | 已量測：功能 PASS 18/0、無預算、待決策（見上節） |
 | 實際相機 Frame Loss / 客戶節拍與精度 | BLOCKED |
 
 SoakVerification 為單程序離線測試，64×64 合成圖交替 OK/NG、保存每次結果、核對序號/RequestId/Runtime/Log write failure；每 30 秒取樣 RSS/private/GDI，輸出 CycleTimes.csv、Mean/P95/P99（histogram 上界）、max、CPU/GC、記錄數及錯配。不可代替實機取像與完整 UI 長跑。
