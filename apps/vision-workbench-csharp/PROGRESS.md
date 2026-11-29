@@ -2,7 +2,7 @@
 
 工作樹為 `D:\Github\opencv-workbench-csharp`，分支為 `codex/vision-workbench-csharp`。v2 基線是 `9ad5df34b8766edea41d95119c58999d7fc50ef1`。OpenCV 來源提交及逐項狀態見 [OPEN_CV_COVERAGE.md](OPEN_CV_COVERAGE.md)。
 
-從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 至 06 分別為 `7c09c0a0ed`、`950f93c154`、`654537f87a`、`30f7cf8396`、`44182f65d9`、`6438799f47`。批次 05 的驗收補強為 `5d37962001`，批次 06 的遮罩修正為 `da04e4aa90`。批次 07 為 `cbece392de`，批次 08 為 `6a0f88d2bb`，批次 09 為 `1fded291ce`。批次 10 提交主旨為 `feat(vision-workbench): 接入結構元素及空核心形態學`。
+從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 至 06 分別為 `7c09c0a0ed`、`950f93c154`、`654537f87a`、`30f7cf8396`、`44182f65d9`、`6438799f47`。批次 05 的驗收補強為 `5d37962001`，批次 06 的遮罩修正為 `da04e4aa90`。批次 07 為 `cbece392de`，批次 08 為 `6a0f88d2bb`，批次 09 為 `1fded291ce`，批次 10 為 `b514abd7b3`。批次 11 提交主旨為 `feat(vision-workbench): 支援 OpenCV 5 布林樣本及形態學`。
 
 ## 批次 01　門檻與形態學
 
@@ -94,6 +94,15 @@
 - **免安裝包**　`dist/20261129-083502-214/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `FD84A4079489065FDEBE65FB69EA3544C0483A334427C84826660BBB1850A7A2`。
 - **盤點**　矩陣 57 列，含 23 列已離線驗證、4 列已實作待驗證、9 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
 
+## 批次 11　OpenCV 5 布林樣本及形態學
+
+- **OpenCV 對照**　同一靜態庫逐項跑八種形態學。侵蝕、膨脹、開、閉回傳布林型別；梯度、頂帽、黑帽與 hit-or-miss 拒絕該來源。[原生探針](.build/evidence/morphology-bool/probe.txt)
+- **入口**　`NativeImage.FromSamples` 可用 `ImageDepth.Boolean` 建立二維布林影像。每樣本使用單一位元組 0 或 1，通道交錯。四種可用的形態學回傳同型矩陣。
+- **Release 與離線驗收**　17 項成品自測通過。逐樣本驗證四種運算、直接膨脹與侵蝕、常數邊界及三通道。非法布林值、樣本個數不符與其餘形態學模式由橋接拒絕。[Release 驗收](dist/20261129-083643-547/verification.txt)
+- **桌面回歸**　同一 ZIP 乾淨解壓後，五組桌面驗收通過。此批新增的布林樣本與運算使用 C# 入口。[桌面報告](.build/evidence/processing-ui-20261129-083653-106/report.txt)
+- **免安裝包**　`dist/20261129-083643-547/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `7A0EBDD335CD03DED45646565FD29D48435437BB5CB4C984E5A5B9763231BBE8`。
+- **盤點**　矩陣 58 列，含 24 列已離線驗證、4 列已實作待驗證、9 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
+
 ## 重跑
 
 ```powershell
@@ -106,8 +115,8 @@ $zip = Get-ChildItem ./dist -Recurse -Filter OpenCV-Vision-Workbench-CSharp-Wind
 
 沒有靜態庫快取時執行 `./build-windows.ps1`。桌面驗收需同一個 Windows 使用者工作階段。相同成品自測可重跑，不需遠端存取、相機或其他設備。`dist` 及 `.build` 內的驗收檔是產物，每個 checkout 以本節命令重新生成。
 
-## 下一批　OpenCV 5 布林形態學
+## 下一批　OpenCV 5 的其他像素深度
 
-- PROC-017 已用同一靜態庫跑八種形態學。布林侵蝕、膨脹、開、閉回傳深度代碼 9，其他四種由原生運算拒絕。[原生探針](.build/evidence/morphology-bool/probe.txt)
-- 將 0／1 布林樣本接入 `NativeImage.FromSamples`，讓四種可用的形態學保留布林深度。核對位元組、型別、多通道及錯誤樣本。
+- CORE-009 用同一靜態庫逐一建立、複製及讀回 15 種公開矩陣深度。每種樣本都使用 2 × 3、三通道及固定原始位元組。[原生探針](.build/evidence/matrix-depths/probe.txt)
+- 將 FP16、BF16、64U、64S、32U 與兩種 FP8 加入現有 C# 原始樣本入口。驗證最大通道、原始位元、尺寸與容量。各影像算法仍依各自支援的型別驗收。
 - 待細分項包含其他影像基礎和繪圖 API、各媒體後端、模型及硬體依賴。完整待辦見覆蓋矩陣。

@@ -86,6 +86,31 @@ internal static class RawMorphologyVerification
             throw new InvalidOperationException("結構元素尺寸、型別或格點樣本不符。");
     }
 
+    /// <summary>核對 OpenCV 5 布林矩陣的樣本格式及四種形態學輸出。</summary>
+    internal static void VerifyBoolean()
+    {
+        byte[] samples = [0, 0, 1, 0, 0];
+        using var image = NativeImage.FromSamples(samples, 5, 1, ImageDepth.Boolean, 1);
+        if (image.Layout != new ImageSampleLayout(5, 1, 9, 1, 1)
+            || !image.CopySamples().AsSpan().SequenceEqual(samples))
+            throw new InvalidOperationException("布林來源的位元組、尺寸或深度不符。");
+        using var kernel = NativeVision.CreateMorphologyKernel(MorphologyShape.Rectangle, new Size(3, 1));
+        byte[] off = new byte[5];
+        byte[][] expected = [off, [0, 1, 1, 1, 0], off, samples];
+        for (int mode = 0; mode < expected.Length; mode++)
+            Expect(image, NativeVision.MorphologyRaw(image, (MorphologyMode)mode, kernel), expected[mode]);
+        Expect(image, NativeVision.ErodeRaw(image, kernel), off);
+        Expect(image, NativeVision.DilateRaw(image), expected[(int)MorphologyMode.Dilate]);
+        Expect<byte>(image, NativeVision.DilateRaw(image, kernel, borderValue: (1, 0, 0, 0)), [1, 1, 1, 1, 1]);
+        using var channels = NativeImage.FromSamples([0, 1, 0, 1, 0, 0, 0, 0, 0], 3, 1, ImageDepth.Boolean, 3);
+        Expect<byte>(channels, NativeVision.DilateRaw(channels, kernel), [1, 1, 0, 1, 1, 0, 1, 0, 0]);
+
+        foreach (var mode in new[] { MorphologyMode.Gradient, MorphologyMode.TopHat, MorphologyMode.BlackHat, MorphologyMode.HitMiss })
+            Reject(() => NativeVision.MorphologyRaw(image, mode, kernel));
+        Reject(() => NativeImage.FromSamples([0, 255], 2, 1, ImageDepth.Boolean, 1));
+        Reject(() => NativeImage.FromSamples([0, 1], 3, 1, ImageDepth.Boolean, 1));
+    }
+
     /// <summary>以方向性的稀疏核心顯示各邊界延拓差異，並核對浮點及多通道結果。</summary>
     private static void VerifyBorders()
     {

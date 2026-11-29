@@ -119,3 +119,5 @@ byte[] samples = output.CopySamples();
 `MorphologyRaw` 省略核心時使用內建 3 × 3 矩形，並套用傳入的錨點。用 `ErodeRaw` 或 `DilateRaw` 直接呼叫原生侵蝕或膨脹時，省略核心會觸發 OpenCV 的置中預設。要使用非中心錨點執行這兩個直接呼叫，請一併傳入核心。
 
 使用 `MorphologyMode.HitMiss` 時，來源須是 8 位元灰階且樣本為 0 或 255。核心可用 8S 或 32S，分別以 1、−1 和 0 指定必須亮、必須暗和忽略的位置。只標記亮點或忽略位置時也可用 8U 核心。
+
+`NativeImage.FromSamples(bytes, width, height, ImageDepth.Boolean, channels)` 可建立 OpenCV 5 的布林矩陣。每個樣本用一個位元組，0 表示假，1 表示真。布林影像可做侵蝕、膨脹、開與閉，回傳的樣本仍為 0 或 1。核心依然使用 8U。處理 0／255 的 hit-or-miss 請使用 `ImageDepth.UInt8`。

@@ -35,7 +35,7 @@ internal readonly record struct PngEncodingOptions(int? Compression = null,
     PngStrategy? Strategy = null, PngFilter? Filter = null, int? ZlibBufferSize = null, bool Bilevel = false);
 
 /// <summary>對應工作台可從交錯位元組直接建立的 OpenCV 矩陣深度。</summary>
-internal enum ImageDepth { UInt8, Int8, UInt16, Int16, Int32, Float32, Float64 }
+internal enum ImageDepth { UInt8, Int8, UInt16, Int16, Int32, Float32, Float64, Boolean = 9 }
 
 /// <summary>對應固定、自動和遮罩門檻共用的五種輸出模式。</summary>
 internal enum ThresholdMode { Binary, BinaryInverse, Truncate, ToZero, ToZeroInverse }
@@ -103,7 +103,7 @@ internal sealed class NativeImage : SafeHandle
         }
     }
 
-    /// <summary>複製 Windows x64 小端序、無列填補的交錯樣本。色彩影像以 BGR 或 BGRA 排列。</summary>
+    /// <summary>複製 Windows x64 小端序交錯樣本。布林樣本為單一位元組的 0 或 1，彩色以 BGR 或 BGRA 排列。</summary>
     internal static NativeImage FromSamples(byte[] samples, int width, int height, ImageDepth depth, int channels)
     {
         ArgumentNullException.ThrowIfNull(samples);

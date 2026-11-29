@@ -219,13 +219,15 @@ VW_API int vw_image_from_samples(const unsigned char* samples, int length, int w
             throw std::invalid_argument("影像輸出參數不可為空。");
         *output = nullptr;
         if (!samples || length <= 0 || width <= 0 || height <= 0 || channels < 1 || channels > CV_CN_MAX
-            || depth < CV_8U || depth > CV_64F)
+            || depth < CV_8U || (depth > CV_64F && depth != CV_Bool))
             throw std::invalid_argument("樣本資料、矩陣尺寸或型別不正確。");
         const int type = CV_MAKETYPE(depth, channels);
         const auto row_bytes = static_cast<size_t>(width) * CV_ELEM_SIZE(type);
         const auto bytes = static_cast<size_t>(length);
         if (bytes / row_bytes != static_cast<size_t>(height) || bytes % row_bytes != 0)
             throw std::invalid_argument("樣本緩衝區長度須符合矩陣的完整尺寸。");
+        if (depth == CV_Bool && std::any_of(samples, samples + bytes, [](unsigned char sample) { return sample > 1; }))
+            throw std::invalid_argument("布林樣本須為 0 或 1。");
         auto image = std::make_unique<cv::Mat>(height, width, type);
         std::memcpy(image->data, samples, bytes);
         *output = image.release();
@@ -337,8 +339,10 @@ static int morphology_raw(const void* input, const void* kernel_input, int mode,
         const int depth = source.depth();
         const int border_mode = border & ~cv::BORDER_ISOLATED;
         if (mode < cv::MORPH_ERODE || mode > (direct ? cv::MORPH_DILATE : cv::MORPH_HITMISS)
-            || (depth != CV_8U && depth != CV_16U && depth != CV_16S && depth != CV_32F && depth != CV_64F))
+            || (depth != CV_8U && depth != CV_16U && depth != CV_16S && depth != CV_32F && depth != CV_64F && depth != CV_Bool))
             throw std::invalid_argument("形態學模式或來源深度不支援。");
+        if (depth == CV_Bool && mode > cv::MORPH_CLOSE)
+            throw std::invalid_argument("布林形態學支援侵蝕、膨脹、開與閉。");
         if (x < -1 || x >= size.width || y < -1 || y >= size.height || iterations < 0)
             throw std::invalid_argument("形態學錨點超出核心範圍，或重複次數為負值。");
         if (border_mode != cv::BORDER_CONSTANT && border_mode != cv::BORDER_REPLICATE
