@@ -175,7 +175,8 @@ internal sealed class Runtime
                     {
                         native = ToolExecutor.Execute(candidate, reference, tool, render, copy.Calibration);
                         CheckBoundary();
-                        var stepStatus = native.Passed ? InspectionStatus.OK : InspectionStatus.NG;
+                        var stepStatus = native.StatusOverride ??
+                            (native.Passed ? InspectionStatus.OK : InspectionStatus.NG);
                         tools.Add(new(tool.Id, tool.Name, stepStatus, stepTimer.Elapsed.TotalMilliseconds,
                             native.Note, native.Findings) { Measurements = native.Measurements, Codes = native.Codes });
                         log.Information("工具 {Tool} 判定 {Status}，耗時 {ElapsedMs:F3} ms，缺陷 {Count}",
@@ -187,6 +188,11 @@ internal sealed class Runtime
                             overlay = native.Overlay;
                             overlayName = tool.Name;
                             native = native with { Overlay = null };
+                        }
+                        if (stepStatus == InspectionStatus.ERROR)
+                        {
+                            status = InspectionStatus.ERROR;
+                            break;
                         }
                         if (stepStatus == InspectionStatus.NG) status = InspectionStatus.NG;
                     }
@@ -201,7 +207,8 @@ internal sealed class Runtime
                 }
                 CheckBoundary();
                 detail = status == InspectionStatus.OK ? "所有啟用工具均符合允收規則。" :
-                    "未通過：" + string.Join("、", tools.Where(t => t.Status == InspectionStatus.NG).Select(t => t.Name));
+                    "未通過：" + string.Join("、", tools.Where(t =>
+                        t.Status is InspectionStatus.NG or InspectionStatus.ERROR).Select(t => t.Name));
                 if (overlay is not null)
                 {
                     detail += $" 疊圖：{overlayName}。";

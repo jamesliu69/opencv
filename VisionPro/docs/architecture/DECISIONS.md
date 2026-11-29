@@ -21,6 +21,7 @@
 | ADR-015 | 儲存容量 fail-closed | 低於不足門檻不取像並回 ERROR，取像後不足不採計 OK；等級變化寫 Alarm。預警 5 GiB／不足 1 GiB 為開發預設，待產品確認 |
 | ADR-016 | 稽核為僅附加雜湊鏈檔 | `Users.xml` version 2 只存帳號與鏈結頭；`Users.audit.log` 每行以 SHA-256 連結前一行，附加成本不隨筆數成長；完整性檢查可偵測竄改與截斷，不宣稱絕對不可竄改。DACL 僅 SYSTEM 與 Administrators 完全控制，其餘唯讀加附加 |
 | ADR-017 | SPC 規格為工程師輸入的 XML | 每 Recipe 一份 `Config/Specifications/<recipeId>.xml`；子組方式由工程師明確指定，不自動猜測；缺上下限或未確認條件時 Cpk 標為不可用並附原因 |
+| ADR-018 | 每工具多 ROI 採 AND 語意、單一 ROI 位元組不變 | 每個 ROI 個別套用工具限制、全部通過才 OK；多 ROI 才寫 SchemaVersion 2 `<Regions>`，單一 ROI 配方 XML 與 hash 不變；Caliper 與 TemplateLocation 本版拒絕多 ROI；量測名稱僅在多 ROI 時加 `[ROI n]` 後綴；原生層不改，Findings 與疊圖一律全影像座標 |
 
 校正決策：棋盤校正保存不可變 XML 版本，可附公制尺度與夾具原點，由 Recipe 以版本參照綁定（ADR-013）。安裝器專用 Program Files 路徑，保留 ProgramData；僅允許已驗證 DEVELOPMENT 包，商用 Inno 授權待確認。
 

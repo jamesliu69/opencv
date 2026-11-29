@@ -132,6 +132,7 @@ internal static class Verification
             finally { File.WriteAllBytes(tampered, original); }
         });
         Check("Recipe XML 完整驗證", () => RecipeXmlVerification.Run(root, okBytes, Path.Combine(AppContext.BaseDirectory, "recipe-schema.xsd")));
+        Check("多 ROI 配方與執行", () => MultiRoiVerification.Run(root, fixtures));
         Check("影像來源 ABI 2、有限重播、識別與取消", () => Require(ImageSourceVerification.Run() == 0, "取像來源測試失敗"));
         Check("Runtime 影像識別、重播、逾時及 CSV/XML 完整往返", () => FrameRuntimeVerification.Run(root));
         Check("儲存容量：空間不足不取像、不回報 OK、等級變化警示", () => StorageSpaceVerification.Run(root));

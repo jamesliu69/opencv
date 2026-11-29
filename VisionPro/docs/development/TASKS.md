@@ -23,6 +23,6 @@ PASS 限特定版本及證據；PENDING＝原始碼或驗收待完成，NOT_RUN�
 | T17 | Inno Setup 開發安裝器 | PASS 編譯（首次完整產品 payload；`dist/installer/installer-development-20261129-142437-964-582385c8`；39.8 MB；NotSigned）；實際安裝/升級/卸載/乾淨 Windows NOT_RUN |
 | T18 | Inno 商用授權、正式簽章、SBOM/商標審查 | SBOM 產出 PASS（CycloneDX 1.5）；商用授權 BLOCKED（Non-commercial use only）；簽章/商標審查 PENDING |
 | T19 | 乾淨 Windows、24h、客戶操作及 Git 私有隔離 | NOT_RUN；ABI 2 工作已提交為本機 commit b48fa91e，私有隔離由主代理確認 |
-| T20 | 進階幾何、OCR、AI、硬體 Adapter | PENDING／實機 BLOCKED；本輪完成原生圓/線邊緣取樣與擬合原語（GeometryPrimitiveVerification PASS，尚未整合為 Recipe 工具）；多 ROI、Geometry 工具、OCR、AI、硬體 Adapter PENDING |
+| T20 | 進階幾何、OCR、AI、硬體 Adapter | PENDING／實機 BLOCKED；本輪完成原生圓/線邊緣取樣與擬合原語（GeometryPrimitiveVerification PASS，尚未整合為 Recipe 工具）；每工具多 ROI 已完成（MultiRoiVerification PASS；`.build/evidence/integrate-A`，self-test 38/0）；Geometry 工具、OCR、AI、硬體 Adapter PENDING |
 
 原始報告與數據見 [BENCHMARK](../qa/BENCHMARK.md)。最新證據由主代理追加；禁止將歷史 PASS 轉填新 ABI。

@@ -1,6 +1,6 @@
 # 開發進度（2026-11-29）
 
-目前原始碼為 ABI 2（僅新增原生匯出，`nativeAbi` 維持 2）。2026-11-29 續作已完成並整合：Recipe 綁定校正版本（發布/載入 fail-closed、金樣本與候選皆去畸變、失效回 ERROR）、公制尺度與夾具原點（mm 與 px 並陳、非有限換算回 ERROR、合理邊界為工程預設待確認）、SPC 規格 XML 與主從式輸入 UI（上下限、量測條件、三確認旗標、子組由工程師指定）、稽核僅附加雜湊鏈 `Users.audit.log`（完整性驗證、DACL、v1→v2 遷移、管理員壓縮）、全資料根 ZIP 備份/清單驗證/新目錄還原/受控保留清理/每日自動備份、儲存容量不足不取像且不回報 OK、歷史串流分頁與匯出取消、原生放射/線帶邊緣取樣與圓/線擬合原語（尚未整合為 Recipe 工具）、對話框依工作區尺寸縮放。Native/Imaging 既有實際影像 layout/metadata、有限檔案重播；Runtime 單工件/工件邊界 pause；ModbusLoopbackServer/Client 限定 localhost 協議與序號交握、持久化 journal。未接實際相機/PLC/MES。
+目前原始碼為 ABI 2（僅新增原生匯出，`nativeAbi` 維持 2）。2026-11-29 續作已完成並整合：Recipe 綁定校正版本（發布/載入 fail-closed、金樣本與候選皆去畸變、失效回 ERROR）、公制尺度與夾具原點（mm 與 px 並陳、非有限換算回 ERROR、合理邊界為工程預設待確認）、SPC 規格 XML 與主從式輸入 UI（上下限、量測條件、三確認旗標、子組由工程師指定）、稽核僅附加雜湊鏈 `Users.audit.log`（完整性驗證、DACL、v1→v2 遷移、管理員壓縮）、全資料根 ZIP 備份/清單驗證/新目錄還原/受控保留清理/每日自動備份、儲存容量不足不取像且不回報 OK、歷史串流分頁與匯出取消、原生放射/線帶邊緣取樣與圓/線擬合原語（尚未整合為 Recipe 工具）、每工具多 ROI（亮度/暗點/金樣本差異/影像品質/QR，AND 語意，單一 ROI 配方 XML 不變；Caliper 與模板定位不支援）、對話框依工作區尺寸縮放並以工作區為放大上限。Native/Imaging 既有實際影像 layout/metadata、有限檔案重播；Runtime 單工件/工件邊界 pause；ModbusLoopbackServer/Client 限定 localhost 協議與序號交握、持久化 journal。未接實際相機/PLC/MES。
 
 Recipe XML/XSD、不可變發布、檔案交易/日 CSV、原圖與疊圖、SHA-256、pending recovery、結果 ZIP 備份/新目錄還原、品質統計/CSV、Serilog TXT 與 LogViewer、本機權限/稽核、離線授權、固定 Designer 表單均有原始碼。本版不刪除任何檢測紀錄資料（僅裁切逾期 OK/NG 影像並在 Manifest 標記 pruned）；整筆紀錄到期刪除為待決產品決策。
 
@@ -14,6 +14,7 @@ Recipe XML/XSD、不可變發布、檔案交易/日 CSV、原圖與疊圖、SHA-
 - `.\scripts\verify-ui.ps1` → `.build/evidence/ui-20261129-191724-721-e9babdf5`：183 PASS、DPI=96、27 張截圖
 - `.\scripts\benchmark.ps1 -Cycles 10000` → `.build/evidence/benchmark-20261129-191330-438-74f1356a`：37/0、10000 persisted、0 mismatch、168.8 s
 - `.\scripts\scale-test.ps1 -Rows 1000000` → `.build/evidence/scale-test-20261129-170419-219-6a94ca44/scale-report.txt`：功能 18/0（隔離副本；無預算）
+- 每工具多 ROI 與對話框放大上限加入後：`.\scripts\test.ps1 -Cycles 100` → `.build/evidence/test-20261129-202735-737-360bda57`：38/0；`.\scripts\verify-ui.ps1` → `.build/evidence/ui-20261129-202808-149-a397d023`：206 PASS、DPI=96
 - publish、installer：續作後未重跑（NOT_RUN）
 
 `scripts/build.ps1` 為本輪新建（之前文件引用的腳本從未存在）；上層 `.gitignore` 的 `build*` 會忽略它，提交須 `git add -f scripts/build.ps1`。

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
   <xs:annotation>
-    <xs:documentation>VisionPro recipe XML v1. SHA-256 covers the canonical UTF-8 Payload element, without an XML declaration, with fixed element order and no indentation. GoldenSample contains the original encoded image bytes as Base64. Application validation additionally enforces per-kind parameters, relationships, finite values, unique IDs and production readiness.</xs:documentation>
+    <xs:documentation>VisionPro recipe XML v1/v2. SHA-256 covers the canonical UTF-8 Payload element, without an XML declaration, with fixed element order and no indentation. Schema v1 retains Region; schema v2 uses Regions for a tool with multiple ROIs. GoldenSample contains the original encoded image bytes as Base64. Application validation additionally enforces per-kind parameters, ROI limits, relationships, finite values, unique IDs and production readiness.</xs:documentation>
   </xs:annotation>
   <xs:simpleType name="Guid">
     <xs:restriction base="xs:string">
@@ -47,6 +47,12 @@
     <xs:restriction base="xs:string">
       <xs:enumeration value="Rising"/>
       <xs:enumeration value="Falling"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="RecipeSchemaVersion">
+    <xs:restriction base="xs:int">
+      <xs:enumeration value="1"/>
+      <xs:enumeration value="2"/>
     </xs:restriction>
   </xs:simpleType>
   <xs:simpleType name="KernelSize">
@@ -190,6 +196,11 @@
       <xs:element name="Height" type="PositiveInt"/>
     </xs:sequence>
   </xs:complexType>
+  <xs:complexType name="Regions">
+    <xs:sequence>
+      <xs:element name="Region" type="Roi" minOccurs="2" maxOccurs="64"/>
+    </xs:sequence>
+  </xs:complexType>
   <xs:complexType name="Quality">
     <xs:sequence>
       <xs:element name="BitDepth" type="BitDepth"/>
@@ -229,7 +240,10 @@
       <xs:element name="Name" type="ToolName"/>
       <xs:element name="Kind" type="ToolKind"/>
       <xs:element name="Enabled" type="xs:boolean"/>
-      <xs:element name="Region" type="Roi" minOccurs="0"/>
+      <xs:choice minOccurs="0">
+        <xs:element name="Region" type="Roi"/>
+        <xs:element name="Regions" type="Regions"/>
+      </xs:choice>
       <xs:element name="Threshold" type="Threshold"/>
       <xs:element name="MinArea" type="PositiveInt"/>
       <xs:element name="MinCount" type="NonNegativeInt"/>
@@ -272,7 +286,7 @@
       <xs:element name="Recipe" type="Recipe"/>
       <xs:element name="GoldenSample" type="GoldenSample" minOccurs="0"/>
     </xs:sequence>
-    <xs:attribute name="schemaVersion" type="xs:int" use="required" fixed="1"/>
+    <xs:attribute name="schemaVersion" type="RecipeSchemaVersion" use="required"/>
   </xs:complexType>
   <xs:complexType name="Envelope">
     <xs:sequence>

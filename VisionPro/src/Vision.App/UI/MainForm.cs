@@ -38,6 +38,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private Recipe _recipe = NewRecipe();
     private readonly List<InspectionTool> _tools = [];
+    /// <summary>標記工程畫布目前呈現的工具，供切換工具時重設 ROI 選取索引。</summary>
+    private Guid? _canvasToolId;
     private byte[]? _golden;
     private string? _previewSource;
     /// <summary>校正綁定下拉選單各項目對應的校正參照；索引 0 固定為「無」。</summary>
@@ -89,7 +91,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _calibrationReference.SelectedIndex = 0;
         _calibrationReference.SelectedIndexChanged += (_, _) => CalibrationBindingChanged();
         _calibrationReference.DropDown += (_, _) => Safe(() => RefreshCalibrationBindings(SelectedCalibration()));
-        _engineImage.RegionDrawn += region => SetSelectedRegion(region);
+        _engineImage.RegionDrawn += (roiIndex, region) => SetSelectedRegion(roiIndex, region);
         _toolGrid.SelectionChanged += (_, _) => ShowSelectedRegion();
         _toolGrid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) Safe(EditTool); };
         _previewStop.Click += (_, _) => _job?.Cancel();
@@ -601,8 +603,13 @@ internal sealed partial class MainForm : Form, IMessageFilter
         if (CanReplaceDraft()) LoadRecipe(NewRecipe(), null);
     }
 
+    /// <summary>執行只建立單一 ROI 的快速設定精靈，並先明確告知多 ROI 不會轉入新配方。</summary>
     private void RunWizard()
     {
+        if (_tools.Any(tool => tool.Regions is { Count: > 1 }) &&
+            MessageBox.Show(this, "快速設定精靈僅建立單一 ROI；目前多 ROI 工具不會轉入精靈建立的新配方。是否繼續？",
+                "快速設定", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            return;
         if (!CanReplaceDraft()) return;
         var calibrationReference = SelectedCalibration();
         using var wizard = new QuickSetupWizard(ResolveCalibration(calibrationReference));
@@ -742,13 +749,15 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private int SelectedToolIndex() => _toolGrid.CurrentRow?.Index ?? -1;
 
+    /// <summary>更新工具清單，並以 ROI 數量或座標摘要呈現工具檢區。</summary>
     private void RefreshToolGrid(int selection = -1)
     {
         _toolGrid.Rows.Clear();
         for (int i = 0; i < _tools.Count; i++)
         {
             var tool = _tools[i];
-            var roi = tool.Region is { } r ? $"{r.X},{r.Y} / {r.Width}×{r.Height}" : "全圖";
+            var roi = tool.Regions is { Count: > 1 } regions ? $"{regions.Count} 個 ROI" :
+                tool.Region is { } r ? $"{r.X},{r.Y} / {r.Width}×{r.Height}" : "全圖";
             _toolGrid.Rows.Add(i + 1, tool.Name, ToolEditor.DisplayKind(tool.Kind), tool.Enabled ? "是" : "否", roi);
         }
         if (_tools.Count > 0)
@@ -759,37 +768,58 @@ internal sealed partial class MainForm : Form, IMessageFilter
         ShowSelectedRegion();
     }
 
+    /// <summary>將所選工具的完整 ROI 清單與目前索引同步至工程畫布。</summary>
     private void ShowSelectedRegion()
     {
         var index = SelectedToolIndex();
-        _engineImage.InspectionRegion = index >= 0 && index < _tools.Count ? _tools[index].Region : null;
+        if (index >= 0 && index < _tools.Count)
+        {
+            var tool = _tools[index];
+            if (_canvasToolId != tool.Id)
+            {
+                _canvasToolId = tool.Id;
+                _engineImage.SelectedRegionIndex = 0;
+            }
+            _engineImage.InspectionRegions = tool.Regions ??
+                (tool.Region is { } region ? [region] : []);
+        }
+        else
+        {
+            _canvasToolId = null;
+            _engineImage.InspectionRegions = [];
+        }
         _engineImage.EditRegion = _session?.Role is SecurityRole.Administrator or SecurityRole.Engineer &&
             _job is null && index >= 0 && index < _tools.Count;
     }
 
+    /// <summary>建立工具並載入其 ROI 清單編輯器。</summary>
     private void AddTool()
     {
         var tool = new InspectionTool(Guid.NewGuid(), $"工具 {_tools.Count + 1}", ToolKind.Bright,
             true, null, 128, 5, 0, 0, -1, AlignmentMode.Fixed, Morphology.None, 3);
-        using var dialog = new ToolEditor(tool);
+        using var dialog = new ToolEditor(tool, _engineImage.SelectedRegionIndex);
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         Require(SecurityPermission.EditRecipes);
         _tools.Add(dialog.Value);
         RefreshToolGrid(_tools.Count - 1);
+        _engineImage.SelectedRegionIndex = Math.Max(0, dialog.SelectedRegionIndex);
         MarkDirty();
     }
 
+    /// <summary>以固定控件編輯所選工具，並保留對話框中的 ROI 選取索引。</summary>
     private void EditTool()
     {
         if (_job is not null) return;
         Require(SecurityPermission.EditRecipes);
         int index = SelectedToolIndex();
         if (index < 0 || index >= _tools.Count) return;
-        using var dialog = new ToolEditor(_tools[index]);
+        using var dialog = new ToolEditor(_tools[index], _engineImage.SelectedRegionIndex);
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         Require(SecurityPermission.EditRecipes);
         _tools[index] = dialog.Value;
+        int selectedRegion = dialog.SelectedRegionIndex;
         RefreshToolGrid(index);
+        _engineImage.SelectedRegionIndex = Math.Max(0, selectedRegion);
         MarkDirty();
     }
 
@@ -812,14 +842,39 @@ internal sealed partial class MainForm : Form, IMessageFilter
         MarkDirty();
     }
 
+    /// <summary>將工具範圍切換為全圖，清除原有單 ROI 或多 ROI 清單。</summary>
     private void SetSelectedRegion(Roi? region)
     {
         if (_job is not null) return;
         if (!_license.Allows(LicenseFeature.EditRecipes) || !_security.IsAuthorized(_session, SecurityPermission.EditRecipes, touch: true)) return;
         int index = SelectedToolIndex();
         if (index < 0 || index >= _tools.Count) return;
-        _tools[index] = _tools[index] with { Region = region };
+        _tools[index] = _tools[index] with { Region = region, Regions = null };
         RefreshToolGrid(index);
+        MarkDirty();
+    }
+
+    /// <summary>依畫布回報索引新增或取代單一 ROI，並維持首項 Region 相容欄位。</summary>
+    private void SetSelectedRegion(int roiIndex, Roi region)
+    {
+        if (_job is not null) return;
+        if (!_license.Allows(LicenseFeature.EditRecipes) ||
+            !_security.IsAuthorized(_session, SecurityPermission.EditRecipes, touch: true)) return;
+        int toolIndex = SelectedToolIndex();
+        if (toolIndex < 0 || toolIndex >= _tools.Count || roiIndex < 0 || roiIndex > 63) return;
+        var tool = _tools[toolIndex];
+        Roi[] regions = tool.Regions?.ToArray() ??
+            (tool.Region is { } first ? [first] : []);
+        if (roiIndex > regions.Length || (roiIndex == regions.Length && regions.Length == 64)) return;
+        if (roiIndex == regions.Length) regions = [.. regions, region];
+        else regions[roiIndex] = region;
+        _tools[toolIndex] = tool with
+        {
+            Region = regions[0],
+            Regions = regions.Length > 1 ? regions : null
+        };
+        RefreshToolGrid(toolIndex);
+        _engineImage.SelectedRegionIndex = roiIndex;
         MarkDirty();
     }
 

@@ -33,7 +33,7 @@ flowchart TD
 | UI/ | 固定 Designer Form、ImageCanvas 自訂繪製；工程、離線生產、History、品質報告與 SPC 規格、資料維護、Log、帳號、校正、TCP/Modbus 模擬 |
 | Recipe/ | XML 編碼、草稿、不可變發布、雜湊驗證、匯入匯出、還原草稿 |
 | Runtime/ | 單工件狀態門控、pause/resume 工件邊界、取消與逾時、Frame correlation、持久化、Faulted/Recovering；並非多工件 Queue |
-| Tools/ | ToolExecutor 共用執行、SampleTrainer 規則式門檻搜尋與獨立驗證 |
+| Tools/ | ToolExecutor 共用執行（多 ROI 逐區執行後彙總為單一結果，AND 語意；Findings 與疊圖為全影像座標）、SampleTrainer 規則式門檻搜尋與獨立驗證（經同一 ToolExecutor 路徑） |
 | Imaging/ + Native/ | C ABI v2、原生 OpenCV、P/Invoke/SafeHandle、實際解碼 metadata、有限 file/folder replay、原圖 snapshot；顯示與演算法分離 |
 | Calibration/ | 棋盤角點/內參求解、不可變 XML 版本（可附公制尺度與夾具原點）、RMS/有效期、同尺寸 8-bit 去畸變；Recipe 以版本參照綁定，Runtime 對金樣本與候選先去畸變（CalibrationBinding） |
 | Storage/ | 檔案提交、索引、篩選、健康檢查、CSV/ZIP、Serilog；資料維護（全資料根 ZIP 備份/驗證/新目錄還原、每日自動備份排程、滾動 Log 清理）與結果影像裁切（Manifest `pruned`） |

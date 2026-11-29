@@ -135,6 +135,14 @@ internal sealed partial class MainForm
             DialogSizing.WorkingAreaOverride = workArea;
             using var wizard = new QuickSetupWizard();
             using var editor = new ToolEditor(tool);
+            var firstRegion = new Roi(5, 6, 18, 20);
+            var secondRegion = new Roi(27, 29, 16, 17);
+            using var singleRegionEditor = new ToolEditor(tool with { Region = firstRegion });
+            form._engineImage.InspectionRegions = [firstRegion, secondRegion];
+            form._engineImage.SelectedRegionIndex = 1;
+            using var multiRoiEditor = new ToolEditor(tool with
+                { Region = firstRegion, Regions = [firstRegion, secondRegion] },
+                form._engineImage.SelectedRegionIndex);
             using var credentials = new VisionPro.UI.CredentialDialog("UI test", "isolated", true, true);
             using var users = new VisionPro.UI.UserManagementDialog(security, session);
             using var logs = new VisionPro.UI.LogViewer(root, _ => true);
@@ -164,11 +172,102 @@ internal sealed partial class MainForm
                 RequireCheck(dialog.Controls.Count > 0, dialog.GetType().Name + " 初始化");
                 RequireCheck(dialog.Width <= workArea.Width && dialog.Height <= workArea.Height,
                     dialog.GetType().Name + " 於 1366x768 工作區可完整顯示");
+                RequireCheck(dialog.MaximumSize == workArea.Size, dialog.GetType().Name + " 不可放大超過工作區");
                 Snapshot(dialog, dialog.GetType().Name);
             }
+            var pendingControls = new Queue<Control>(multiRoiEditor.Controls.Cast<Control>());
+            ListBox? regionList = null;
+            NumericUpDown? regionX = null, regionY = null, regionWidth = null, regionHeight = null;
+            Button? addRegion = null;
+            Button? removeRegion = null;
+            Button? moveRegionUp = null;
+            Button? moveRegionDown = null;
+            FlowLayoutPanel? regionActions = null;
+            ComboBox? kindList = null;
+            while (pendingControls.TryDequeue(out var control))
+            {
+                if (control.Name == "_regionList") regionList = control as ListBox;
+                if (control.Name == "_x") regionX = control as NumericUpDown;
+                if (control.Name == "_y") regionY = control as NumericUpDown;
+                if (control.Name == "_width") regionWidth = control as NumericUpDown;
+                if (control.Name == "_height") regionHeight = control as NumericUpDown;
+                if (control.Name == "_addRegionButton") addRegion = control as Button;
+                if (control.Name == "_removeRegionButton") removeRegion = control as Button;
+                if (control.Name == "_moveRegionUpButton") moveRegionUp = control as Button;
+                if (control.Name == "_moveRegionDownButton") moveRegionDown = control as Button;
+                if (control.Name == "_regionActions") regionActions = control as FlowLayoutPanel;
+                if (control.Name == "_kind") kindList = control as ComboBox;
+                foreach (Control child in control.Controls) pendingControls.Enqueue(child);
+            }
+            RequireCheck(regionList is { Items.Count: 2, SelectedIndex: 1 } && regionX is not null &&
+                regionX.Value == secondRegion.X && addRegion is not null && removeRegion is not null &&
+                moveRegionUp is not null && moveRegionDown is not null && kindList is not null &&
+                regionY is not null && regionWidth is not null && regionHeight is not null &&
+                regionActions is not null && regionList.AccessibleName == "ROI 清單（最多 64）" &&
+                regionX.AccessibleName == "ROI X (px)" && regionY.AccessibleName == "ROI Y (px)" &&
+                regionWidth.AccessibleName == "ROI 寬 (px)" && regionHeight.AccessibleName == "ROI 高 (px)" &&
+                regionList.TabIndex < regionX.TabIndex && regionX.TabIndex < regionY.TabIndex &&
+                regionY.TabIndex < regionWidth.TabIndex && regionWidth.TabIndex < regionHeight.TabIndex &&
+                regionHeight.TabIndex < regionActions.TabIndex &&
+                addRegion.TabIndex < removeRegion.TabIndex && removeRegion.TabIndex < moveRegionUp.TabIndex &&
+                moveRegionUp.TabIndex < moveRegionDown.TabIndex,
+                "ToolEditor 多 ROI 清單、像素單位、無障礙名稱及 Tab 順序");
+            var singleControls = new Queue<Control>(singleRegionEditor.Controls.Cast<Control>());
+            ListBox? singleRegionList = null;
+            Button? singleAddRegion = null;
+            ComboBox? singleKindList = null;
+            while (singleControls.TryDequeue(out var control))
+            {
+                if (control.Name == "_regionList") singleRegionList = control as ListBox;
+                if (control.Name == "_addRegionButton") singleAddRegion = control as Button;
+                if (control.Name == "_kind") singleKindList = control as ComboBox;
+                foreach (Control child in control.Controls) singleControls.Enqueue(child);
+            }
+            RequireCheck(singleRegionList is { Items.Count: 1 } && singleAddRegion?.Enabled == true &&
+                singleKindList is not null, "ToolEditor Bright 單 ROI 可新增");
+            var verifiedSingleRegionList = singleRegionList!;
+            var verifiedSingleAddRegion = singleAddRegion!;
+            var verifiedSingleKindList = singleKindList!;
+            verifiedSingleKindList.SelectedItem = ToolKind.Caliper;
+            RequireCheck(!verifiedSingleAddRegion.Enabled && verifiedSingleRegionList.Items.Count == 1,
+                "ToolEditor Caliper 停用新增並保留單一 ROI");
+            verifiedSingleKindList.SelectedItem = ToolKind.Bright;
+            RequireCheck(verifiedSingleAddRegion.Enabled && verifiedSingleRegionList.Items.Count == 1,
+                "ToolEditor 切回 Bright 復原新增狀態");
+            multiRoiEditor.StartPosition = FormStartPosition.Manual;
+            multiRoiEditor.Location = new Point(SystemInformation.VirtualScreen.Right + 64,
+                SystemInformation.VirtualScreen.Top);
+            multiRoiEditor.Show();
+            Application.DoEvents();
+            regionList!.SelectedIndex = 1;
+            RequireCheck(regionX!.Value == secondRegion.X, "ToolEditor 選取 ROI 時座標欄位同步");
+            regionList.SelectedIndex = 0;
+            moveRegionDown!.PerformClick();
+            RequireCheck(regionList.SelectedIndex == 1 && regionX.Value == firstRegion.X,
+                "ToolEditor 下移 ROI 並同步座標");
+            addRegion!.PerformClick();
+            RequireCheck(regionList.Items.Count == 3 && regionList.SelectedIndex == 2,
+                "ToolEditor 新增 ROI 並選取新增項目");
+            removeRegion!.PerformClick();
+            RequireCheck(regionList.Items.Count == 2 && regionList.SelectedIndex == 1,
+                "ToolEditor 刪除 ROI 並選取相鄰項目");
+            Snapshot(multiRoiEditor, "ToolEditor-multi-roi-selected-2");
+            multiRoiEditor.Hide();
             var (columnsWidth, visibleWidth) = maintenance.SelectRetentionTabForVerification();
             RequireCheck(columnsWidth <= visibleWidth, "MaintenanceDialog 清理清單欄寬不超出可視寬度");
             Snapshot(maintenance, "MaintenanceDialog-cleanup");
+            // 上限必須同時約束尺寸與最小尺寸；表單移動後改以其所在螢幕的工作區重新設上限。
+            using var oversized = new Form { Size = new Size(1200, 900), MinimumSize = new Size(1100, 800) };
+            DialogSizing.Fit(oversized, new Rectangle(0, 0, 1000, 700));
+            var fitted = new Size(1000 - 48, 700 - 48);
+            RequireCheck(oversized.MaximumSize == new Size(1000, 700) && oversized.Size == fitted &&
+                oversized.MinimumSize == fitted, "DialogSizing 初始尺寸、最小尺寸與放大上限皆受工作區約束");
+            DialogSizing.Cap(oversized, new Rectangle(0, 0, 900, 600));
+            RequireCheck(oversized.MaximumSize == new Size(900, 600) && oversized.Size == new Size(900, 600) &&
+                oversized.MinimumSize == new Size(900, 600), "DialogSizing 較小工作區同時縮小尺寸與最小尺寸");
+            oversized.Location = new Point(5, 5);
+            RequireCheck(oversized.MaximumSize == workArea.Size && oversized.Size == new Size(900, 600),
+                "DialogSizing 於表單移動後依工作區重設上限且不放大表單");
             DialogSizing.WorkingAreaOverride = null;
             form.Close();
             report.WriteLine("DPI=" + form.DeviceDpi + "; screenshots=" + root);

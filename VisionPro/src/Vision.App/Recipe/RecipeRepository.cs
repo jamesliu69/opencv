@@ -34,7 +34,7 @@ internal sealed class RecipeRepository
             .OrderBy(x => x.Product, StringComparer.CurrentCulture).ToArray()
         : [];
 
-    /// <summary>先驗證綁定校正，再以不可覆寫版本發布配方與基準圖。</summary>
+    /// <summary>驗證所有 ROI 與綁定校正，再以不可覆寫版本發布配方與基準圖。</summary>
     internal PublishedRecipe Publish(Recipe recipe, byte[]? golden)
     {
         Validate(recipe, golden, true);
@@ -43,9 +43,13 @@ internal sealed class RecipeRepository
             using var image = NativeInspector.Open(golden);
             foreach (var tool in recipe.Tools.Where(x => x.Enabled && (x.Kind is ToolKind.GoldenDifference or ToolKind.TemplateLocation)))
             {
-                var region = tool.Kind == ToolKind.TemplateLocation ? tool.Template!.ReferenceRegion : tool.Region;
-                if (region is not null && !region.Fits(image.Width, image.Height))
+                if (tool.Kind == ToolKind.TemplateLocation &&
+                    !tool.Template!.ReferenceRegion.Fits(image.Width, image.Height))
                     throw new ArgumentException($"工具「{tool.Name}」檢區超出基準圖。");
+                if (tool.Kind == ToolKind.GoldenDifference)
+                    foreach (var region in tool.Regions ?? (tool.Region is { } single ? [single] : []))
+                        if (!region.Fits(image.Width, image.Height))
+                            throw new ArgumentException($"工具「{tool.Name}」檢區超出基準圖。");
                 if (tool.Kind == ToolKind.GoldenDifference && tool.Threshold > (image.BitDepth == 16 ? 65535 : 255))
                     throw new ArgumentException($"工具「{tool.Name}」門檻超過基準圖位元深度。");
             }
@@ -147,7 +151,7 @@ internal sealed class RecipeRepository
         return new(copy.Recipe, Hash(RecipeXml.Serialize(payload)), copy.GoldenSample);
     }
 
-    /// <summary>驗證配方基本資料、工具參數及選擇性校正參照。</summary>
+    /// <summary>驗證配方、各工具 ROI 清單與範圍、工具參數及選擇性校正參照。</summary>
     internal static void Validate(Recipe recipe, byte[]? golden, bool ready)
     {
         ArgumentNullException.ThrowIfNull(recipe);
@@ -178,6 +182,14 @@ internal sealed class RecipeRepository
                 (t.Region is { } r && !r.Fits(int.MaxValue, int.MaxValue)) ||
                 (t.Kind != ToolKind.GoldenDifference && t.Alignment != AlignmentMode.Fixed))
                 throw new ArgumentException($"工具「{t?.Name}」的設定無效。請檢查 ROI、門檻、面積、件數與配準。");
+            if (t.Regions is { } regions)
+            {
+                if (regions.Count is < 2 or > 64 || t.Region != regions[0] ||
+                    regions.Any(region => region is null || !region.Fits(int.MaxValue, int.MaxValue)))
+                    throw new ArgumentException($"工具「{t.Name}」的 ROI 清單須有 2 至 64 個有效區域，且首項須與 Region 相同。");
+                if (regions.Count > 1 && (t.Kind is ToolKind.Caliper or ToolKind.TemplateLocation))
+                    throw new ArgumentException($"工具「{t.Name}」的類型目前不支援多 ROI。");
+            }
             if (ready && t.Enabled && (t.Kind is ToolKind.GoldenDifference or ToolKind.TemplateLocation) && golden is null)
                 throw new ArgumentException($"工具「{t.Name}」需要基準圖。");
             if (t.Kind == ToolKind.ImageQuality)
@@ -199,7 +211,8 @@ internal sealed class RecipeRepository
                 if (q is null || q.MinDecoded is < 1 or > 1024 || q.MaxDecoded > 1024 ||
                     (q.MaxDecoded != -1 && q.MaxDecoded < q.MinDecoded) ||
                     q.ExpectedText is null || q.ExpectedText.Length > 4096 ||
-                    (t.Region is { } qrRegion && (qrRegion.Width <= 20 || qrRegion.Height <= 20)))
+                    (t.Regions ?? (t.Region is { } singleQrRegion ? [singleQrRegion] : []))
+                        .Any(qrRegion => qrRegion.Width <= 20 || qrRegion.Height <= 20))
                     throw new ArgumentException($"工具「{t.Name}」的 QR 數量、文字或 ROI 設定無效。");
             }
             else if (t.Qr is not null) throw new ArgumentException("QR 設定與工具類型不符。");

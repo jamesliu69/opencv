@@ -14,6 +14,9 @@
 
 - **T** = `.build/evidence/test-20261129-191039-793-c75ff8ed/`（test.ps1 -Cycles 100：test-report.txt，TOTAL 37/0）
 - **U2** = `.build/evidence/ui-20261129-191724-721-e9babdf5/`（verify-ui.ps1：ui-report.txt 183 PASS、截圖 `ui-c3a605997af246198bc3d32473b4a633`）
+- **A1** = `.build/evidence/integrate-A/`（多 ROI 與對話框放大上限整合：build.log 0 warning/0 error、self-test.txt 38/0、ui-test.txt 206 PASS、截圖 `ui-f3d8c6c5b8684d989bcba78e828ec326` 含 `ToolEditor-multi-roi-selected-2.png`）
+- **T2** = `.build/evidence/test-20261129-202735-737-360bda57/`（多 ROI 後 test.ps1 -Cycles 100：test-report.txt，TOTAL 38/0）
+- **U3** = `.build/evidence/ui-20261129-202808-149-a397d023/`（多 ROI 後 verify-ui.ps1：ui-report.txt 206 PASS、截圖 `ui-536602c1a8af475e8a405823daaacefb`）
 - **N** = `.build/evidence/integrate-G/native-build.log`（原生增量建置、CTest 3/3、新增 2 個僅附加匯出）
 - **S** = `.build/evidence/scale-test-20261129-170419-219-6a94ca44/scale-report.txt`（scale-test.ps1 百萬筆；於 K1M 隔離副本執行後複製回主樹）
 - **B2** = `dist/build-20261129-191254-438-539e043d/`（build.ps1 -Cycles 100：build.log、ctest.log/xml、verification.txt）
@@ -31,6 +34,7 @@
 | 稽核雜湊鏈、僅附加 DACL、v1→v2 遷移、10 萬筆增長 | SecurityScaleVerification | **PASS**（T）；以標準使用者實測僅附加 NOT_RUN |
 | 歷史分頁、匯出取消與範圍篩選 | HistoryPagingVerification | **PASS**（T） |
 | 幾何量測原語（放射/線帶次像素邊緣取樣、圓/線擬合、離群值拒絕） | GeometryPrimitiveVerification、Native CTest | **PASS**（N、T）；合成抗鋸齒影像，不等同實機量測精度 |
+| 每工具多 ROI（AND 語意、schemaVersion 2 `<Regions>`、單一 ROI XML 位元組不變、全影像座標疊圖） | MultiRoiVerification、verify-ui.ps1（ToolEditor 多 ROI 截圖） | **PASS**（A1、T2、U3）；Caliper 與模板定位不支援多 ROI（驗證拒絕） |
 | 自我測試看門狗與每檢查同步內容重置 | Verification.cs | 機制已加入（T 執行未觸發）；逾時 20 分鐘＋5 ms×cycles 即記 FAIL 並 exit 2 |
 | Modbus 本機 TCP 封包/序號/ACK/重啟、pause boundary | ModbusVerification、Verification | **PASS**（B、K）；實機 BLOCKED |
 | 原生工具、Recipe XML、Runtime、持久化及追溯、TCP journal | B、K verification.txt | **PASS**（ABI2）；含間歇失敗修正，見 BENCHMARK |
@@ -41,7 +45,7 @@
 | ABI2 10k（self-contained 發行包） | publish.ps1 內建 | **PASS**（P）：29/0、10000 persisted、0 mismatch、374.3 s |
 | 續作 10k（framework-dependent） | scripts/benchmark.ps1 -Cycles 10000 | **PASS**（K2）：37/0、10000 persisted、0 mismatch、168.8 s |
 | ABI2 UI smoke | verify-ui.ps1 | **PASS**（U）：23 條、DPI=96、1366×768/1920×1080、10 dialog |
-| 對話框納入 1366×768 工作區、截圖含控制項內容 | verify-ui.ps1（DialogSizing） | **PASS**（U2）：11 個對話框、183 條、DPI=96；多螢幕 DPI/螢幕閱讀器 NOT_RUN |
+| 對話框納入 1366×768 工作區、截圖含控制項內容、放大上限＝所在螢幕工作區 | verify-ui.ps1（DialogSizing） | **PASS**（U2、U3）：11 個對話框、DPI=96；多螢幕 DPI/螢幕閱讀器 NOT_RUN |
 | 實際 Visual Studio Designer、所有按鈕、實際多螢幕 DPI | 人工操作 | NOT_RUN |
 | 新手 10 分鐘獨立操作 | 真實使用者 | NOT_RUN |
 | 8h / 24h soak | scripts/soak-test.ps1 -Seconds 28800 / 86400 | NOT_RUN（2026-11-29 續作依指示略過） |

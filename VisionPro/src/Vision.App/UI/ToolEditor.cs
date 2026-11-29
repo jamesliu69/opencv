@@ -4,18 +4,36 @@ using System.Windows.Forms;
 
 namespace VisionPro;
 
+/// <summary>編輯工具參數及有序 ROI 清單，並回傳已驗證的工具快照。</summary>
 internal sealed partial class ToolEditor : Form
 {
 
     private readonly Dictionary<Control, (Label Label, int Row)> _rows = [];
+    /// <summary>依目前清單順序保存編輯中的 ROI，未保存前不修改來源工具。</summary>
+    private readonly List<Roi> _regions = [];
+    /// <summary>指出清單中目前與座標欄位同步的 ROI 索引。</summary>
+    private int _activeRegionIndex = -1;
+    /// <summary>載入或重建清單時抑制事件對編輯資料的回寫。</summary>
+    private bool _updatingRegions;
 
     public InspectionTool Value { get; private set; }
+    /// <summary>回傳目前選取 ROI 的索引；尚無 ROI 時為 -1。</summary>
+    internal int SelectedRegionIndex => _activeRegionIndex;
 
-    /// <summary>以指定工具初始化編輯器；建立參數列與選項清單，並依工具種類顯示適用欄位。</summary>
-    public ToolEditor(InspectionTool tool)
+    /// <summary>載入工具 ROI 清單及選取索引，並依工具種類顯示適用欄位。</summary>
+    public ToolEditor(InspectionTool tool, int selectedRegionIndex = 0)
     {
         Value = tool;
         InitializeComponent();
+        _regionList.AccessibleName = _regionsLabel.Text;
+        _x.AccessibleName = _xLabel.Text;
+        _y.AccessibleName = _yLabel.Text;
+        _width.AccessibleName = _widthLabel.Text;
+        _height.AccessibleName = _heightLabel.Text;
+        _addRegionButton.AccessibleName = _addRegionButton.Text;
+        _removeRegionButton.AccessibleName = _removeRegionButton.Text;
+        _moveRegionUpButton.AccessibleName = _moveRegionUpButton.Text;
+        _moveRegionDownButton.AccessibleName = _moveRegionDownButton.Text;
         DialogSizing.FitToWorkingArea(this);
         _rows.Add(_name, (_nameLabel, 0));
         _rows.Add(_kind, (_kindLabel, 1));
@@ -59,9 +77,18 @@ internal sealed partial class ToolEditor : Form
         FillChoice<CaliperAxis>(_caliperAxis);
         FillChoice<EdgePolarity>(_edgePolarity);
         _ok.Click += (_, _) => Accept();
-        _wholeImage.CheckedChanged += (_, _) => UpdateRegion();
-        _kind.SelectedIndexChanged += (_, _) => UpdateKind();
+        _wholeImage.CheckedChanged += (_, _) => WholeImageChanged();
+        _kind.SelectedIndexChanged += (_, _) =>
+        {
+            UpdateKind();
+            UpdateRegion();
+        };
         _morphology.SelectedIndexChanged += (_, _) => _kernel.Enabled = _morphology.SelectedItem is not Morphology.None;
+        _regionList.SelectedIndexChanged += (_, _) => RegionSelectionChanged();
+        _addRegionButton.Click += (_, _) => AddRegion();
+        _removeRegionButton.Click += (_, _) => RemoveRegion();
+        _moveRegionUpButton.Click += (_, _) => MoveRegion(-1);
+        _moveRegionDownButton.Click += (_, _) => MoveRegion(1);
         _qualityDepth.Items.AddRange([8, 16]);
         _qualityDepth.SelectedIndexChanged += (_, _) =>
         {
@@ -110,12 +137,17 @@ internal sealed partial class ToolEditor : Form
         _measurePair.Checked = caliper.MeasurePair;
         _minimumPx.Value = (decimal)caliper.MinimumPx;
         _maximumPx.Value = (decimal)caliper.MaximumPx;
-        _wholeImage.Checked = tool.Region is null;
-        if (tool.Region is { } region)
+        _regions.AddRange(tool.Regions ?? (tool.Region is { } region ? [region] : []));
+        int initialRegionIndex = _regions.Count == 0 ? -1 :
+            selectedRegionIndex >= 0 && selectedRegionIndex < _regions.Count ? selectedRegionIndex : 0;
+        _updatingRegions = true;
+        try
         {
-            _x.Value = region.X; _y.Value = region.Y;
-            _width.Value = region.Width; _height.Value = region.Height;
+            _wholeImage.Checked = _regions.Count == 0;
+            RefreshRegionList(initialRegionIndex);
+            if (initialRegionIndex >= 0) LoadRegionFields(_regions[initialRegionIndex]);
         }
+        finally { _updatingRegions = false; }
         UpdateRegion();
         UpdateKind();
     }
@@ -178,11 +210,165 @@ internal sealed partial class ToolEditor : Form
         if (_kind.SelectedItem is not ToolKind.GoldenDifference) _alignment.SelectedItem = AlignmentMode.Fixed;
     }
 
+    /// <summary>依全圖模式與清單選取狀態更新 ROI 欄位及清單操作按鈕。</summary>
     private void UpdateRegion()
     {
-        _x.Enabled = _y.Enabled = _width.Enabled = _height.Enabled = !_wholeImage.Checked;
+        bool selected = !_wholeImage.Checked && _activeRegionIndex >= 0;
+        _x.Enabled = _y.Enabled = _width.Enabled = _height.Enabled = selected;
+        _regionList.Enabled = !_wholeImage.Checked;
+        bool supportsMultipleRegions = _kind.SelectedItem is not
+            (ToolKind.Caliper or ToolKind.TemplateLocation);
+        _addRegionButton.Enabled = supportsMultipleRegions && _regions.Count < 64;
+        _removeRegionButton.Enabled = _moveRegionUpButton.Enabled = _moveRegionDownButton.Enabled = selected;
+        if (selected)
+        {
+            _moveRegionUpButton.Enabled &= _activeRegionIndex > 0;
+            _moveRegionDownButton.Enabled &= _activeRegionIndex < _regions.Count - 1;
+        }
     }
 
+    /// <summary>切換全圖範圍時清空 ROI，或建立一個可編輯的新區域。</summary>
+    private void WholeImageChanged()
+    {
+        if (_updatingRegions) return;
+        if (_wholeImage.Checked)
+        {
+            _regions.Clear();
+            _activeRegionIndex = -1;
+            RefreshRegionList(-1);
+        }
+        else if (_regions.Count == 0)
+        {
+            _regions.Add(ReadRegionFields());
+            RefreshRegionList(0);
+        }
+        UpdateRegion();
+    }
+
+    /// <summary>提交目前欄位後切換清單選取，並載入新選取 ROI 的座標。</summary>
+    private void RegionSelectionChanged()
+    {
+        if (_updatingRegions) return;
+        CommitActiveRegion();
+        int selected = _regionList.SelectedIndex;
+        _activeRegionIndex = selected;
+        if (selected >= 0)
+        {
+            _updatingRegions = true;
+            try
+            {
+                _wholeImage.Checked = false;
+                LoadRegionFields(_regions[selected]);
+            }
+            finally { _updatingRegions = false; }
+        }
+        UpdateRegion();
+    }
+
+    /// <summary>依目前 ROI 清單更新可讀索引文字，並選取指定項目。</summary>
+    private void RefreshRegionList(int selection)
+    {
+        _updatingRegions = true;
+        _regionList.BeginUpdate();
+        try
+        {
+            _regionList.Items.Clear();
+            for (int i = 0; i < _regions.Count; i++)
+                _regionList.Items.Add(FormatRegion(i, _regions[i]));
+            _regionList.SelectedIndex = selection >= 0 && selection < _regions.Count ? selection : -1;
+            _activeRegionIndex = _regionList.SelectedIndex;
+        }
+        finally
+        {
+            _regionList.EndUpdate();
+            _updatingRegions = false;
+        }
+    }
+
+    /// <summary>將 ROI 座標欄位載入指定區域。</summary>
+    private void LoadRegionFields(Roi region)
+    {
+        _x.Value = region.X;
+        _y.Value = region.Y;
+        _width.Value = region.Width;
+        _height.Value = region.Height;
+    }
+
+    /// <summary>建立目前座標欄位表示的 ROI。</summary>
+    private Roi ReadRegionFields() =>
+        new((int)_x.Value, (int)_y.Value, (int)_width.Value, (int)_height.Value);
+
+    /// <summary>將目前欄位寫回選取 ROI，並同步清單項目文字。</summary>
+    private void CommitActiveRegion()
+    {
+        if (_wholeImage.Checked || _activeRegionIndex < 0 || _activeRegionIndex >= _regions.Count) return;
+        var region = ReadRegionFields();
+        _regions[_activeRegionIndex] = region;
+        bool wasUpdating = _updatingRegions;
+        _updatingRegions = true;
+        try { _regionList.Items[_activeRegionIndex] = FormatRegion(_activeRegionIndex, region); }
+        finally { _updatingRegions = wasUpdating; }
+    }
+
+    /// <summary>格式化含 1 起算索引及像素範圍的 ROI 清單項目。</summary>
+    private static string FormatRegion(int index, Roi region) =>
+        $"ROI {index + 1}：X={region.X}, Y={region.Y}, {region.Width}×{region.Height}";
+
+    /// <summary>新增預設或複製目前 ROI，並將新增項目設為編輯目標。</summary>
+    private void AddRegion()
+    {
+        if (_regions.Count >= 64)
+        {
+            MessageBox.Show(this, "每個工具最多可設定 64 個 ROI。", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        CommitActiveRegion();
+        var region = _activeRegionIndex >= 0 ? _regions[_activeRegionIndex] : ReadRegionFields();
+        _regions.Add(region);
+        _updatingRegions = true;
+        try { _wholeImage.Checked = false; }
+        finally { _updatingRegions = false; }
+        RefreshRegionList(_regions.Count - 1);
+        LoadRegionFields(region);
+        UpdateRegion();
+    }
+
+    /// <summary>刪除目前選取 ROI，並選取相鄰區域或切換為全圖。</summary>
+    private void RemoveRegion()
+    {
+        if (_activeRegionIndex < 0 || _activeRegionIndex >= _regions.Count) return;
+        CommitActiveRegion();
+        int selection = _activeRegionIndex;
+        _regions.RemoveAt(selection);
+        if (_regions.Count == 0)
+        {
+            _updatingRegions = true;
+            try { _wholeImage.Checked = true; }
+            finally { _updatingRegions = false; }
+            RefreshRegionList(-1);
+        }
+        else
+        {
+            selection = Math.Min(selection, _regions.Count - 1);
+            RefreshRegionList(selection);
+            LoadRegionFields(_regions[selection]);
+        }
+        UpdateRegion();
+    }
+
+    /// <summary>調整目前 ROI 在執行清單中的順序。</summary>
+    private void MoveRegion(int delta)
+    {
+        CommitActiveRegion();
+        int target = _activeRegionIndex + delta;
+        if (_activeRegionIndex < 0 || target < 0 || target >= _regions.Count) return;
+        (_regions[_activeRegionIndex], _regions[target]) = (_regions[target], _regions[_activeRegionIndex]);
+        RefreshRegionList(target);
+        LoadRegionFields(_regions[target]);
+        UpdateRegion();
+    }
+
+    /// <summary>驗證工具欄位及 ROI 清單，並回傳符合模型規則的工具。</summary>
     private void Accept()
     {
         var kind = (ToolKind)_kind.SelectedItem!;
@@ -201,12 +387,14 @@ internal sealed partial class ToolEditor : Form
             MessageBox.Show(this, "ROI 座標超出有效範圍。", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
-        var region = _wholeImage.Checked ? (Roi?)null : new Roi((int)_x.Value, (int)_y.Value, (int)_width.Value, (int)_height.Value);
+        CommitActiveRegion();
+        var region = _wholeImage.Checked || _regions.Count == 0 ? (Roi?)null : _regions[0];
         var updated = new InspectionTool(Value.Id, _name.Text.Trim(), kind,
             _enabled.Checked, region, blob ? (int)_threshold.Value : 0, blob ? (int)_minArea.Value : 1,
             blob ? (int)_minCount.Value : 0, blob ? (int)_maxCount.Value : -1, blob ? (int)_maxArea.Value : -1,
             (AlignmentMode)_alignment.SelectedItem!, blob ? (Morphology)_morphology.SelectedItem! : Morphology.None, (int)_kernel.SelectedItem!)
         {
+            Regions = _regions.Count > 1 ? _regions.ToArray() : null,
             Quality = kind == ToolKind.ImageQuality ? new QualityLimits((int)_qualityDepth.SelectedItem!,
                 (double)_minMean.Value, (double)_maxMean.Value, (double)_minContrast.Value, (double)_minFocus.Value) : null,
             Qr = kind == ToolKind.QrCode ? new QrLimits((int)_minDecoded.Value,

@@ -16,10 +16,14 @@ internal sealed record Roi(int X, int Y, int Width, int Height)
         (long)X + Width <= width && (long)Y + Height <= height;
 }
 
+/// <summary>保存工具參數、相容的首個檢區及選擇性的完整有序 ROI 清單。</summary>
 internal sealed record InspectionTool(Guid Id, string Name, ToolKind Kind, bool Enabled,
     Roi? Region, int Threshold, int MinArea, int MinCount, int MaxCount, int MaxItemArea,
     AlignmentMode Alignment, Morphology Morphology, int KernelSize)
 {
+    /// <summary>非 null 時為完整有序 ROI 清單，且首項必須與 Region 相同。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<Roi>? Regions { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public QualityLimits? Quality { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -71,6 +75,8 @@ internal sealed record RecipeSummary(Guid Id, int Version, string Product, strin
 internal sealed record Finding(int X, int Y, int Width, int Height, int Area);
 internal sealed record NativeToolResult(bool Passed, string Note, Finding[] Findings, Bitmap? Overlay)
 {
+    /// <summary>多 ROI 任一區域執行失敗時覆寫工具狀態為 ERROR。</summary>
+    public InspectionStatus? StatusOverride { get; init; }
     public ImageMeasurement[]? Measurements { get; init; }
     public CodeObservation[]? Codes { get; init; }
 }

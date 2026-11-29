@@ -1,10 +1,29 @@
 namespace VisionPro;
 
+/// <summary>集中執行工具演算法，並以每個 ROI 的個別結果合併工具判定。</summary>
 internal static class ToolExecutor
 {
-    /// <summary>依工具類型執行檢測，並可附加已發布校正的公制量測。</summary>
+    /// <summary>依序執行工具的各 ROI，彙總結果並可附加已發布校正的公制量測。</summary>
     internal static NativeToolResult Execute(VisionImage candidate, VisionImage? reference,
         InspectionTool tool, bool render, CalibrationVersion? calibration = null)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        ArgumentNullException.ThrowIfNull(tool);
+        if (tool.Regions is not { } regions)
+            return ExecuteSingle(candidate, reference, tool, render, calibration);
+        if (regions.Count is < 1 or > 64 || regions.Any(region =>
+                region is null || !region.Fits(int.MaxValue, int.MaxValue)) || tool.Region != regions[0])
+            throw new InvalidDataException("工具 ROI 清單必須包含 1 至 64 個區域，且首項須與 Region 相同。");
+        if (regions.Count == 1)
+            return ExecuteSingle(candidate, reference, tool, render, calibration);
+        if (tool.Kind is ToolKind.Caliper or ToolKind.TemplateLocation)
+            throw new InvalidDataException("此工具類型不支援多 ROI。");
+        return ExecuteMultiple(candidate, reference, tool, regions, render, calibration);
+    }
+
+    /// <summary>依單一 ROI 保留各工具既有的原生呼叫與量測路徑。</summary>
+    private static NativeToolResult ExecuteSingle(VisionImage candidate, VisionImage? reference,
+        InspectionTool tool, bool render, CalibrationVersion? calibration)
     {
         return tool.Kind switch
         {
@@ -16,6 +35,90 @@ internal static class ToolExecutor
             ToolKind.Caliper => Caliper(candidate, tool, render, calibration),
             _ => throw new InvalidDataException("不支援的檢測工具。")
         };
+    }
+
+    /// <summary>逐區執行既有單 ROI 工具，彙整執行錯誤並釋放已建立的疊圖。</summary>
+    private static NativeToolResult ExecuteMultiple(VisionImage candidate, VisionImage? reference,
+        InspectionTool tool, IReadOnlyList<Roi> regions, bool render, CalibrationVersion? calibration)
+    {
+        var results = new List<NativeToolResult>(regions.Count);
+        try
+        {
+            for (int i = 0; i < regions.Count; i++)
+            {
+                try
+                {
+                    results.Add(ExecuteSingle(candidate, reference,
+                        tool with { Region = regions[i], Regions = null }, render, calibration));
+                }
+                catch (Exception error) when (error is not (OutOfMemoryException or
+                    OperationCanceledException or TimeoutException))
+                {
+                    results.Add(new NativeToolResult(false, error.Message, [], null)
+                        { StatusOverride = InspectionStatus.ERROR });
+                }
+            }
+            var measurements = results.SelectMany((result, index) => (result.Measurements ?? [])
+                .Select(measurement => measurement with { Name = $"{measurement.Name} [ROI {index + 1}]" }))
+                .ToArray();
+            var codes = results.Any(result => result.Codes is not null)
+                ? results.SelectMany(result => result.Codes ?? []).ToArray() : null;
+            string detail = string.Join("；", results.Select((result, index) =>
+                $"ROI {index + 1} {(result.StatusOverride ?? (result.Passed ? InspectionStatus.OK : InspectionStatus.NG))}：{result.Note}"));
+            return new NativeToolResult(results.All(result => result.Passed) &&
+                results.All(result => result.StatusOverride is null), detail,
+                results.SelectMany(result => result.Findings).ToArray(),
+                render ? RenderMultipleOverlay(candidate, regions, results) : null)
+            {
+                StatusOverride = results.Any(result => result.StatusOverride == InspectionStatus.ERROR)
+                    ? InspectionStatus.ERROR : null,
+                Measurements = measurements.Length == 0 ? null : measurements,
+                Codes = codes
+            };
+        }
+        finally
+        {
+            foreach (var result in results) result.Overlay?.Dispose();
+        }
+    }
+
+    /// <summary>以完整影像為底圖標示所有 ROI、缺陷與 QR 角點。</summary>
+    private static Bitmap RenderMultipleOverlay(VisionImage candidate, IReadOnlyList<Roi> regions,
+        IReadOnlyList<NativeToolResult> results)
+    {
+        Bitmap bitmap = results.FirstOrDefault(result => result.Overlay is not null)?.Overlay is { } first
+            ? new Bitmap(first) : NativeInspector.Preview(candidate);
+        try
+        {
+            using var graphics = Graphics.FromImage(bitmap);
+            using var regionPen = new Pen(Color.Gold, 2);
+            using var findingPen = new Pen(Color.OrangeRed, 2);
+            using var decodedPen = new Pen(Color.LimeGreen, 2);
+            foreach (var region in regions)
+            {
+                int x = Math.Clamp(region.X, 0, candidate.Width);
+                int y = Math.Clamp(region.Y, 0, candidate.Height);
+                int right = (int)Math.Clamp((long)region.X + region.Width, 0, candidate.Width);
+                int bottom = (int)Math.Clamp((long)region.Y + region.Height, 0, candidate.Height);
+                if (right > x && bottom > y)
+                    graphics.DrawRectangle(regionPen, x, y, right - x - 1, bottom - y - 1);
+            }
+            foreach (var finding in results.SelectMany(result => result.Findings))
+                graphics.DrawRectangle(findingPen, finding.X, finding.Y,
+                    finding.Width - 1, finding.Height - 1);
+            foreach (var code in results.SelectMany(result => result.Codes ?? []))
+            {
+                if (code.Corners.Length != 4) continue;
+                var points = code.Corners.Select(point => new PointF(point.X, point.Y)).ToArray();
+                graphics.DrawPolygon(code.Text is null ? findingPen : decodedPen, points);
+            }
+            return bitmap;
+        }
+        catch
+        {
+            bitmap.Dispose();
+            throw;
+        }
     }
 
     private static NativeToolResult Quality(VisionImage candidate, InspectionTool tool, bool render)

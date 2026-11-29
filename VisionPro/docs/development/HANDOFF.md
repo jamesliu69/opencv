@@ -8,7 +8,7 @@
 
 ## 續作同版本證據（HEAD 71e5e15b6b 之後的本機 commit）
 
-同一工作樹依序實際執行，全部 exit 0；詳 [BENCHMARK](../qa/BENCHMARK.md) 與 [TEST_MATRIX](../qa/TEST_MATRIX.md)。自我測試 37 項。publish/installer 於續作後未重跑。
+同一工作樹依序實際執行，全部 exit 0；詳 [BENCHMARK](../qa/BENCHMARK.md) 與 [TEST_MATRIX](../qa/TEST_MATRIX.md)。自我測試 37 項；每工具多 ROI 與對話框放大上限加入後為 38 項（表內第二組 test/verify-ui）。publish/installer 於續作後未重跑。
 
 | 步驟 | 證據目錄 |
 |---|---|
@@ -17,6 +17,8 @@
 | verify-ui.ps1 | `.build/evidence/ui-20261129-191724-721-e9babdf5`（183 PASS、DPI=96） |
 | benchmark.ps1 -Cycles 10000 | `.build/evidence/benchmark-20261129-191330-438-74f1356a`（37/0、0 mismatch、168.8 s） |
 | scale-test.ps1 -Rows 1000000 | `.build/evidence/scale-test-20261129-170419-219-6a94ca44/scale-report.txt`（功能 18/0；隔離副本；無預算） |
+| 多 ROI 與對話框放大上限後：test.ps1 -Cycles 100 | `.build/evidence/test-20261129-202735-737-360bda57`（38/0） |
+| 多 ROI 與對話框放大上限後：verify-ui.ps1 | `.build/evidence/ui-20261129-202808-149-a397d023`（206 PASS、DPI=96） |
 | publish.ps1、installer.ps1 | 續作後未重跑（NOT_RUN） |
 
 續作期間的失敗證據保留於 `.build/evidence/`（如 `integrate-K08-K07` 的稽核檔首次建立被拒、各 lane 的 `*-first-fail.txt`、K13 的 `self-test-metric-hang.txt`），不改標、不刪除。
@@ -62,6 +64,6 @@ $zip = .\scripts\publish.ps1
 4. 實際 VS Designer 開啟每個 Form 並編輯/保存；多螢幕 DPI；螢幕閱讀器。
 5. 稽核檔權限：以標準使用者實測僅附加（需第二個 Windows 帳號）；ACL 還原失敗路徑需提升權限才能重現。
 6. 百萬筆於合併後主樹重跑（本輪僅於隔離副本執行一次，約 70 分鐘、約 16 GB）。
-7. 功能缺口（下一批，依 todo.md 13.2「第一階段先完成線性流程及多 ROI」）：每工具多 ROI → Geometry 工具整合（原生圓/線邊緣取樣與擬合原語已具備）→ 名義值/上下限/公差 → 條件分支/平行/DAG、多相機。OCR 與一維條碼函式庫選型屬依賴與商業決策，需負責人授權。
+7. 功能缺口（下一批）：每工具多 ROI 已完成（AND 語意；Caliper 與模板定位不支援，ROI 僅矩形）。接續順序：Geometry 工具整合（原生圓/線邊緣取樣與擬合原語已具備）→ 名義值/上下限/公差 → 非矩形 ROI/排除區域/Undo-Redo → 條件分支/平行/DAG、多相機。OCR 與一維條碼函式庫選型屬依賴與商業決策，需負責人授權。
 8. BLOCKED 需外部條件：實機相機/PLC/MES、Inno 商用授權、正式簽章與公鑰、客戶 License 流程、私有 Git 隔離、新手 10 分鐘驗收、客戶驗收。
 9. 待產品決策（目前為工程預設，程式內已註記）：整筆檢測紀錄到期刪除（本版不刪任何檢測紀錄，只裁切逾期 OK/NG 影像）；百萬筆效能預算與每日索引（儲存 Layout 升級）；儲存容量門檻 5 GiB 預警／1 GiB 不足；公制尺度合理邊界（1e-9–1e3 mm/px）；稽核壓縮目前僅由管理員在維護視窗手動觸發。

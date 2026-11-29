@@ -10,6 +10,7 @@ Windows x64 WinForms，.NET 10 LTS，原生 C++ OpenCV ABI 2，P/Invoke/SafeHand
 - Recipe XML/XSD、不可變發布版本、SHA-256、匯入/匯出及還原草稿。棋盤相機內參校正、角點/RMS、版本、有效期與同尺寸 8-bit 去畸變預覽；Recipe 可綁定校正版本（發布與載入 fail-closed），檢測時金樣本與候選影像皆先去畸變；校正可記錄公制尺度與夾具原點，模板定位與 Caliper 並陳 mm 與 px（mm 僅為尺度換算，未經實機標準件驗證）。
 - 本機 TCP JSON wire 與 XML request journal；Modbus TCP localhost 模擬核心與操作視窗（限定 MBAP、0x03/0x06/0x10、序號、ACK、重啟復原），不是實體 PLC driver。實際硬體及完整最新 UI 驗收待完成。
 - History 篩選、原圖/疊圖、CSV、ZIP 備份及還原至新目錄；品質報表視窗顯示日良率、NG Pareto、量測統計及能力/SPC Xbar-R 數據，並匯出 CSV。SPC 規格（上下限、量測條件、確認旗標、子組方式）由主從式固定控件對話框輸入並以 XML 保存；Cp/Cpk/Pp/Ppk 要求上下限齊備、合理分組及條件，缺條件時明示原因。
+- 工具可設多個矩形 ROI（亮度/暗點/金樣本差異/影像品質/QR）：每個 ROI 個別套用限制、全部通過才 OK，清單與畫布同步編輯；單一 ROI 配方檔案內容不變。
 - 分類 Serilog TXT rolling、Log 搜尋、本機 XML 帳號/角色與僅附加雜湊鏈稽核檔、離線 P-256 簽章 XML 授權。資料維護視窗提供全資料根 ZIP 備份、清單驗證、新目錄還原、保留清理與每日自動備份；儲存容量不足時不取像且不回報 OK。
 
 ## 使用及建置
@@ -38,7 +39,7 @@ $zip = .\scripts\publish.ps1
 
 ## 驗證狀態
 
-2026-11-29 續作（`71e5e15b6b` 之後的本機變更）：`.\scripts\build.ps1 -Cycles 100` → 0 warning/0 error、CTest 3/3、`TOTAL PASS=37; FAIL=0`（`dist/build-20261129-191254-438-539e043d`）；`.\scripts\test.ps1` → `TOTAL PASS=37; FAIL=0`（`.build/evidence/test-20261129-191039-793-c75ff8ed`）；`.\scripts\verify-ui.ps1` → 183 PASS、11 個對話框於 1366×768 完整顯示（`.build/evidence/ui-20261129-191724-721-e9babdf5`）；`.\scripts\benchmark.ps1 -Cycles 10000` → 37/0、10000 persisted、0 mismatch、168.8 s（`.build/evidence/benchmark-20261129-191330-438-74f1356a`）；百萬筆歷史查詢量測 `.\scripts\scale-test.ps1` → 功能 PASS=18、無明文預算（`.build/evidence/scale-test-20261129-170419-219-6a94ca44`，於隔離副本執行）。新增回歸涵蓋校正綁定、SPC 規格、資料維護、自動備份排程、儲存容量、稽核雜湊鏈、歷史分頁與幾何量測原語。
+2026-11-29 續作（`71e5e15b6b` 之後的本機變更）：`.\scripts\build.ps1 -Cycles 100` → 0 warning/0 error、CTest 3/3、`TOTAL PASS=37; FAIL=0`（`dist/build-20261129-191254-438-539e043d`）；`.\scripts\test.ps1` → `TOTAL PASS=37; FAIL=0`（`.build/evidence/test-20261129-191039-793-c75ff8ed`）；`.\scripts\verify-ui.ps1` → 183 PASS、11 個對話框於 1366×768 完整顯示（`.build/evidence/ui-20261129-191724-721-e9babdf5`）；`.\scripts\benchmark.ps1 -Cycles 10000` → 37/0、10000 persisted、0 mismatch、168.8 s（`.build/evidence/benchmark-20261129-191330-438-74f1356a`）；百萬筆歷史查詢量測 `.\scripts\scale-test.ps1` → 功能 PASS=18、無明文預算（`.build/evidence/scale-test-20261129-170419-219-6a94ca44`，於隔離副本執行）。新增回歸涵蓋校正綁定、SPC 規格、資料維護、自動備份排程、儲存容量、稽核雜湊鏈、歷史分頁與幾何量測原語。每工具多 ROI 與對話框放大上限加入後重跑：`.\scripts\test.ps1` → `TOTAL PASS=38; FAIL=0`（`.build/evidence/test-20261129-202735-737-360bda57`）；`.\scripts\verify-ui.ps1` → 206 PASS（`.build/evidence/ui-20261129-202808-149-a397d023`）。
 2026-11-29 的 **ABI 1 檔案儲存修正版** 10,000 次報告：`.build/evidence/final-10000-retry-verification.txt`，PASS=24、FAIL=0、persisted=10000、mismatched=0，489.526 s、mean 48.921 ms、p95 96.638 ms、p99 166.723 ms。64×64 PNG、兩工具、存原圖、無疊圖；初次 FAIL 報告 `final-10000-verification.txt` 保留。此證據不代表 ABI 2。最新 ABI 2 整體回歸/長測/商用發行均未確認通過。
 
 ABI 2 整合短回歸 `.build/evidence/abi2-journal-retry.txt`：29 PASS、0 FAIL、100 次保存、0 錯配；先前 TCP journal File.Replace 鎖定失敗已修復，保留 `.build/evidence/abi2-full-regression.txt` 原始失敗報告。UI 版面修正版 `.build/evidence/abi2-ui-layout-fix.txt`：23 項 PASS，DPI=96，包含批次暫停/繼續及真實資料顯示。發行時以該發行目錄內 `verification.txt` 與 `ctest.xml` 為精確版本證據。

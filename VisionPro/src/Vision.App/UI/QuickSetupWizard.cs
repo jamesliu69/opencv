@@ -74,7 +74,7 @@ internal sealed partial class QuickSetupWizard : Form
         _alignment.SelectedIndexChanged += (_, _) => InvalidateTraining();
         _initial.Changed += InvalidateTraining;
         _manual.Changed += InvalidateValidation;
-        _roiCanvas.RegionDrawn += SetRoi;
+        _roiCanvas.RegionDrawn += (_, region) => SetRoi(region);
         _ack.CheckedChanged += (_, _) => UpdateNavigation();
         _back.Click += (_, _) => { if (_operation is null && _step > 0) ShowStep(_step - 1); };
         _next.Click += (_, _) => Safe(Next);

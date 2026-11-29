@@ -128,7 +128,7 @@ internal static class SampleTrainer
         return values.Order().ToArray();
     }
 
-    /// <summary>對每張候選與標準影像使用相同校正前處理，再套用既有原生評分規則。</summary>
+    /// <summary>對每張候選與標準影像使用相同校正及 ToolExecutor 的逐 ROI 判定規則。</summary>
     private static Score[] Evaluate(Dataset dataset, byte[] golden, InspectionTool template,
         int[] thresholds, CancellationToken token, IProgress<string>? progress,
         PublishedRecipe? calibrationRecipe)
@@ -166,7 +166,7 @@ internal static class SampleTrainer
                     token.ThrowIfCancellationRequested();
                     try
                     {
-                        var result = NativeInspector.Inspect(candidate,
+                        var result = ToolExecutor.Execute(candidate,
                             template.Kind == ToolKind.GoldenDifference ? reference : null,
                             template with { Threshold = counter.Threshold }, render: false);
                         using (result.Overlay)
