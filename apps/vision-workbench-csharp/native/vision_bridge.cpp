@@ -793,7 +793,7 @@ VW_API int vw_color_space(const void* input, int space, int reverse, int rgb, in
     });
 }
 
-/// 舊入口維持 HSV／HLS 原有的四種色相刻度與預設演算法。
+/// 舊入口維持 HSV／HLS 原有的四種模式與預設演算法。
 VW_API int vw_color_hue(const void* input, int space, int reverse, int rgb, int target_channels, void** output) noexcept
 {
     return vw_color_space(input, space <= 3 ? space : -1, reverse, rgb, target_channels, cv::ALGO_HINT_DEFAULT, output);
