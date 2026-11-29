@@ -19,10 +19,10 @@ internal static class Program
 
 internal sealed class MainForm : Form
 {
-    /// <summary>集中保存八個工作分頁的控制項。</summary>
+    /// <summary>集中保存桌面工作分頁的控制項。</summary>
     internal TabControl Workspaces { get; } = new() { Dock = DockStyle.Fill, Padding = new Point(13, 7), Name = "Workspaces" };
 
-    /// <summary>接入八個工具，並將現有標註的原圖座標傳給幾何分頁。</summary>
+    /// <summary>接入各項工具，並將現有標註的原圖座標傳給幾何分頁。</summary>
     internal MainForm()
     {
         Text = "OpenCV 影像工作台（C#）";
@@ -41,6 +41,7 @@ internal sealed class MainForm : Form
         AddWorkspace("AOI 批次報表", new AoiBatchPane());
         var geometry = new GeometryPane();
         var geometryPage = AddWorkspace("幾何圖形運算", geometry);
+        AddWorkspace("AOI 輪廓分析", new ContourPane());
         annotations.GeometryRequested += (document, shapes, skipped) =>
         {
             if (geometry.IsBusy)

@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)][string]$ZipPath,
     [string]$EvidenceRoot = (Join-Path $PSScriptRoot '.build/evidence'),
     [string]$VerificationReport,
+    [switch]$CheckContours,
     [switch]$CheckOpenCvEncoding,
     [switch]$CheckOriginalPng,
     [switch]$CheckBilevelPng,
@@ -205,7 +206,8 @@ function Submit-FileDialog($Path, $Title = [NullString]::Value) {
 
 $zip = (Resolve-Path -LiteralPath $ZipPath).Path
 if (-not $VerificationReport) { $VerificationReport = Join-Path (Split-Path -Parent $zip) 'verification.txt' }
-$coords = (Select-String -LiteralPath $VerificationReport -Pattern '^TAB-POINTS (.*)$').Matches[0].Groups[1].Value.Split(' ')[3].Split(',')
+$tabPoints = (Select-String -LiteralPath $VerificationReport -Pattern '^TAB-POINTS (.*)$').Matches[0].Groups[1].Value.Split(' ')
+$coords = $tabPoints[3].Split(',')
 $evidence = Join-Path ([IO.Path]::GetFullPath($EvidenceRoot)) ('processing-ui-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $unpacked = Join-Path $evidence 'unpacked'
 Expand-Archive -LiteralPath $zip -DestinationPath $unpacked
@@ -216,6 +218,27 @@ $nativeJpeg = Join-Path $evidence 'OpenCV 梯度.jpg'
 $afterOriginal = Join-Path $evidence '來源另存後的處理結果.png'
 $measuredOutput = Join-Path $evidence '只量測後的處理結果.png'
 $resizedOutput = Join-Path $evidence '指定尺寸縮放結果.png'
+if ($CheckContours) {
+    $contourInput = Join-Path $evidence '輪廓孔洞來源.png'
+    $contourPng = Join-Path $evidence '輪廓疊圖.png'
+    $contourCsv = Join-Path $evidence '輪廓量測.csv'
+    $ring = [Drawing.Bitmap]::new(15, 15)
+    $graphics = [Drawing.Graphics]::FromImage($ring)
+    try {
+        $graphics.Clear([Drawing.Color]::Black)
+        $graphics.FillRectangle([Drawing.Brushes]::White, 2, 2, 11, 11)
+        $graphics.FillRectangle([Drawing.Brushes]::Black, 5, 5, 5, 5)
+        $ring.Save($contourInput, [Drawing.Imaging.ImageFormat]::Png)
+    } finally {
+        $graphics.Dispose()
+        $ring.Dispose()
+    }
+    $contourHash = (Get-FileHash -LiteralPath $contourInput).Hash
+    $contourOversize = Join-Path $evidence '超寬輪廓來源.png'
+    $oversize = [Drawing.Bitmap]::new(16385, 1)
+    try { $oversize.Save($contourOversize, [Drawing.Imaging.ImageFormat]::Png) }
+    finally { $oversize.Dispose() }
+}
 if ($CheckBilevelPng) {
     $blackWhite = @{ Input = (Join-Path $evidence '灰階棋盤.png'); Output = (Join-Path $evidence '1 位元棋盤.png') }
     [IO.File]::WriteAllBytes($blackWhite.Input, [Convert]::FromBase64String(
@@ -423,6 +446,46 @@ try {
         $click.GetAwaiter().GetResult()
         $null = Wait-For '旋轉翻轉 PNG 匯出' { Test-Path -LiteralPath $orientationOutput }
     }
+    if ($CheckContours) {
+        $contourTab = $tabPoints[8].Split(',')
+        $position = ([int]$contourTab[1] -shl 16) -bor [int]$contourTab[0]
+        [WorkbenchUiMessages]::Post($tab.Current.NativeWindowHandle, 0x0201, 1, $position)
+        [WorkbenchUiMessages]::Post($tab.Current.NativeWindowHandle, 0x0202, 0, $position)
+        $click = Start-Click '開啟輪廓影像'
+        Submit-FileDialog $contourInput
+        $click.GetAwaiter().GetResult()
+        (Start-Click '擷取輪廓').GetAwaiter().GetResult()
+        $null = Wait-For '兩層輪廓' {
+            Find-Control $window '2 個輪廓，1 個無父層。' ([Windows.Automation.ControlType]::Text)
+        }
+        foreach ($export in @{ '匯出輪廓 PNG' = $contourPng; '匯出輪廓 CSV' = $contourCsv }.GetEnumerator()) {
+            $click = Start-Click $export.Key
+            Submit-FileDialog $export.Value
+            $click.GetAwaiter().GetResult()
+            $null = Wait-For $export.Key { Test-Path -LiteralPath $export.Value }
+        }
+        $click = Start-Click '開啟輪廓影像'
+        Submit-FileDialog $contourOversize
+        $click.GetAwaiter().GetResult()
+        $null = Wait-For '拒絕超寬輪廓圖' {
+            Find-Control $window '輪廓輸入單邊不可超過 16384，且不可超過 4,000 萬像素。' ([Windows.Automation.ControlType]::Text)
+        }
+        Select-Option '輪廓階層' '外輪廓'
+        (Start-Click '擷取輪廓').GetAwaiter().GetResult()
+        $null = Wait-For '只取外輪廓' {
+            Find-Control $window '1 個輪廓，1 個無父層。' ([Windows.Automation.ControlType]::Text)
+        }
+        Select-Option '輪廓階層' '兩層階層'
+        (Start-Click '擷取輪廓').GetAwaiter().GetResult()
+        $null = Wait-For 'CComp 孔洞的父子階層' {
+            Find-Control $window '2 個輪廓，1 個無父層。' ([Windows.Automation.ControlType]::Text)
+        }
+        Select-Option '輪廓階層' '連結列 LinkRuns'
+        (Start-Click '擷取輪廓').GetAwaiter().GetResult()
+        $null = Wait-For '連結列原生平面清單' {
+            Find-Control $window '2 個輪廓，2 個無父層。' ([Windows.Automation.ControlType]::Text)
+        }
+    }
 } finally {
     if (-not $process.HasExited) {
         $dialog = [WorkbenchUiMessages]::Dialog($process.Id)
@@ -575,5 +638,27 @@ if ($CheckOrientation) {
     } finally { $oriented.Dispose() }
     if ((Get-FileHash -LiteralPath $orientationPath).Hash -ne $orientationHash) { throw '旋轉翻轉來源已改變。' }
     $checks += 'PASS 桌面順時針旋轉及左右翻轉，讀回 2 × 3 全像素，來源雜湊相同'
+}
+if ($CheckContours) {
+    $rows = @(Import-Csv -LiteralPath $contourCsv)
+    $summaries = @($rows | Where-Object 記錄 -EQ '輪廓')
+    $vertices = @($rows | Where-Object 記錄 -EQ '頂點')
+    if ($summaries.Count -ne 2 -or $vertices.Count -ne 12 -or
+        $summaries[0].父輪廓 -ne '-1' -or $summaries[0].首個子輪廓 -ne '1' -or $summaries[1].父輪廓 -ne '0' -or
+        [double]$summaries[0].'面積px²' -ne 100 -or [double]$summaries[0].周長px -ne 40 -or
+        [double]$summaries[1].'面積px²' -ne 34) {
+        throw '輪廓 CSV 中的階層、面積、周長或頂點數不符。'
+    }
+    if ((Get-FileHash -LiteralPath $contourInput).Hash -ne $contourHash) { throw '輪廓來源影像已改變。' }
+    $overlay = [Drawing.Bitmap]::new($contourPng)
+    try {
+        if ($overlay.Width -ne 15 -or $overlay.Height -ne 15 -or
+            $overlay.GetPixel(2, 2).ToArgb() -ne [Drawing.Color]::Cyan.ToArgb() -or
+            $overlay.GetPixel(4, 5).ToArgb() -ne [Drawing.Color]::Orange.ToArgb() -or
+            $overlay.GetPixel(7, 7).ToArgb() -ne [Drawing.Color]::Black.ToArgb()) {
+            throw '輪廓疊圖的尺寸、外輪廓、子輪廓或孔內像素不符。'
+        }
+    } finally { $overlay.Dispose() }
+    $checks += 'PASS 桌面輪廓階層、外輪廓、LinkRuns、拒絕超寬圖並保留來源、CSV 數值與頂點、原尺寸 PNG 及來源雜湊'
 }
 $checks | Tee-Object -FilePath (Join-Path $evidence 'report.txt')
