@@ -156,6 +156,21 @@
 - **免安裝包**　`dist/20261129-090226-205/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `4058096B023E77102480D7F3549480414911AF3BB13F797EB529FE2078DA7BE5`。
 - **盤點**　矩陣 62 列，含 30 列已離線驗證、2 列已實作待驗證、9 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
 
+## 批次 18　AOI 輪廓分析
+
+- 「AOI 輪廓分析」分頁提供灰階門檻、外輪廓、平面、兩層、完整樹及 LinkRuns 運算。輸出原尺寸 PNG、CSV 階層、外框、面積、封閉周長與原圖頂點。參見 [README.md](README.md)。
+- C# 入口另驗證 32SC1 標籤，包括真實的圖幅外點與極端偏移。成品驗證超寬圖遭拒後保留目前來源、原圖雜湊及正常輸出。內部輪廓擷取完成後才套用回傳預算，密集雜訊可能在原生擷取階段使用較多記憶體。
+
+## 批次 19　無階層輪廓及有號 LinkRuns
+
+- 對應 OpenCV 不輸出階層的公開重載，桌面選擇「平面清單（無階層）」或「連結列（無階層）」。C# 入口另驗證 8SC1 LinkRuns、無階層標籤位移及來源不變。
+
+## 批次 20　原生輪廓幾何
+
+- C# `ContourGeometry` 提供 `approxPolyDP`、`convexHull`（頂點及原索引）、`minAreaRect` 和 `boxPoints`。成品驗證凹多邊形、旋轉矩形、退化集合、極端 Int32 偏移與數值限制。衍生結果的桌面疊繪及 CSV 待接。
+- 交接整合套件自測 25 項全部通過。[成品自測](dist/20261129-091103-471/verification.txt) 前一份整合套件通過 9 組完整桌面測試。[桌面報告](.build/evidence/processing-ui-20261129-090908-798/report.txt) 最新套件的完整桌面回歸遇到控制項逾時。 最新套件通過基礎與輪廓專項。[最新專項報告](.build/evidence/processing-ui-20261129-091229-023/report.txt)
+- 換機及 fork 分支資訊見 [HANDOFF.md](HANDOFF.md)。
+
 ## 重跑
 
 ```powershell
@@ -163,12 +178,13 @@
 ./build-windows.ps1 -OpenCvBuild ./.build/opencv
 $zip = Get-ChildItem ./dist -Recurse -Filter OpenCV-Vision-Workbench-CSharp-Windows-x64.zip |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
-./verify-processing-ui.ps1 -ZipPath $zip.FullName -CheckOpenCvEncoding -CheckOriginalPng -CheckBilevelPng -CheckThresholdMeasure -CheckResize -CheckAdvancedResize -CheckOrientation
+./verify-processing-ui.ps1 -ZipPath $zip.FullName -CheckOpenCvEncoding -CheckOriginalPng -CheckBilevelPng -CheckThresholdMeasure -CheckResize -CheckAdvancedResize -CheckOrientation -CheckContours
 ```
 
 沒有靜態庫快取時執行 `./build-windows.ps1`。桌面驗收需同一個 Windows 使用者工作階段。相同成品自測可重跑，不需遠端存取、相機或其他設備。`dist` 及 `.build` 內的驗收檔是產物，每個 checkout 以本節命令重新生成。
 
-## 下一批　HSV 與 HLS
+## 下一批　輪廓幾何桌面入口及 HSV／HLS
 
+- 先用已有 C# 原生入口接入凸包、輪廓簡化和最小旋轉框的疊繪、CSV 及正常桌面驗收。
 - 接入 PROC-021 的 HSV、HLS 及各自 `_FULL` 轉換。先讓 C# 原始矩陣保留色彩空間標記並驗證回轉、8U 量化與 32F 容差。[原生探針](.build/evidence/hue-color/probe.txt)
 - 待細分項包含其他影像基礎和繪圖 API、各媒體後端、模型及硬體依賴。完整待辦見覆蓋矩陣。
