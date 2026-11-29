@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $destination = [IO.Path]::GetFullPath($OutputDirectory)
-New-Item -ItemType Directory -Path $destination | Out-Null
+New-Item -ItemType Directory -Path $destination -Force | Out-Null
 
 # 跳過產物和未追蹤檔，只盤點版本控制下的公開 include 樹。
 $headers = git -C $repo ls-files -- ':(glob)modules/*/include/**/*'
