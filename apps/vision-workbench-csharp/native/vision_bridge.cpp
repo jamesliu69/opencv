@@ -302,9 +302,28 @@ VW_API int vw_threshold_raw_seeded(const void* input, const void* mask_input, co
     return threshold_raw(input, mask_input, initial_destination, cutoff, maximum, mode, method, dry_run, measured, output);
 }
 
-/// 驗證核心、錨點及邊界，回傳由呼叫端接管的同型形態學結果。
-VW_API int vw_morphology_raw(const void* input, const void* kernel_input, int mode, int x, int y,
-    int iterations, int border, double first, double second, double third, double fourth, void** output) noexcept
+/// 產生可傳給形態學運算的 8 位元單通道核心。
+VW_API int vw_morphology_kernel(int shape, int width, int height, int x, int y, void** output) noexcept
+{
+    return vw::guard([&]
+    {
+        if (!output)
+            throw std::invalid_argument("核心輸出指標不可為空。");
+        *output = nullptr;
+        if (shape < cv::MORPH_RECT || shape > cv::MORPH_DIAMOND || width <= 0 || height <= 0
+            || x < -1 || x >= width || y < -1 || y >= height
+            || width > std::numeric_limits<int>::max() / height)
+            throw std::invalid_argument("核心形狀、尺寸或錨點不正確。");
+        // OpenCV 的橢圓公式以 int 計算半高的平方。
+        if (shape == cv::MORPH_ELLIPSE && height / 2 > 46340)
+            throw std::invalid_argument("橢圓核心的高度超出 OpenCV 可計算的範圍。");
+        *output = new cv::Mat(cv::getStructuringElement(shape, cv::Size(width, height), cv::Point(x, y)));
+    });
+}
+
+/// 共用兩類形態學入口的驗證，各自保留 OpenCV 的空核心行為。
+static int morphology_raw(const void* input, const void* kernel_input, int mode, int x, int y,
+    int iterations, int border, const cv::Scalar& fill, void** output, bool direct) noexcept
 {
     return vw::guard([&]
     {
@@ -312,13 +331,15 @@ VW_API int vw_morphology_raw(const void* input, const void* kernel_input, int mo
             throw std::invalid_argument("形態學輸出指標不可為空。");
         *output = nullptr;
         const auto& source = vw::matrix(input);
-        const auto& kernel = vw::matrix(kernel_input);
+        const cv::Mat empty;
+        const auto& kernel = kernel_input ? vw::matrix(kernel_input) : empty;
+        const cv::Size size = kernel_input ? kernel.size() : cv::Size(3, 3);
         const int depth = source.depth();
         const int border_mode = border & ~cv::BORDER_ISOLATED;
-        if (mode < cv::MORPH_ERODE || mode > cv::MORPH_HITMISS
+        if (mode < cv::MORPH_ERODE || mode > (direct ? cv::MORPH_DILATE : cv::MORPH_HITMISS)
             || (depth != CV_8U && depth != CV_16U && depth != CV_16S && depth != CV_32F && depth != CV_64F))
             throw std::invalid_argument("形態學模式或來源深度不支援。");
-        if (x < -1 || x >= kernel.cols || y < -1 || y >= kernel.rows || iterations < 0)
+        if (x < -1 || x >= size.width || y < -1 || y >= size.height || iterations < 0)
             throw std::invalid_argument("形態學錨點超出核心範圍，或重複次數為負值。");
         if (border_mode != cv::BORDER_CONSTANT && border_mode != cv::BORDER_REPLICATE
             && border_mode != cv::BORDER_REFLECT && border_mode != cv::BORDER_REFLECT_101)
@@ -326,28 +347,35 @@ VW_API int vw_morphology_raw(const void* input, const void* kernel_input, int mo
 
         if (mode == cv::MORPH_HITMISS)
         {
-            if (source.type() != CV_8UC1
-                || (kernel.type() != CV_8UC1 && kernel.type() != CV_8SC1 && kernel.type() != CV_32SC1))
+            if (source.type() != CV_8UC1 || (kernel_input
+                && kernel.type() != CV_8UC1 && kernel.type() != CV_8SC1 && kernel.type() != CV_32SC1))
                 throw std::invalid_argument("Hit-or-miss 須使用 8 位元二值灰階和單通道整數核心。");
-            cv::Mat valid;
-            cv::inRange(kernel, cv::Scalar(-1), cv::Scalar(1), valid);
-            if (cv::countNonZero((source != 0) & (source != 255)) != 0
-                || cv::countNonZero(valid) != valid.total())
-                throw std::invalid_argument("Hit-or-miss 影像只接受 0 和 255，核心只接受 -1、0 和 1。");
+            if (cv::countNonZero((source != 0) & (source != 255)) != 0)
+                throw std::invalid_argument("Hit-or-miss 影像只接受 0 和 255。");
+            if (kernel_input)
+            {
+                cv::Mat valid;
+                cv::inRange(kernel, cv::Scalar(-1), cv::Scalar(1), valid);
+                if (cv::countNonZero(valid) != valid.total())
+                    throw std::invalid_argument("Hit-or-miss 核心只接受 -1、0 和 1。");
+            }
         }
-        else if (kernel.type() != CV_8UC1 || cv::countNonZero(kernel) == 0)
+        else if (kernel_input && (kernel.type() != CV_8UC1 || cv::countNonZero(kernel) == 0))
             throw std::invalid_argument("形態學核心須為 8 位元單通道，且至少含一個非零值。");
 
         // OpenCV 會把重複的完整矩形合成較大的核心，其座標、面積和列偏移以 int 計算。
         const auto passes = std::max(iterations, 1);
-        const auto width = 1 + static_cast<std::int64_t>(kernel.cols - 1) * passes;
-        const auto height = 1 + static_cast<std::int64_t>(kernel.rows - 1) * passes;
+        const auto width = 1 + static_cast<std::int64_t>(size.width - 1) * passes;
+        const auto height = 1 + static_cast<std::int64_t>(size.height - 1) * passes;
         const int limit = std::numeric_limits<int>::max();
-        if (width > limit - source.cols || height > limit - source.rows || width > limit / height
-            || width > limit / static_cast<int>(source.elemSize()))
+        // CPU 濾波器先對齊列寬，再以 int 計算環形緩衝區內的偏移。
+        const int alignment = 64;
+        const auto ring_rows = std::max(height + 3, height * 2 - 1);
+        const auto row_pixels = width + source.cols - 1 + alignment;
+        if (height > limit - source.rows || width > limit / height
+            || row_pixels > limit / static_cast<int>(source.elemSize()) / ring_rows)
             throw std::invalid_argument("形態學核心與重複次數的組合過大。");
 
-        const cv::Scalar fill(first, second, third, fourth);
         if (border_mode == cv::BORDER_CONSTANT && fill != cv::morphologyDefaultBorderValue())
         {
             for (double sample : fill.val)
@@ -359,9 +387,31 @@ VW_API int vw_morphology_raw(const void* input, const void* kernel_input, int mo
             }
         }
         auto result = std::make_unique<cv::Mat>();
-        cv::morphologyEx(source, *result, mode, kernel, cv::Point(x, y), iterations, border, fill);
+        const cv::Point anchor(x, y);
+        if (!direct)
+            cv::morphologyEx(source, *result, mode, kernel, anchor, iterations, border, fill);
+        else if (mode == cv::MORPH_ERODE)
+            cv::erode(source, *result, kernel, anchor, iterations, border, fill);
+        else
+            cv::dilate(source, *result, kernel, anchor, iterations, border, fill);
         *output = result.release();
     });
+}
+
+/// 套用 morphologyEx，成功後由呼叫端接管同型矩陣。
+VW_API int vw_morphology_raw(const void* input, const void* kernel_input, int mode, int x, int y,
+    int iterations, int border, double first, double second, double third, double fourth, void** output) noexcept
+{
+    return morphology_raw(input, kernel_input, mode, x, y, iterations, border,
+        cv::Scalar(first, second, third, fourth), output, false);
+}
+
+/// 直接呼叫 OpenCV 侵蝕或膨脹，使省略核心時採用原生預設。
+VW_API int vw_morphology_primitive(const void* input, const void* kernel_input, int mode, int x, int y,
+    int iterations, int border, double first, double second, double third, double fourth, void** output) noexcept
+{
+    return morphology_raw(input, kernel_input, mode, x, y, iterations, border,
+        cv::Scalar(first, second, third, fourth), output, true);
 }
 
 /// 傳回目前呼叫執行緒的 UTF-8 錯誤；此查詢不清除訊息。

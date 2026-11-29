@@ -38,6 +38,54 @@ internal static class RawMorphologyVerification
         VerifyHitMiss();
     }
 
+    /// <summary>逐格驗證原生核心形狀，並比對兩類原生入口對空核心的錨點規則。</summary>
+    internal static void VerifyKernels()
+    {
+        Size size = new(4, 2);
+        using var center = NativeVision.CreateMorphologyKernel(MorphologyShape.Cross, size);
+        ExpectKernel(center, size, [0, 0, 1, 0, 1, 1, 1, 1]);
+        using var cross = NativeVision.CreateMorphologyKernel(MorphologyShape.Cross, size, new Point(1, 0));
+        ExpectKernel(cross, size, [1, 1, 1, 1, 0, 1, 0, 0]);
+        using var rectangle = NativeVision.CreateMorphologyKernel(MorphologyShape.Rectangle, size, Point.Empty);
+        ExpectKernel(rectangle, size, [1, 1, 1, 1, 1, 1, 1, 1]);
+        Size wide = new(5, 3);
+        using var ellipse = NativeVision.CreateMorphologyKernel(MorphologyShape.Ellipse, wide, Point.Empty);
+        ExpectKernel(ellipse, wide, [0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 0, 0]);
+        using var diamond = NativeVision.CreateMorphologyKernel(MorphologyShape.Diamond, wide);
+        ExpectKernel(diamond, wide, [0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 0, 0]);
+        using var single = NativeVision.CreateMorphologyKernel(MorphologyShape.Diamond, new Size(1, 1));
+        ExpectKernel(single, new Size(1, 1), [1]);
+
+        using var impulse = NativeImage.FromSamples([0, 0, 255, 0, 0], 5, 1, ImageDepth.UInt8, 1);
+        Expect<byte>(impulse, NativeVision.DilateRaw(impulse, anchor: Point.Empty), [0, 255, 255, 255, 0]);
+        Expect<byte>(impulse, NativeVision.MorphologyRaw(impulse, MorphologyMode.Dilate, anchor: Point.Empty),
+            [255, 255, 255, 0, 0]);
+        Expect<byte>(impulse, NativeVision.DilateRaw(impulse, anchor: Point.Empty, iterations: 2),
+            [255, 255, 255, 255, 255]);
+        Expect<byte>(impulse, NativeVision.DilateRaw(impulse, rectangle, Point.Empty), [255, 255, 255, 0, 0]);
+        Expect<byte>(impulse, NativeVision.MorphologyRaw(impulse, MorphologyMode.HitMiss), [0, 0, 0, 0, 0]);
+        using var hole = NativeImage.FromSamples([255, 255, 0, 255, 255], 5, 1, ImageDepth.UInt8, 1);
+        Expect<byte>(hole, NativeVision.ErodeRaw(hole, anchor: Point.Empty), [255, 0, 0, 0, 255]);
+        Expect<byte>(hole, NativeVision.MorphologyRaw(hole, MorphologyMode.Erode, anchor: Point.Empty),
+            [0, 0, 0, 255, 255]);
+
+        Reject(() => NativeVision.CreateMorphologyKernel(MorphologyShape.Cross, size, new Point(0, 2)));
+        Reject(() => NativeVision.CreateMorphologyKernel((MorphologyShape)4, size));
+        Reject(() => NativeVision.CreateMorphologyKernel(MorphologyShape.Rectangle, new Size(0, 2)));
+        Reject(() => NativeVision.CreateMorphologyKernel(MorphologyShape.Rectangle, new Size(int.MaxValue, 2)));
+        Reject(() => NativeVision.CreateMorphologyKernel(MorphologyShape.Ellipse, new Size(1, 92682)));
+        Reject(() => NativeVision.DilateRaw(impulse, anchor: new Point(3, 0)));
+        Reject(() => NativeVision.DilateRaw(impulse, iterations: int.MaxValue));
+    }
+
+    /// <summary>核對核心尺寸、8 位元單通道型別及所有格點。</summary>
+    private static void ExpectKernel(NativeImage kernel, Size size, byte[] samples)
+    {
+        if (kernel.Layout != new ImageSampleLayout(size.Width, size.Height, (int)ImageDepth.UInt8, 1, 1)
+            || !kernel.CopySamples().AsSpan().SequenceEqual(samples))
+            throw new InvalidOperationException("結構元素尺寸、型別或格點樣本不符。");
+    }
+
     /// <summary>以方向性的稀疏核心顯示各邊界延拓差異，並核對浮點及多通道結果。</summary>
     private static void VerifyBorders()
     {

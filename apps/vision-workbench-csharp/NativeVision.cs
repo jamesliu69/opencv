@@ -46,6 +46,9 @@ internal enum ThresholdMethod { Fixed = 0, Otsu = 8, Triangle = 16 }
 /// <summary>對應 OpenCV 的侵蝕、膨脹及複合形態學操作。</summary>
 internal enum MorphologyMode { Erode, Dilate, Open, Close, Gradient, TopHat, BlackHat, HitMiss }
 
+/// <summary>對應 OpenCV 可依尺寸產生的四種形態學核心。</summary>
+internal enum MorphologyShape { Rectangle, Cross, Ellipse, Diamond }
+
 /// <summary>對應形態學可用的邊界延拓方式；Isolated 可與任一方式併用。</summary>
 internal enum MorphologyBorder { Constant = 0, Replicate = 1, Reflect = 2, Reflect101 = 4, Isolated = 16 }
 
@@ -236,18 +239,58 @@ internal static class NativeVision
         }
     }
 
-    /// <summary>使用呼叫端的核心與邊界設定，回傳保留來源型別及色序的獨立矩陣。</summary>
-    internal static NativeImage MorphologyRaw(NativeImage input, MorphologyMode mode, NativeImage kernel,
+    /// <summary>產生 8 位元單通道核心；十字的橫線與直線通過指定錨點。</summary>
+    internal static NativeImage CreateMorphologyKernel(MorphologyShape shape, Size size, Point? anchor = null)
+    {
+        Point origin = anchor ?? new Point(-1, -1);
+        Check(MorphologyKernel(shape, size.Width, size.Height, origin.X, origin.Y, out var pointer));
+        return NativeImage.Adopt(pointer);
+    }
+
+    /// <summary>套用 morphologyEx。省略核心時以內建 3 × 3 矩形配合指定錨點運算。</summary>
+    internal static NativeImage MorphologyRaw(NativeImage input, MorphologyMode mode, NativeImage? kernel = null,
         Point? anchor = null, int iterations = 1, MorphologyBorder border = MorphologyBorder.Constant,
-        (double First, double Second, double Third, double Fourth)? borderValue = null)
+        (double First, double Second, double Third, double Fourth)? borderValue = null) =>
+        ApplyMorphology(input, mode, kernel, anchor, iterations, border, borderValue, direct: false);
+
+    /// <summary>直接使用 OpenCV 侵蝕，省略核心時由 OpenCV 將預設矩形置中。</summary>
+    internal static NativeImage ErodeRaw(NativeImage input, NativeImage? kernel = null,
+        Point? anchor = null, int iterations = 1, MorphologyBorder border = MorphologyBorder.Constant,
+        (double First, double Second, double Third, double Fourth)? borderValue = null) =>
+        ApplyMorphology(input, MorphologyMode.Erode, kernel, anchor, iterations, border, borderValue, direct: true);
+
+    /// <summary>直接使用 OpenCV 膨脹，省略核心時由 OpenCV 將預設矩形置中。</summary>
+    internal static NativeImage DilateRaw(NativeImage input, NativeImage? kernel = null,
+        Point? anchor = null, int iterations = 1, MorphologyBorder border = MorphologyBorder.Constant,
+        (double First, double Second, double Third, double Fourth)? borderValue = null) =>
+        ApplyMorphology(input, MorphologyMode.Dilate, kernel, anchor, iterations, border, borderValue, direct: true);
+
+    /// <summary>保留可省略的核心與來源，並把跨呼叫的原生結果交給 SafeHandle。</summary>
+    private static NativeImage ApplyMorphology(NativeImage input, MorphologyMode mode, NativeImage? kernel,
+        Point? anchor, int iterations, MorphologyBorder border,
+        (double First, double Second, double Third, double Fourth)? borderValue, bool direct)
     {
         ArgumentNullException.ThrowIfNull(input);
-        ArgumentNullException.ThrowIfNull(kernel);
         Point origin = anchor ?? new Point(-1, -1);
         var value = borderValue ?? (double.MaxValue, double.MaxValue, double.MaxValue, double.MaxValue);
-        Check(MorphologyImage(input, kernel, mode, origin.X, origin.Y, iterations, border,
-            value.First, value.Second, value.Third, value.Fourth, out var pointer));
-        return NativeImage.Adopt(pointer, input.IsRgb);
+        bool borrowed = false;
+        try
+        {
+            kernel?.DangerousAddRef(ref borrowed);
+            IntPtr kernelPointer = kernel?.DangerousGetHandle() ?? IntPtr.Zero;
+            int status = direct
+                ? MorphologyPrimitive(input, kernelPointer, mode, origin.X, origin.Y, iterations, border,
+                    value.First, value.Second, value.Third, value.Fourth, out var pointer)
+                : MorphologyImage(input, kernelPointer, mode, origin.X, origin.Y, iterations, border,
+                    value.First, value.Second, value.Third, value.Fourth, out pointer);
+            Check(status);
+            return NativeImage.Adopt(pointer, input.IsRgb);
+        }
+        finally
+        {
+            if (borrowed)
+                kernel!.DangerousRelease();
+        }
     }
 
     /// <summary>以處理頁既有的 BGR 轉灰階規則計算門檻；只量測時不建立結果 Bitmap。</summary>
@@ -350,9 +393,20 @@ internal static class NativeVision
         double cutoff, double maximum, ThresholdMode mode, ThresholdMethod method, int dryRun,
         out double measured, out IntPtr output);
 
-    /// <summary>由 SafeHandle 保留來源及核心，並以 OpenCV 純量的四個分量傳遞邊界值。</summary>
+    /// <summary>接收 OpenCV 產生的核心矩陣。</summary>
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_morphology_kernel")]
+    private static extern int MorphologyKernel(MorphologyShape shape, int width, int height, int anchorX, int anchorY,
+        out IntPtr output);
+
+    /// <summary>把可省略的核心及四分量邊界值傳給 morphologyEx。核心由 ApplyMorphology 保留。</summary>
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_morphology_raw")]
-    private static extern int MorphologyImage(NativeImage image, NativeImage kernel, MorphologyMode mode,
+    private static extern int MorphologyImage(NativeImage image, IntPtr kernel, MorphologyMode mode,
+        int anchorX, int anchorY, int iterations, MorphologyBorder border, double first, double second,
+        double third, double fourth, out IntPtr output);
+
+    /// <summary>以相同資料配置直接呼叫 OpenCV 的侵蝕或膨脹。核心由 ApplyMorphology 保留。</summary>
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_morphology_primitive")]
+    private static extern int MorphologyPrimitive(NativeImage image, IntPtr kernel, MorphologyMode mode,
         int anchorX, int anchorY, int iterations, MorphologyBorder border, double first, double second,
         double third, double fourth, out IntPtr output);
 

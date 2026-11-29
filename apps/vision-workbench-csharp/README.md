@@ -106,12 +106,16 @@ double cutoff = result.Threshold;
 
 ~~~csharp
 using var image = NativeVision.DecodeRaw(File.ReadAllBytes(inputPath), ImageReadMode.Unchanged);
-using var kernel = NativeImage.FromSamples([1, 1, 1], 3, 1, ImageDepth.UInt8, 1);
+using var kernel = NativeVision.CreateMorphologyKernel(MorphologyShape.Rectangle, new System.Drawing.Size(3, 1));
 using var output = NativeVision.MorphologyRaw(image, MorphologyMode.Dilate, kernel,
     anchor: new System.Drawing.Point(0, 0), border: MorphologyBorder.Replicate);
 byte[] samples = output.CopySamples();
 ~~~
 
 錨點省略時置中。邊界可選常數、複製、反射或 Reflect101。常數可傳最多四個分量，依來源的通道順序填寫，未指定時採 OpenCV 的預設值。
+
+核心可用 `CreateMorphologyKernel` 產生矩形、十字、橢圓或菱形，也可用 `NativeImage.FromSamples` 傳入自訂格點。產生核心時只有十字的形狀會隨錨點改變。套用運算時的錨點另由呼叫端指定。
+
+`MorphologyRaw` 省略核心時使用內建 3 × 3 矩形，並套用傳入的錨點。用 `ErodeRaw` 或 `DilateRaw` 直接呼叫原生侵蝕或膨脹時，省略核心會觸發 OpenCV 的置中預設。要使用非中心錨點執行這兩個直接呼叫，請一併傳入核心。
 
 使用 `MorphologyMode.HitMiss` 時，來源須是 8 位元灰階且樣本為 0 或 255。核心可用 8S 或 32S，分別以 1、−1 和 0 指定必須亮、必須暗和忽略的位置。只標記亮點或忽略位置時也可用 8U 核心。
