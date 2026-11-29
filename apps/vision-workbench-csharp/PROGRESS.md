@@ -2,7 +2,7 @@
 
 工作樹為 `D:\Github\opencv-workbench-csharp`，分支為 `codex/vision-workbench-csharp`。v2 基線是 `9ad5df34b8766edea41d95119c58999d7fc50ef1`。OpenCV 來源提交及逐項狀態見 [OPEN_CV_COVERAGE.md](OPEN_CV_COVERAGE.md)。
 
-從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 提交為 `7c09c0a0edd90ed9442b45a799200951cc9badf0`，批次 02 為 `950f93c154dce27d334d578742a7d286fba3c0b1`，批次 03 為 `654537f87a8c3accdf3cfc1ac73a322e98726d91`，批次 04 為 `30f7cf83966c7d1c73252b7df4512193de20847c`。批次 05 提交主旨為 `feat(vision-workbench): 接入單張 PNG 進階編碼旗標`。
+從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 至 05 分別為 `7c09c0a0ed`、`950f93c154`、`654537f87a`、`30f7cf8396`、`44182f65d9`。批次 05 的驗收補強為 `5d37962001`。批次 06 的提交主旨為 `feat(vision-workbench): 接入多深度門檻、遮罩與只量測`。
 
 ## 批次 01　門檻與形態學
 
@@ -47,6 +47,15 @@
 - **免安裝包**　`dist/20261129-081221-916/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `5151DEAFADF2DED40B1F0004C0DD3C41E0B2D135C3233DFAF0188DCA9EC9DC08`。
 - **盤點**　矩陣 52 列，含 17 列已離線驗證、4 列已實作待驗證、10 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
 
+## 批次 06　多深度門檻、遮罩與只量測
+
+- **基線**　同一 OpenCV 靜態庫的已知答案為 8U 遮罩 Otsu 回傳 20、16U Otsu 回傳 1,000、32FC2 固定門檻回傳 0.5。探針也顯示 8U 的不可表示門檻經底層整數轉換後與輸入差異很大，橋接因此檢查數值範圍。原生探針及建置來源在 `.build/evidence/threshold-options`。[對照報告](.build/evidence/threshold-options/probe.txt)
+- **入口**　C# `NativeImage.FromSamples` 可直接建立七種原生深度的二維矩陣。用 `NativeVision.ThresholdRaw` 取得實際門檻與同型像素，可選同尺寸 8UC1 遮罩及 `dryRun`。遮罩外保留來源像素，呼叫端可選只量測數值。
+- **Release 與離線驗收**　14 項成品自測通過。逐樣本核對五種固定模式、負數門檻、16U 遮罩 Otsu、浮點多通道、Triangle 遇均勻零值的門檻 1、全零遮罩、只量測、來源獨立性及錯誤尺寸／深度／數值。[Release 驗收](dist/20261129-081535-736/verification.txt)
+- **桌面回歸**　同一 ZIP 乾淨解壓啟動。既有開啟、反向 Triangle、復原、形態學與各種 PNG／JPEG 匯出皆通過。新增的多深度及遮罩門檻由 C# 成品自測驗證。下一批接桌面門檻數值。[桌面報告](.build/evidence/processing-ui-20261129-081540-132/report.txt)
+- **免安裝包**　`dist/20261129-081535-736/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `D86B059A8FE5CF7DBC6A7051043C626788227BF8050549103A668CD99BB337CF`。
+- **盤點**　矩陣 54 列，含 19 列已離線驗證、4 列已實作待驗證、10 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
+
 ## 重跑
 
 ```powershell
@@ -59,8 +68,8 @@ $zip = Get-ChildItem ./dist -Recurse -Filter OpenCV-Vision-Workbench-CSharp-Wind
 
 沒有靜態庫快取時執行 `./build-windows.ps1`。桌面驗收需同一個 Windows 使用者工作階段。相同成品自測可重跑，不需遠端存取、相機或其他設備。`dist` 及 `.build` 內的驗收檔是產物，每個 checkout 以本節命令重新生成。
 
-## 下一批　門檻數值、遮罩與原生深度
+## 下一批　桌面門檻結果與只量測
 
-- 已用同一 OpenCV 靜態庫重跑 PROC-007 的已知答案。8U 遮罩 Otsu 回傳 20，遮罩外保留原樣本。加上 `THRESH_DRYRUN` 回傳同一數值。16U Otsu 回傳 1,000，白色樣本保留 65,535。32FC2 固定門檻保留型別與兩通道。8U 的不可表示門檻在底層整數轉換後回傳與輸入差異很大的數字，橋接須檢查範圍。探針及建置來源在 `.build/evidence/threshold-options`。[對照報告](.build/evidence/threshold-options/probe.txt)
-- 第一個實作步驟是新增保留原生型別的門檻入口。結果回傳實際門檻，無輸出運算使用 `THRESH_DRYRUN`。提供可選的同尺寸 8UC1 遮罩，遮罩外從來源複製。驗收使用已知樣本、空遮罩與全零遮罩、已知值及超界參數，再接上桌面可查閱的門檻數值。
+- 已從本批實際成品 DLL 驗證桌面腳本的 9 × 9 灰底單白點樣本。只量測時固定門檻為 127、Otsu 為 0、Triangle 為 2，回傳的影像指標皆為空。[桌面樣本對照](.build/evidence/threshold-options/desktop-fixture.txt)
+- 第一個實作步驟是在現有 `ImageProcessingDocument.Apply` 與二值化操作共用一次原生門檻呼叫，保留正常套用與復原行為，接上套用後的實際門檻數值及「只量測」入口。以相同桌面樣本斷言數值、像素、直方圖及復原歷程，並區分自適應門檻的區域門檻規則。
 - 待細分項包含未接的多深度、alpha、遮罩及門檻數值、非中心的形態學核心、各媒體後端、模型與硬體依賴。完整待辦以覆蓋矩陣為準。

@@ -34,6 +34,15 @@ internal enum PngFilter { None = 8, Sub = 16, Up = 32, Average = 64, Paeth = 128
 internal readonly record struct PngEncodingOptions(int? Compression = null,
     PngStrategy? Strategy = null, PngFilter? Filter = null, int? ZlibBufferSize = null, bool Bilevel = false);
 
+/// <summary>對應工作台可從交錯位元組直接建立的 OpenCV 矩陣深度。</summary>
+internal enum ImageDepth { UInt8, Int8, UInt16, Int16, Int32, Float32, Float64 }
+
+/// <summary>對應固定、自動和遮罩門檻共用的五種輸出模式。</summary>
+internal enum ThresholdMode { Binary, BinaryInverse, Truncate, ToZero, ToZeroInverse }
+
+/// <summary>指定門檻來源，固定值由呼叫端傳入，自動值由原生影像計算。</summary>
+internal enum ThresholdMethod { Fixed = 0, Otsu = 8, Triangle = 16 }
+
 /// <summary>描述原生矩陣的尺寸、OpenCV 深度代碼、通道數及每通道樣本的位元組數。</summary>
 internal readonly record struct ImageSampleLayout(int Width, int Height, int Depth, int Channels, int SampleBytes);
 
@@ -83,6 +92,14 @@ internal sealed class NativeImage : SafeHandle
         {
             normalized.UnlockBits(data);
         }
+    }
+
+    /// <summary>複製 Windows x64 小端序、無列填補的交錯樣本。色彩影像以 BGR 或 BGRA 排列。</summary>
+    internal static NativeImage FromSamples(byte[] samples, int width, int height, ImageDepth depth, int channels)
+    {
+        ArgumentNullException.ThrowIfNull(samples);
+        NativeVision.Check(NativeVision.ImageFromSamples(samples, samples.Length, width, height, depth, channels, out var pointer));
+        return Adopt(pointer);
     }
 
     /// <summary>將 8 位元灰階或 BGR 複製為表單用的 24 位元 Bitmap。</summary>
@@ -185,6 +202,26 @@ internal static class NativeVision
     internal static void CopySamples(NativeImage image, byte[] samples) =>
         Check(CopySampleBuffer(image, samples, samples.Length));
 
+    /// <summary>執行原生門檻並回傳使用的數值。只量測時無影像；其餘由呼叫端釋放結果。</summary>
+    internal static (double Threshold, NativeImage? Image) ThresholdRaw(NativeImage input, double cutoff, double maximum,
+        ThresholdMode mode, ThresholdMethod method = ThresholdMethod.Fixed, NativeImage? mask = null, bool dryRun = false)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        bool borrowed = false;
+        try
+        {
+            mask?.DangerousAddRef(ref borrowed);
+            Check(ThresholdImage(input, mask?.DangerousGetHandle() ?? IntPtr.Zero, cutoff, maximum, mode, method,
+                dryRun ? 1 : 0, out double measured, out var pointer));
+            return (measured, dryRun ? null : NativeImage.Adopt(pointer, input.IsRgb));
+        }
+        finally
+        {
+            if (borrowed)
+                mask!.DangerousRelease();
+        }
+    }
+
     /// <summary>將表單的 8 位元 Bitmap 轉成 BGR，再由 OpenCV 編碼。</summary>
     internal static byte[] Encode(Bitmap source, bool jpeg, int level, bool progressive)
     {
@@ -240,6 +277,11 @@ internal static class NativeVision
     internal static extern int ImageFromBgr(IntPtr pixels, int width, int height, int stride,
         out IntPtr image);
 
+    /// <summary>以實際陣列長度限制原生矩陣建構。</summary>
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_image_from_samples")]
+    internal static extern int ImageFromSamples([In] byte[] samples, int length, int width, int height,
+        ImageDepth depth, int channels, out IntPtr image);
+
     /// <summary>讀取影像尺寸，SafeHandle 保證原生呼叫期間不會釋放影像。</summary>
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_image_info")]
     internal static extern int ImageInfo(NativeImage image, out int width, out int height);
@@ -256,6 +298,11 @@ internal static class NativeVision
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_process")]
     private static extern int ProcessImage(NativeImage image, int operation,
         double a, double b, double c, double d, out IntPtr output);
+
+    /// <summary>傳遞可空的遮罩指標，呼叫期間由 ThresholdRaw 保留遮罩的 SafeHandle。</summary>
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_threshold_raw")]
+    private static extern int ThresholdImage(NativeImage image, IntPtr mask, double cutoff, double maximum,
+        ThresholdMode mode, ThresholdMethod method, int dryRun, out double measured, out IntPtr output);
 
     /// <summary>將受控制的檔案位元組傳給 OpenCV 圖檔解碼器。</summary>
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_image_decode")]

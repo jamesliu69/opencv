@@ -71,6 +71,7 @@ internal static class WorkbenchVerification
         Check(results, "OpenCV 16 位元、alpha、色序及讀取旗標", ImageReadVerification.Run);
         Check(results, "OpenCV 原始 PNG 六種型別、alpha 往返及檔案保護", () => ImageReadVerification.RunOriginalPng(fixtures));
         Check(results, "OpenCV PNG 濾波、壓縮策略、緩衝及 1 位元黑白", PngEncodingVerification.Run);
+        Check(results, "OpenCV 原生深度門檻、遮罩及只量測", RawThresholdVerification.Run);
         Check(results, "點線與封閉幾何、交點、布林運算及標註轉入", GeoVerification.Run);
         if (samples is not null)
         {

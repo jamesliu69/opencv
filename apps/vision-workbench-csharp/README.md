@@ -81,3 +81,17 @@ byte[] png = NativeVision.EncodePng(image,
 Windows x64 的 16 位元樣本以小端序排列。要讀取 RGB 順序，指定 `ImageReadMode.Rgb`。PNG 編碼接受灰階、BGR 及 BGRA，適用於上述範例採用的 `Unchanged` 模式所解出的 8 或 16 位元影像。
 
 `PngEncodingOptions` 的可選數值留空時，使用 OpenCV 的預設。可設定壓縮級別 0～9、五種壓縮策略、五種列濾波和兩種濾波組合，以及 6～1,048,576 位元組的 zlib 緩衝區。可用 `Bilevel: true` 輸出 1 位元黑白 PNG。這些旗標對應成品使用的 libpng 單張編碼器。
+
+## C# 多深度門檻與遮罩
+
+以 `NativeImage.FromSamples` 從 Windows x64 的小端序交錯樣本建立獨立矩陣，或從檔案使用 `DecodeRaw`。固定門檻接受 8U、16U、16S、32F、64F。Otsu 需 8 或 16 位元無號灰階，Triangle 需 8 位元無號灰階。
+
+~~~csharp
+using var source = NativeVision.DecodeRaw(File.ReadAllBytes(inputPath), ImageReadMode.Unchanged);
+using var mask = NativeVision.DecodeRaw(File.ReadAllBytes(maskPath), ImageReadMode.Grayscale);
+var result = NativeVision.ThresholdRaw(source, 0, 65535, ThresholdMode.Binary, ThresholdMethod.Otsu, mask);
+using var output = result.Image;
+double cutoff = result.Threshold;
+~~~
+
+遮罩使用同尺寸 8 位元單通道矩陣。非零位置套用門檻，零值位置保留來源樣本。設定 `dryRun: true` 時只回傳實際門檻，結果的 `Image` 為空值。上述範例的最大值 65,535 適用於 16 位元來源。

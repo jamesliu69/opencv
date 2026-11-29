@@ -209,6 +209,76 @@ VW_API int vw_sample_copy(const void* input, unsigned char* destination, int len
     });
 }
 
+/// 由緊密交錯的樣本建立獨立矩陣；成功後不再讀取呼叫端緩衝區。
+VW_API int vw_image_from_samples(const unsigned char* samples, int length, int width, int height,
+    int depth, int channels, void** output) noexcept
+{
+    return vw::guard([&]
+    {
+        if (!output)
+            throw std::invalid_argument("影像輸出參數不可為空。");
+        *output = nullptr;
+        if (!samples || length <= 0 || width <= 0 || height <= 0 || channels < 1 || channels > CV_CN_MAX
+            || depth < CV_8U || depth > CV_64F)
+            throw std::invalid_argument("樣本資料、矩陣尺寸或型別不正確。");
+        const int type = CV_MAKETYPE(depth, channels);
+        const auto row_bytes = static_cast<size_t>(width) * CV_ELEM_SIZE(type);
+        const auto bytes = static_cast<size_t>(length);
+        if (bytes / row_bytes != static_cast<size_t>(height) || bytes % row_bytes != 0)
+            throw std::invalid_argument("樣本緩衝區長度須符合矩陣的完整尺寸。");
+        auto image = std::make_unique<cv::Mat>(height, width, type);
+        std::memcpy(image->data, samples, bytes);
+        *output = image.release();
+    });
+}
+
+/// 回傳 OpenCV 採用的門檻；可用遮罩限定像素，或只量測門檻而不產生影像。
+VW_API int vw_threshold_raw(const void* input, const void* mask_input, double cutoff, double maximum,
+    int mode, int method, int dry_run, double* measured, void** output) noexcept
+{
+    return vw::guard([&]
+    {
+        if (!measured || !output)
+            throw std::invalid_argument("門檻輸出參數不可為空。");
+        *measured = 0;
+        *output = nullptr;
+        if (mode < cv::THRESH_BINARY || mode > cv::THRESH_TOZERO_INV
+            || (method != 0 && method != cv::THRESH_OTSU && method != cv::THRESH_TRIANGLE)
+            || (dry_run != 0 && dry_run != 1))
+            throw std::invalid_argument("門檻模式或方法不正確。");
+        const auto& source = vw::matrix(input);
+        const int depth = source.depth();
+        if (depth != CV_8U && depth != CV_16U && depth != CV_16S && depth != CV_32F && depth != CV_64F)
+            throw std::invalid_argument("門檻須使用 8U、16U、16S、32F 或 64F 影像。");
+        if ((method == cv::THRESH_OTSU && source.type() != CV_8UC1 && source.type() != CV_16UC1)
+            || (method == cv::THRESH_TRIANGLE && source.type() != CV_8UC1))
+            throw std::invalid_argument("Otsu 須使用 8U 或 16U 灰階，Triangle 須使用 8U 灰階。");
+        if (!std::isfinite(cutoff) || !std::isfinite(maximum)
+            || (depth <= CV_16S && (cutoff < std::numeric_limits<int>::min() || cutoff > std::numeric_limits<int>::max()
+                || maximum < std::numeric_limits<int>::min() || maximum > std::numeric_limits<int>::max()))
+            || (depth == CV_32F && (std::abs(cutoff) > std::numeric_limits<float>::max()
+                || std::abs(maximum) > std::numeric_limits<float>::max())))
+            throw std::invalid_argument("門檻或最大值超出該影像型別的數值範圍。");
+        int flags = mode | method;
+        if (dry_run)
+            flags |= cv::THRESH_DRYRUN;
+        cv::Mat result;
+        if (mask_input)
+        {
+            const auto& mask = vw::matrix(mask_input);
+            if (mask.type() != CV_8UC1 || mask.size() != source.size())
+                throw std::invalid_argument("遮罩須為同尺寸的 8 位元單通道影像。");
+            // 即使只量測門檻，OpenCV 仍會檢查目的矩陣的尺寸與型別。只量測時不寫像素。
+            result = dry_run ? source : source.clone();
+            *measured = cv::thresholdWithMask(source, result, mask, cutoff, maximum, flags);
+        }
+        else
+            *measured = cv::threshold(source, result, cutoff, maximum, flags);
+        if (!dry_run)
+            *output = new cv::Mat(std::move(result));
+    });
+}
+
 /// 傳回目前呼叫執行緒的 UTF-8 錯誤；此查詢不清除訊息。
 VW_API const char* vw_last_error() noexcept
 {
