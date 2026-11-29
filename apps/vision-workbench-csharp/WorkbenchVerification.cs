@@ -61,10 +61,11 @@ internal static class WorkbenchVerification
         var results = new List<string>();
         var fixtures = Directory.CreateTempSubdirectory("影像工作台驗收-").FullName;
         Check(results, "Windows x64 與影像橋接", VerifyInterop);
-        Check(results, "WinForms 八個分頁及影像座標", () => results.Add(VerifyTabs()));
+        Check(results, "WinForms 工作分頁及影像座標", () => results.Add(VerifyTabs()));
         Check(results, "Unicode 輸入、CSV 與輸出保護", () => VerifyFiles(fixtures));
         Check(results, "QR 多碼、未解碼、壞檔與疊圖", () => VerifyQr(fixtures));
         Check(results, "AOI 配方、檢測、批次與報表", AoiSelfCheck.Run);
+        Check(results, "OpenCV 輪廓、階層及幾何量測", ContourVerification.Run);
         Check(results, "影像處理與標註", ImageToolsSelfTest.Run);
         Check(results, "影像門檻及形態學的模式、像素與無效輸入", ImageToolsSelfTest.RunThresholdAndMorphology);
         Check(results, "OpenCV PNG 與 JPEG 編碼、像素及來源保護", () => VerifyImageEncoding(fixtures));
@@ -195,7 +196,8 @@ internal static class WorkbenchVerification
         form.Size = form.MinimumSize;
         form.Show();
         Application.DoEvents();
-        string[] expected = ["QR 批次解碼", "AOI 影像差異", "單相機校正", "影像處理", "影像標註", "AOI 檢測量測", "AOI 批次報表", "幾何圖形運算"];
+        string[] expected = ["QR 批次解碼", "AOI 影像差異", "單相機校正", "影像處理",
+            "影像標註", "AOI 檢測量測", "AOI 批次報表", "幾何圖形運算", "AOI 輪廓分析"];
         Require(form.Workspaces.TabPages.Cast<TabPage>().Select(page => page.Text).SequenceEqual(expected),
             "工作台分頁名稱或順序不符。");
         var clickPoints = Enumerable.Range(0, expected.Length).Select(index =>
