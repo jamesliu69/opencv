@@ -41,7 +41,7 @@
 |---|---|---|---|---|---|
 | CORE-001 | `Mat`、尺寸、列距、8U 轉移 | `NativeImage`／`vw_image_from_bgr`、`vw_image_copy_bgr`、`vw_image_info`、`vw_image_release`，各影像分頁 | 24 bpp 可複製有號列距，原生 8UC1／3，SafeHandle 釋放 | 已離線驗證 | `VerifyInterop` 針對實際 DLL 驗證 BGR 往返與尺寸。原始深度及四通道見 CORE-007，補更多列距邊界。 |
 | CORE-002 | `Mat(Rect)`、`clone` | `NativeVision.Process`／`vw_process(0)`，拖曳裁切 | 原圖像素座標、非空矩形；回傳獨立區塊 | 已離線驗證 | `VerifyInterop`、`RunProcessing` 驗證裁切尺寸、像素、無效矩形、串接與復原。 |
-| CORE-003 | `rotate`、`flip` | 處理頁「幾何」與 `vw_process(2–6)`；C# `RotateRaw`、`FlipRaw`／`vw_orient_raw` | 90°、−90°、180°；翻轉碼的零、正、負；同型二維結果。90° 沿用原生轉置的每像素大小限制 | 已離線驗證 | `OrientationVerification.Run` 核對六種操作、單列／欄、16UC4、較寬像素的翻轉、無效旋轉及來源。桌面實際連續旋轉和左右翻轉，逐像素讀回 2 × 3 PNG。 |
+| CORE-003 | `rotate`、`flip`、軸順序 `transpose` | 處理頁「幾何」與 `vw_process(2–6)`；C# `RotateRaw`、`FlipRaw`／`vw_orient_raw` | 90°、−90°、180°；翻轉碼的零、正、負；同型二維結果。原生樣本 90° 旋轉使用軸順序轉置及翻轉 | 已離線驗證 | `OrientationVerification.Run` 核對六種操作、單列／欄、16UC4、5 與 40 位元組像素的旋轉、無效旋轉及來源。桌面實際連續旋轉和左右翻轉，逐像素讀回 2 × 3 PNG。 |
 | CORE-004 | `bitwise_not` | `vw_process(8)`，處理頁「反相」 | 8U BGR，各通道 255 減原值 | 已離線驗證 | `VerifyInterop` 驗證 RGB 三通道。另盤點 bitwise 遮罩及二元運算。 |
 | CORE-005 | `LUT` | `vw_process(9–10)`，亮度與對比、Gamma | 256 筆 8U 查表。亮度範圍 −255～255、對比 0～5、Gamma 0.05～10 | 已實作待驗證 | `RunProcessing` 拒絕非有限 Gamma，待補數值端點及通用查表。 |
 | CORE-006 | `add*`、`multiply`、`convertTo`、`split`／`merge`、遮罩、代數、FFT、I/O | AOI 內部使用部分陣列函式，待逐項接出 | 整數、浮點、複數、稀疏矩陣與運算溢位規則待細分 | 待盤點 | `core.hpp`、`core/*` 及公開標記索引。先補像素型別及通道模型。 |
@@ -59,7 +59,7 @@
 | IO-009 | `IMWRITE_PNG_STRATEGY`、`IMWRITE_PNG_FILTER`、`IMWRITE_PNG_ZLIBBUFFER_SIZE`、`IMWRITE_PNG_BILEVEL` | C# `NativeVision.EncodePng`／`vw_image_encode_png`；影像處理頁「來源另存 PNG」的 1 位元選項 | libpng 單張 PNG。五種策略、七種濾波值、6～1,048,576 位元組，未指定時採原生預設。1 位元匯出要求 8UC1 黑白像素 | 已離線驗證 | `PngEncodingVerification.Run` 解析 PNG 標頭、zlib 濾波型別、IDAT 分割與 Huffman 編碼，核對全像素與非法值。桌面以 GDI+ 獨立讀回 1 位元輸出。APNG 依 IO-005 另查。 |
 | PROC-001 | `resize` 的 `dsize`、`fx/fy`、七種插值 | 桌面指定尺寸 `vw_process(1)`。C# `ResizeRaw`／`vw_resize_raw` | 桌面雙軸縮小用面積，其餘線性。C# 可指定尺寸或比例與插值，回傳同型矩陣。邊長 1～16384、面積最多 4,000 萬像素 | 已離線驗證 | `ResizeVerification.Run` 核對七種插值、指定比例、32F 與 64UC2、無效輸入及桌面文件兩種預設。桌面實際匯出並讀回 3 × 3 全像素，復原後完成其他回歸。指定插值與比例的桌面入口見 PROC-018。 |
 | PROC-002 | `cvtColor` 的 BGR↔GRAY | `vw::gray`、`vw::bgr`、`vw_process(7)`，處理與各檢測流程 | 8UC1／3，灰階預覽還原 BGR | 已離線驗證 | `RunProcessing` 的標準 RGB 色塊分箱；其餘色彩空間見 PROC-003。 |
-| PROC-003 | `cvtColor`、`cvtColorTwoPlane`、`demosaicing` | 待接 | HSV／Lab／YUV、RGB／RGBA、Bayer 等轉換碼及深度 | 待盤點 | `imgproc.hpp` 的 `ColorConversionCodes` 逐值對照。 |
+| PROC-003 | `cvtColor`、`cvtColorTwoPlane`、`demosaicing` | 基本色序見 PROC-019 | HSV／Lab／YUV、Bayer 等轉換碼及深度 | 待盤點 | `imgproc.hpp` 的 `ColorConversionCodes` 逐值對照。 |
 | PROC-004 | `GaussianBlur`、`medianBlur`、`Canny` | `vw_process(11–13)`，平滑與邊緣 | 3～99 奇數核；自動 sigma；灰階 Canny 預設 aperture/L1、雙門檻 | 已實作待驗證 | 既有驗收拒絕錯誤核心與門檻順序。補像素、邊界、梯度重載及可調參數。 |
 | PROC-005 | `threshold`，固定、`THRESH_OTSU`、`THRESH_TRIANGLE` | 二值化的 `ImageProcessingDocument.Apply`／`vw_threshold_raw`。原生 `vw_process(14,15,24)` 仍可供既有呼叫使用 | 8UC1，固定門檻 0～255；兩種自動法可搭配五種 `THRESH_*` 輸出；二值亮度 1～255，輸出同尺寸 | 已離線驗證 | `RunThresholdAndMorphology` 驗證三種方法各五種像素規則、等於固定門檻的邊界、指定亮度及非法模式。桌面操作 Triangle 反向二值與復原。 |
 | PROC-006 | `adaptiveThreshold` | `ImageProcessingDocument.Apply`／`vw_process(16)`，自適應門檻 | 8UC1，Gaussian／平均值 × 二值／反向；區塊 3～99 奇數、C −255～255、亮度 1～255 | 已離線驗證 | 像素自測涵蓋四種組合、方法差異、無效區塊及處理串接。 |
@@ -75,7 +75,8 @@
 | PROC-016 | `getStructuringElement` 的矩形尺寸、自訂錨點與 `erode`／`dilate`／`morphologyEx` 的空核心預設 | C# `CreateMorphologyKernel`、`ErodeRaw`、`DilateRaw`、`MorphologyRaw` | 四種 8UC1 結構元素，置中與自訂錨點，含非方形及偶數尺寸。空核心由對應原生運算採用預設 | 已離線驗證 | `RawMorphologyVerification.VerifyKernels` 逐格核對四種形狀，核對兩類入口的空核心錨點差異、重複次數、hit-or-miss 及無效尺寸和錨點。 |
 | PROC-017 | OpenCV 5 的 `CV_Bool` 形態學 | C# `FromSamples(ImageDepth.Boolean)`、`MorphologyRaw`、`ErodeRaw`、`DilateRaw` | 0／1 布林樣本。原生侵蝕、膨脹、開、閉保留布林深度。梯度、頂帽、黑帽、hit-or-miss 拒絕布林來源 | 已離線驗證 | `RawMorphologyVerification.VerifyBoolean` 核對四種輸出、直接膨脹與侵蝕、三通道及常數邊界，驗證錯誤模式和非 0／1 輸入拒絕。 |
 | PROC-018 | `resize` 的進階桌面入口 | 影像處理「自訂插值縮放」「依比例縮放」／`vw_process(25,26)` | 指定兩軸尺寸或獨立倍率及七種插值。支援正常套用、另存及復原 | 已離線驗證 | `ResizeVerification.VerifyAdvancedDocument` 核對數值、預期像素及失敗保留歷程。桌面實際另存三個 4 × 1 PNG，逐像素證實尺寸、倍率和插值均由對應輸入控制。 |
-| PROC-019 | `COLOR_BGR2BGRA` 至 `COLOR_RGBA2GRAY` | 灰階桌面見 PROC-002。原生直通入口待接 | 灰階、BGR、RGB、BGRA、RGBA 互轉，深度 8U／16U／32F。α 依轉換保留、移除或填入不透明值 | 待實作 | [同一靜態庫探針](.build/evidence/color-layouts/probe.txt) 已核對 16U 的 α 保留與補值，32F 灰階及補不透明值。加入 C# 色序及逐樣本驗收。 |
+| PROC-019 | `cvtColor` 的 `COLOR_BGR2BGRA` 至 `COLOR_RGBA2GRAY` | C# `ConvertColor`／`vw_color_layout`。灰階桌面見 PROC-002 | 灰階、BGR、RGB、BGRA、RGBA 互轉，深度 8U／16U／32F。α 依轉換保留、移除或填入不透明值 | 已離線驗證 | `ColorLayoutVerification.Run` 覆蓋 25 種 8U 色序組合、16U α 與 PNG 往返、32F 灰階容差與 α 補值、錯誤型別及色序。 |
+| PROC-020 | `cvtColor` 的 BGR565／BGR555 打包與展開 | 待接 | 原始 8U 灰階、BGR、RGB、BGRA、RGBA 與兩個交錯位元組的打包像素互轉 | 待實作 | 對照 `ColorConversionCodes` 12～31。驗證量化、BGR555 的單位元 α、色序及非 8U 輸入拒絕。 |
 | AOI-001 | `connectedComponentsWithStats`、`threshold`、`absdiff`、`bitwise_and` | `AoiCore`／`vw_aoi_inspect`、`vw_aoi_compare`，AOI 三個分頁 | 8U、8 連通、ROI、像素面積、外接框及質心；比較、亮區、暗區，輸出標記、配方 JSON、CSV | 已離線驗證 | `AoiSelfCheck.Run`。連通標籤、4 連通、ltype 及算法選項另行盤點。 |
 | AOI-002 | `phaseCorrelate`、`matchTemplate`、`findTransformECC`、`warpAffine` | AOI 檢查的配準選項 | 平移及小角度，既有正規化相似度及有效邊界；其他 motion、模板度量與遮罩待接 | 已離線驗證 | `AoiSelfCheck.Run`。補模板比對及配準獨立入口。 |
 | AOI-003 | `findContours`、`findContoursLinkRuns`、`approxPolyDP`、`moments`、`fitEllipse*`、`fitLine`、`minAreaRect` | C# 既有幾何操作；原生輪廓和擬合待接 | 二值圖、輪廓階層、亞像素、孔洞、面積與誤差 | 待實作 | `imgproc_shape`。合成圖驗證輪廓、孔洞、面積與座標。 |

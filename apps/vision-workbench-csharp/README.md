@@ -144,4 +144,16 @@ OpenCV 以比例算出整數尺寸，再依插值法決定如何取樣。相同�
 
 ## C# 原始樣本旋轉與翻轉
 
-`NativeVision.RotateRaw(image, RotateMode.Clockwise90)` 以 OpenCV 將影像順時針旋轉 90°，結果交換寬高。也可指定 `Counterclockwise90` 或 `Rotate180`。`NativeVision.FlipRaw(image, flipCode)` 的零值上下翻轉，正值左右翻轉，負值同時翻轉兩軸。各操作回傳獨立原生矩陣並保留深度和通道順序。90° 旋轉受此版本 OpenCV 的轉置型別限制，成品已驗證 16 位元四通道的結果。
+`NativeVision.RotateRaw(image, RotateMode.Clockwise90)` 以 OpenCV 將影像順時針旋轉 90°，結果交換寬高。也可指定 `Counterclockwise90` 或 `Rotate180`。`NativeVision.FlipRaw(image, flipCode)` 的零值上下翻轉，正值左右翻轉，負值同時翻轉兩軸。各操作回傳獨立原生矩陣並保留深度和通道順序。90° 旋轉使用 OpenCV 的軸順序轉置，成品已驗證每像素 5 與 40 位元組的原始矩陣。
+
+## C# 灰階、RGB 與透明色序轉換
+
+`NativeVision.ConvertColor` 可將 8U、16U 或 32F 的單通道灰階、BGR、RGB、BGRA 或 RGBA 矩陣轉成指定色序。以 `NativeImage.FromSamples` 建立 RGB／RGBA 時指定 `rgb: true`。解碼或轉換回傳的影像帶有自己的色序標記。
+
+~~~csharp
+using var source = NativeVision.DecodeRaw(File.ReadAllBytes(inputPath), ImageReadMode.Unchanged);
+using var rgba = NativeVision.ConvertColor(source, ImageColorLayout.Rgba);
+using var bgra = NativeVision.ConvertColor(rgba, ImageColorLayout.Bgra);
+~~~
+
+OpenCV 依目的通道數保留或移除 alpha。若來源缺少 alpha，8U、16U 與 32F 分別補 255、65535 與 1.0。轉成相同色序時會回傳獨立副本。原始 PNG 編碼接受 8U／16U 灰階、BGR 或 BGRA，可先把 RGB／RGBA 轉成編碼所需的色序。

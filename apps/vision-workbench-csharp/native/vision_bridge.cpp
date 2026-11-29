@@ -664,8 +664,48 @@ VW_API int vw_orient_raw(const void* input, int flip, int value, void** output) 
         auto result = std::make_unique<cv::Mat>();
         if (flip)
             cv::flip(source, *result, value);
-        else
+        else if (value == cv::ROTATE_180)
             cv::rotate(source, *result, value);
+        else
+        {
+            // 依軸排列的轉置可處理一般 transpose 不支援的像素寬度。
+            cv::transpose(source, std::vector<int>{1, 0}, *result);
+            cv::flip(*result, *result, value == cv::ROTATE_90_CLOCKWISE ? 1 : 0);
+        }
+        *output = result.release();
+    });
+}
+
+/// 在灰階、BGR／RGB、BGRA／RGBA 間轉換，保留原始深度。
+VW_API int vw_color_layout(const void* input, int source_rgb, int target_channels, int target_rgb, void** output) noexcept
+{
+    return vw::guard([&]
+    {
+        if (!output)
+            throw std::invalid_argument("色彩轉換輸出指標不可為空。");
+        *output = nullptr;
+        const auto& source = vw::matrix(input);
+        const int channels = source.channels();
+        const int depth = source.depth();
+        if ((channels != 1 && channels != 3 && channels != 4)
+            || (target_channels != 1 && target_channels != 3 && target_channels != 4)
+            || source_rgb < 0 || source_rgb > 1 || (channels == 1 && source_rgb != 0)
+            || target_rgb < 0 || target_rgb > 1 || (target_channels == 1 && target_rgb != 0)
+            || (depth != CV_8U && depth != CV_16U && depth != CV_32F))
+            throw std::invalid_argument("色彩轉換須使用 8U、16U 或 32F 的灰階、三通道或四通道影像。");
+        auto result = std::make_unique<cv::Mat>();
+        if (channels == target_channels && source_rgb == target_rgb)
+            source.copyTo(*result);
+        else
+        {
+            // 同組 cvtColor 代碼可用 dstCn 改變通道數，並以代碼決定是否互換紅藍。
+            int code = source_rgb == target_rgb ? cv::COLOR_BGR2BGRA : cv::COLOR_BGR2RGB;
+            if (channels == 1)
+                code = cv::COLOR_GRAY2BGR;
+            else if (target_channels == 1)
+                code = source_rgb ? cv::COLOR_RGB2GRAY : cv::COLOR_BGR2GRAY;
+            cv::cvtColor(source, *result, code, target_channels);
+        }
         *output = result.release();
     });
 }

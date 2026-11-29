@@ -63,13 +63,16 @@ internal enum ResizeInterpolation { Nearest, Linear, Cubic, Area, Lanczos4, Line
 /// <summary>對應 OpenCV 的三個直角旋轉代碼。</summary>
 internal enum RotateMode { Clockwise90, Rotate180, Counterclockwise90 }
 
+/// <summary>指定灰階或三、四通道的原始像素排列。</summary>
+internal enum ImageColorLayout { Gray, Bgr, Rgb, Bgra, Rgba }
+
 /// <summary>描述原生矩陣的尺寸、OpenCV 深度代碼、通道數及每通道樣本的位元組數。</summary>
 internal readonly record struct ImageSampleLayout(int Width, int Height, int Depth, int Channels, int SampleBytes);
 
 /// <summary>持有獨立的 cv::Mat，並讓 P/Invoke 在呼叫期間保留其生命週期。</summary>
 internal sealed class NativeImage : SafeHandle
 {
-    /// <summary>辨識明確以 RGB 解碼的影像，避免以 BGR 解讀後預覽或編碼。</summary>
+    /// <summary>辨識 RGB／RGBA 樣本，避免以 BGR／BGRA 解讀後預覽或編碼。</summary>
     internal bool IsRgb { get; }
 
     /// <summary>接管由橋接 DLL 配置的 cv::Mat；呼叫端不得再次釋放同一指標。</summary>
@@ -114,12 +117,14 @@ internal sealed class NativeImage : SafeHandle
         }
     }
 
-    /// <summary>複製 Windows x64 小端序交錯樣本。布林樣本為單一位元組的 0 或 1，彩色以 BGR 或 BGRA 排列。</summary>
-    internal static NativeImage FromSamples(byte[] samples, int width, int height, ImageDepth depth, int channels)
+    /// <summary>複製 Windows x64 小端序交錯樣本。布林樣本用 0 或 1；彩色預設 BGR／BGRA，可指定 RGB／RGBA。</summary>
+    internal static NativeImage FromSamples(byte[] samples, int width, int height, ImageDepth depth, int channels, bool rgb = false)
     {
         ArgumentNullException.ThrowIfNull(samples);
+        if (rgb && channels is not (3 or 4))
+            throw new ArgumentException("RGB 或 RGBA 標記須搭配三或四通道。", nameof(channels));
         NativeVision.Check(NativeVision.ImageFromSamples(samples, samples.Length, width, height, depth, channels, out var pointer));
-        return Adopt(pointer);
+        return Adopt(pointer, rgb);
     }
 
     /// <summary>將 8 位元灰階或 BGR 複製為表單用的 24 位元 Bitmap。</summary>
@@ -221,6 +226,23 @@ internal static class NativeVision
     /// <summary>以受控陣列的實際長度限制原生樣本複製。</summary>
     internal static void CopySamples(NativeImage image, byte[] samples) =>
         Check(CopySampleBuffer(image, samples, samples.Length));
+
+    /// <summary>轉換灰階或彩色通道排列，保留深度，並更新結果的 RGB／RGBA 標記。</summary>
+    internal static NativeImage ConvertColor(NativeImage input, ImageColorLayout target)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        var (channels, rgb) = target switch
+        {
+            ImageColorLayout.Gray => (1, false),
+            ImageColorLayout.Bgr => (3, false),
+            ImageColorLayout.Rgb => (3, true),
+            ImageColorLayout.Bgra => (4, false),
+            ImageColorLayout.Rgba => (4, true),
+            _ => throw new ArgumentOutOfRangeException(nameof(target), "不支援指定的像素排列。")
+        };
+        Check(ConvertColorImage(input, input.IsRgb ? 1 : 0, channels, rgb ? 1 : 0, out var pointer));
+        return NativeImage.Adopt(pointer, rgb);
+    }
 
     /// <summary>旋轉原始樣本。90 度會交換影像寬高，結果保留通道順序及深度。</summary>
     internal static NativeImage RotateRaw(NativeImage input, RotateMode mode) =>
@@ -481,6 +503,11 @@ internal static class NativeVision
     /// <summary>依旗標解讀旋轉代碼或翻轉方向，結果由呼叫端接管。</summary>
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_orient_raw")]
     private static extern int OrientImage(NativeImage input, int flip, int value, out IntPtr output);
+
+    /// <summary>把來源與目的的通道順序交給 OpenCV，並接管回傳的原生矩陣。</summary>
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_color_layout")]
+    private static extern int ConvertColorImage(NativeImage input, int sourceRgb, int targetChannels, int targetRgb,
+        out IntPtr output);
 
     /// <summary>取得編碼向量及其連續位元組，直到釋放擁有者前皆有效。</summary>
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_image_encode")]

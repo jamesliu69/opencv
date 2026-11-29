@@ -39,7 +39,12 @@ internal static class OrientationVerification
         byte[] multichannel = Enumerable.Range(0, 80).Select(index => (byte)index).ToArray();
         using var wide = NativeImage.FromSamples(multichannel, 2, 1, ImageDepth.UInt64, 5);
         Expect(wide, new Size(2, 1), NativeVision.FlipRaw(wide, 1), [.. multichannel[40..], .. multichannel[..40]]);
-        Reject(() => NativeVision.RotateRaw(wide, RotateMode.Clockwise90).Dispose());
+        Expect(wide, new Size(1, 2), NativeVision.RotateRaw(wide, RotateMode.Counterclockwise90),
+            [.. multichannel[40..], .. multichannel[..40]]);
+        byte[] fiveChannels = Enumerable.Range(0, 20).Select(index => (byte)index).ToArray();
+        using var narrow = NativeImage.FromSamples(fiveChannels, 2, 2, ImageDepth.UInt8, 5);
+        Expect(narrow, new Size(2, 2), NativeVision.RotateRaw(narrow, RotateMode.Clockwise90),
+            [.. fiveChannels[10..15], .. fiveChannels[..5], .. fiveChannels[15..20], .. fiveChannels[5..10]]);
         Reject(() => NativeVision.RotateRaw(gray, (RotateMode)3).Dispose());
     }
 
