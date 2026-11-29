@@ -16,5 +16,6 @@
 | K12 | 正式簽發、公鑰與實際客戶 License.xml 交付程序未驗收 | PENDING：只由授權方安全簽發，私鑰不得封裝 |
 | K13 | 已實作 Recipe 校正綁定（`<Calibration id version/>`，發布與載入 fail-closed，金樣本與候選皆先去畸變）、校正公制尺度與夾具原點、TemplateLocation/Caliper 並陳 mm 與夾具座標；公制換算非有限值回 ERROR。公制合理邊界（尺度 1e-9–1e3 mm/px、標件長度與實測像素 ≤1e9、夾具原點 ≤1e6 px）為工程預設。已具備原生圓（放射取樣）與線（線帶取樣）次像素邊緣取樣及擬合原語（合成抗鋸齒影像誤差 <0.1 px、<0.001°，不等同實機精度），尚未整合為 Recipe 工具。每工具多 ROI 已實作（亮度/暗點/金樣本差異/影像品質/QR，AND 語意；Caliper 與模板定位不支援；ROI 僅矩形，尚無旋轉/多邊形 ROI、排除區域與 Undo/Redo）。已整合進階幾何量測、DAG、OCR、AI 與離線多相機群組；mm 僅為尺度換算，未經實機校正標準件驗證 | PENDING：其餘項目與邊界值確認；實機 BLOCKED |
 | K16 | 自我測試框架：任一檢查若在主執行緒建立 WinForms 控件，會安裝 WindowsFormsSynchronizationContext，使後續 await 續體永久等待（本輪 K13 測試曾令 Modbus 檢查卡死逾 15 分鐘） | 已緩解：每個 Check 重置 SynchronizationContext，並加入看門狗（20 分鐘＋5 ms×cycles 逾時即記 FAIL 並 exit 2）；自我測試不得在主執行緒建立 Form |
+| K17 | 依負責人指示（2811887041），首次啟動不再強制設定密碼：`InitializeDefaultAdministrator()` 在未初始化時建立空密碼 `admin`，登入框提示預設帳號；新增及重設密碼仍要求 ≥12 字元。ACCEPTANCE G6 與 ADR-009 已隨之改為「預設空密碼不強制修改」。空密碼帳號可登入代表任何能操作該機的人皆具管理員權限 | DEVELOPMENT 便利行為；商用／客戶部署前須由負責人確認是否還原為強制首次設定密碼（或首次登入強制改密），並同步調整 G6 定義 |
 
 非所有缺陷均已排除。未執行驗收不填 PASS；所有剩餘功能見 [需求矩陣](../development/REQUIREMENTS_MATRIX.md)。
