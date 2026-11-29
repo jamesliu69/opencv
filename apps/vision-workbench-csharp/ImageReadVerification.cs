@@ -12,6 +12,9 @@ internal static class ImageReadVerification
     /// <summary>兩個 RGBA 像素分別存有不透明度 40 和 0，保留透明像素的色彩樣本。</summary>
     private const string Rgba8 = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGPgEpHT+LUggAEACMkCTzNS6ogAAAAASUVORK5CYII=";
 
+    /// <summary>兩個獨立產生的 16 位元 RGBA 像素，第二個像素透明但仍含色彩。</summary>
+    private const string Rgba16 = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABEAYAAACksqPJAAAAGUlEQVR4nGNgYGRhOFH9b+f//0ImDEwMDAAv1QVGCfgm/wAAAABJRU5ErkJggg==";
+
     /// <summary>透過原生讀取入口檢查複製出的所有樣本及常見旗標、EXIF 和無效輸入。</summary>
     internal static void Run()
     {
@@ -81,6 +84,72 @@ internal static class ImageReadVerification
         Reject(() => NativeVision.DecodeRaw(gray, ImageReadMode.ReducedHalf | ImageReadMode.ReducedQuarter).Dispose(), "不能同時選兩種縮減倍率。");
         Reject(() => NativeVision.DecodeRaw(gray, (ImageReadMode)8).Dispose(), "現行編譯設定未提供 GDAL 讀取。");
         Reject(() => NativeVision.DecodeRaw([1, 2, 3], ImageReadMode.Unchanged).Dispose(), "損壞資料須回報解碼失敗。");
+    }
+
+    /// <summary>往返六種原生 PNG 型別，並驗證從檔案匯出時的來源與失敗保護。</summary>
+    internal static void RunOriginalPng(string fixtures)
+    {
+        byte[] gray = Convert.FromBase64String(Gray16);
+        byte[] rgba = Convert.FromBase64String(Rgba8);
+        byte[] rgba16 = Convert.FromBase64String(Rgba16);
+        foreach (var (input, mode, depth, channels) in new[]
+        {
+            (gray, ImageReadMode.Grayscale, 0, 1),
+            (rgba, ImageReadMode.Bgr, 0, 3),
+            (rgba, ImageReadMode.Unchanged, 0, 4),
+            (gray, ImageReadMode.Unchanged, 2, 1),
+            (gray, ImageReadMode.PreserveDepth | ImageReadMode.Bgr, 2, 3),
+            (rgba16, ImageReadMode.Unchanged, 2, 4)
+        })
+        {
+            using var original = NativeVision.DecodeRaw(input, mode);
+            Require(original.Layout.Depth == depth && original.Layout.Channels == channels, "原始 PNG 測試型別不符。");
+            var samples = original.CopySamples();
+            if (channels == 4 && depth == 2)
+                Require(samples.AsSpan().SequenceEqual(Convert.FromHexString("7BC800040100B9FE02003412FFFF0000")), "16 位元 BGRA 測試樣本不符。");
+            foreach (int level in new[] { 0, 9 })
+            {
+                var encoded = NativeVision.Encode(original, jpeg: false, level, progressive: false);
+                using var restored = NativeVision.DecodeRaw(encoded, ImageReadMode.Unchanged);
+                Require(restored.Layout == original.Layout && restored.CopySamples().AsSpan().SequenceEqual(samples),
+                    $"PNG 往返改變型別或樣本：深度 {depth}、通道 {channels}、壓縮 {level}。");
+            }
+        }
+
+        using var rgb = NativeVision.DecodeRaw(rgba, ImageReadMode.Rgb);
+        Reject(() => NativeVision.Encode(rgb, jpeg: false, level: 9, progressive: false), "PNG 編碼不得將 RGB 當成 BGR。");
+        using var bgra = NativeVision.DecodeRaw(rgba, ImageReadMode.Unchanged);
+        Reject(() => NativeVision.Encode(bgra, jpeg: true, level: 90, progressive: false), "JPEG 編碼應拒絕會捨棄 alpha 的輸入。");
+        byte[] hdr = [.. "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n"u8, 128, 64, 32, 129, 0, 0, 0, 0];
+        using var floating = NativeVision.DecodeRaw(hdr, ImageReadMode.Unchanged);
+        Require(floating.Layout.Depth == 5, "HDR 測試資料應解碼成 32F。");
+        Reject(() => NativeVision.Encode(floating, jpeg: false, level: 9, progressive: false), "PNG 編碼應拒絕會失去精度的浮點輸入。");
+
+        var inputPath = Path.Combine(fixtures, "來源 16 位元.png");
+        var outputPath = Path.Combine(fixtures, "來源另存.png");
+        File.WriteAllBytes(inputPath, rgba16);
+        ImageFiles.SaveOriginalPng(inputPath, outputPath, 9);
+        byte[] saved = File.ReadAllBytes(outputPath);
+        using var fileResult = NativeVision.DecodeRaw(saved, ImageReadMode.Unchanged);
+        Require(fileResult.Layout == new ImageSampleLayout(2, 1, 2, 4, 2)
+            && fileResult.CopySamples().AsSpan().SequenceEqual(Convert.FromHexString("7BC800040100B9FE02003412FFFF0000")),
+            "Unicode 路徑的原始樣本 PNG 輸出內容不符。");
+        foreach (string protectedPath in new[] { inputPath, outputPath })
+        {
+            try
+            {
+                ImageFiles.SaveOriginalPng(inputPath, protectedPath, 9, outputPath);
+                throw new InvalidOperationException("原始 PNG 匯出應保護來源與已開啟的文件。");
+            }
+            catch (IOException exception) when (exception.Message == "請選擇其他輸出路徑，以免覆寫來源。") { }
+        }
+        var damaged = Path.Combine(fixtures, "損壞來源.png");
+        File.WriteAllBytes(damaged, [1, 2, 3]);
+        Reject(() => ImageFiles.SaveOriginalPng(damaged, outputPath, 9), "損壞的來源不能取代已存在的輸出。");
+        Require(File.ReadAllBytes(inputPath).AsSpan().SequenceEqual(rgba16)
+            && File.ReadAllBytes(outputPath).AsSpan().SequenceEqual(saved)
+            && !Directory.EnumerateFiles(fixtures, ".workbench-*.tmp").Any(),
+            "拒絕覆寫或編碼失敗後必須保留檔案並清理暫存。");
     }
 
     /// <summary>確認橋接回報無效模式或資料，並釋放意外成功的物件。</summary>

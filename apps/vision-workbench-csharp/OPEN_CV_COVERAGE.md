@@ -17,7 +17,7 @@
 | `flann` | 依賴編入 | `opencv2/flann.hpp`、`flann/miniflann.hpp` 等。盤點精確及近鄰索引、距離、搜尋與索引持久化。 |
 | `geometry` | 依賴編入 | `opencv2/geometry.hpp`。現有幾何 UI 多由 C# 及 NetTopologySuite 實作，橋接另有校正及幾何支援。盤點 2D、3D、線段、姿態與需 Eigen 的項目。 |
 | `highgui` | 未編入 | `opencv2/highgui.hpp`。逐項對照現有 WinForms 視窗、滑鼠與影像預覽。另盤點 Win32、OpenGL 與外部 GUI 後端。 |
-| `imgcodecs` | 已編入 | `opencv2/imgcodecs.hpp`。目前以 `imdecode` 解碼 8U BGR PNG／JPEG，GDI+ 負責輸出。盤點旗標、格式、深度、多頁、動畫及中繼資料。 |
+| `imgcodecs` | 已編入 | `opencv2/imgcodecs.hpp`。PNG／JPEG 已有 `imdecode`、`imencode` 與 GDI+ 快速另存。已對接原生型別讀取及 8／16 位元 PNG 輸出。其餘旗標、格式、多頁、動畫及中繼資料見 IO 各列。 |
 | `imgproc` | 已編入 | `opencv2/imgproc.hpp`。影像處理與 AOI 有部分入口，以下按門檻、形態學、繪圖、輪廓等區分。 |
 | `java` | 未編入 | Java 與 Android 語言繫結及平台相機介面，列為重複語言繫結及平台差異。 |
 | `js` | 未編入 | JavaScript／WebAssembly 繫結。算法隨原生模組盤點。 |
@@ -51,8 +51,9 @@
 | IO-003 | `imread`（值回傳及指定輸出）、`imdecode(..., Mat*)`、`IMREAD_LOAD_GDAL`；檔案與預配置用途 | 已有預設檔案開啟及 IO-007 的原始位元組入口，仍待接其他用途 | 預配置重用、原始像素 UI 與 GDAL 特殊格式 | 待實作 | 先將 IO-007 接入正常檔案操作及明確的預覽轉換。另驗證 Windows GDAL 建置與相依。 |
 | IO-004 | `imreadmulti`、`imdecodemulti`、`imencodemulti`、`imcount`、`ImageCollection` | 待接 | 全部或範圍取頁、逐頁迭代、格式相容性 | 待實作 | `imgcodecs.hpp`。確認 TIFF 建置、記憶體限制和取消。 |
 | IO-005 | `*WithMetadata`、`*animation`、`haveImageReader`／`haveImageWriter` | 待接 | EXIF、ICC 等中繼資料，動畫影格、時間與重複，讀寫能力探測 | 待實作 | 按每個 codec 的 CMake 開關實測及補可分發授權。 |
-| IO-006 | `imencode` 其他寫入旗標及格式、`imwrite`、`imwritemulti` | 待接或待對照等效檔案入口 | PNG 二值化／策略／濾波，JPEG 重啟間隔、亮度／色度、取樣等；原生 alpha、深度、其他格式 | 待盤點 | 逐項核對 `ImwriteFlags`，以生成的 `cvconfig.h` 確認本批 libpng 和 libjpeg-turbo，另驗證每個編碼後端的旗標行為。 |
+| IO-006 | `imencode` 其他寫入旗標及格式、`imwrite`、`imwritemulti` | 待接或待對照等效檔案入口 | PNG 二值化／策略／濾波／zlib 緩衝，JPEG 重啟間隔、亮度／色度、取樣等與其他格式 | 待盤點 | 對照 `ImwriteFlags` 與實際建置的 libpng、libjpeg-turbo，另驗證各旗標行為。原始型別 PNG 見 IO-008。 |
 | IO-007 | `imdecode(buf, flags)` 原生型別讀取 | C# `NativeVision.DecodeRaw`／`vw_image_decode_mode` | `UNCHANGED`、灰階、BGR、RGB、`ANYDEPTH`、`ANYCOLOR`、縮減 2／4／8、忽略 EXIF。回傳 `NativeImage`，支援旗標組合由解碼器解讀 | 已離線驗證 | `ImageReadVerification.Run` 核對已知 PNG 逐樣本、色序、深度、縮減尺寸與 JPEG EXIF 尺寸。拒絕衝突旗標、GDAL 與損壞資料。更廣格式、縮減像素容差及 UI 見 IO-003 等列。 |
+| IO-008 | `imencode(".png", Mat, ...)` 原始樣本 | `NativeVision.Encode(NativeImage, ...)`、`ImageFiles.SaveOriginalPng`，影像處理頁「來源另存 PNG」 | 灰階、BGR、BGRA 各支援 8U／16U，壓縮 0～9。RGBA 檔的 alpha 與透明區色彩保留。原檔中繼資料見 IO-005 | 已離線驗證 | `RunOriginalPng` 驗證六種型別、壓縮兩端、逐樣本、Unicode、拒絕浮點與誤用色序及失敗保護。桌面由 WIC 讀回 Gray16、Bgra32 及處理結果。 |
 | PROC-001 | `resize` | `vw_process(1)`，指定尺寸縮放 | 兩軸皆縮小用 `INTER_AREA`，其餘 `INTER_LINEAR`；邊長 1～16384、總像素至 4,000 萬 | 已實作待驗證 | 既有驗收拒絕面積超限。補像素、單軸、`fx/fy` 和插值變體。 |
 | PROC-002 | `cvtColor` 的 BGR↔GRAY | `vw::gray`、`vw::bgr`、`vw_process(7)`，處理與各檢測流程 | 8UC1／3，灰階預覽還原 BGR | 已離線驗證 | `RunProcessing` 的標準 RGB 色塊分箱；其餘色彩空間見 PROC-003。 |
 | PROC-003 | `cvtColor`、`cvtColorTwoPlane`、`demosaicing` | 待接 | HSV／Lab／YUV、RGB／RGBA、Bayer 等轉換碼及深度 | 待盤點 | `imgproc.hpp` 的 `ColorConversionCodes` 逐值對照。 |

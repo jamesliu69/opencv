@@ -66,7 +66,9 @@ internal sealed class ProcessingPane : UserControl, IWorkbenchActivity
         var fileRow = AddRow(_form);
         AddButton(fileRow, "開啟影像", async (_, _) => await OpenImageAsync());
         _save = AddButton(fileRow, "另存結果", async (_, _) => await ExportImageAsync(useOpenCv: false));
-        _encode = AddButton(AddRow(_form), "OpenCV 編碼另存", async (_, _) => await ExportImageAsync(useOpenCv: true));
+        var encodeRow = AddRow(_form);
+        _encode = AddButton(encodeRow, "OpenCV 編碼另存", async (_, _) => await ExportImageAsync(useOpenCv: true));
+        AddButton(encodeRow, "來源另存 PNG", async (_, _) => await ExportOriginalPngAsync());
         _form.Controls.Add(_source);
         _form.Controls.Add(_dimensions);
         _form.Controls.Add(new Label { Text = "處理分類", AutoSize = true, Margin = new Padding(3, 12, 3, 3) });
@@ -243,6 +245,25 @@ internal sealed class ProcessingPane : UserControl, IWorkbenchActivity
             save = () => ImageFiles.SaveWithOpenCv(image, path, settings.Level, settings.Progressive, sources);
         }
         await ChangeAsync(save, "正在儲存結果…", $"已儲存 {Path.GetFileName(path)}。", replacePixels: false);
+    }
+
+    /// <summary>選取來源檔並原樣編碼像素，與目前文件的處理結果各自保存。</summary>
+    private async Task ExportOriginalPngAsync()
+    {
+        using var open = new OpenFileDialog { Filter = "PNG／JPEG 影像|*.png;*.jpg;*.jpeg", Title = "選擇原始影像" };
+        if (open.ShowDialog(this) != DialogResult.OK) return;
+        string source = open.FileName;
+        using var save = new SaveFileDialog
+        {
+            Filter = "PNG 影像|*.png", DefaultExt = "png", Title = "來源另存 PNG",
+            InitialDirectory = Path.GetDirectoryName(source)!,
+            FileName = Path.GetFileNameWithoutExtension(source) + "-原始樣本.png"
+        };
+        if (save.ShowDialog(this) != DialogResult.OK || ChooseEncoding(jpeg: false) is not { } settings) return;
+        string path = save.FileName;
+        string[] sources = _document.SourcePath is string current ? [current] : [];
+        await ChangeAsync(() => ImageFiles.SaveOriginalPng(source, path, settings.Level, sources),
+            "正在編碼原始樣本…", $"已儲存原始樣本 {Path.GetFileName(path)}。", replacePixels: false);
     }
 
     /// <summary>只顯示目標格式可用的參數，取消對話框時尚未寫入檔案。</summary>

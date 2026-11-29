@@ -2,7 +2,7 @@
 
 工作樹為 `D:\Github\opencv-workbench-csharp`，分支為 `codex/vision-workbench-csharp`。v2 基線是 `9ad5df34b8766edea41d95119c58999d7fc50ef1`。OpenCV 來源提交及逐項狀態見 [OPEN_CV_COVERAGE.md](OPEN_CV_COVERAGE.md)。
 
-從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 提交為 `7c09c0a0edd90ed9442b45a799200951cc9badf0`，批次 02 提交為 `950f93c154dce27d334d578742a7d286fba3c0b1`。批次 03 提交主旨為 `feat(vision-workbench): 保留 OpenCV 解碼的原始深度與通道`。
+從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 提交為 `7c09c0a0edd90ed9442b45a799200951cc9badf0`，批次 02 為 `950f93c154dce27d334d578742a7d286fba3c0b1`，批次 03 為 `654537f87a8c3accdf3cfc1ac73a322e98726d91`。批次 04 提交主旨為 `feat(vision-workbench): 保留來源 PNG 的原始位元深度與 alpha`。
 
 ## 批次 01　門檻與形態學
 
@@ -29,6 +29,15 @@
 - **免安裝包**　`dist/20261129-075715-535/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `A3B660A21404A81C06D03347BE7F310A17D0AB410AD66AE496E444ACBDB9EDBB`。
 - **盤點**　矩陣 50 列，含 15 列已離線驗證、4 列已實作待驗證、10 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
 
+## 批次 04　來源另存 PNG
+
+- **基線**　舊編碼橋接拒絕以 `IMREAD_UNCHANGED` 成功讀入的 16UC1 及 8UC4。[橋接基線](.build/evidence/native-read-fixtures/encode-before.txt)
+- **入口**　「影像處理」→「來源另存 PNG」另外選來源及輸出，再設定壓縮級別。解析來源時使用 `IMREAD_UNCHANGED`，由原子輸出保護來源與處理頁已開啟的檔案。C# 可直接傳入 `NativeImage`。輸出保留像素與 alpha，原檔中繼資料的處理見 IO-005。
+- **Release 與離線驗收**　12 項成品自測通過。灰階、BGR、BGRA 各以 8U／16U 及壓縮 0／9 往返逐樣本吻合。驗證 16 位元透明像素的原始色彩、Unicode、錯誤色序、32F、JPEG 拒絕 alpha 及來源保護。壞檔失敗時保留既有輸出且未留下暫存檔。[Release 驗收](dist/20261129-080324-074/verification.txt)
+- **桌面驗收**　同一 ZIP 乾淨解壓並開啟八分頁程式。用「來源另存 PNG」先取消，再匯出 Gray16 和 Bgra32。由 WIC 讀回精確尺寸、像素格式與所有已知樣本。兩張來源雜湊未變，先前處理的菱形梯度再另存後仍有相同的 81 個像素。[桌面報告](.build/evidence/processing-ui-20261129-080449-254/report.txt)
+- **免安裝包**　`dist/20261129-080324-074/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `2642B3F7CAD6420143485BB77EA8DA4E02F12EAA2D1AA53E8830791923EE8B4D`。
+- **盤點**　矩陣 51 列，含 16 列已離線驗證、4 列已實作待驗證、10 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
+
 ## 重跑
 
 ```powershell
@@ -36,13 +45,13 @@
 ./build-windows.ps1 -OpenCvBuild ./.build/opencv
 $zip = Get-ChildItem ./dist -Recurse -Filter OpenCV-Vision-Workbench-CSharp-Windows-x64.zip |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
-./verify-processing-ui.ps1 -ZipPath $zip.FullName -CheckOpenCvEncoding
+./verify-processing-ui.ps1 -ZipPath $zip.FullName -CheckOpenCvEncoding -CheckOriginalPng
 ```
 
 沒有靜態庫快取時執行 `./build-windows.ps1`。桌面驗收需同一個 Windows 使用者工作階段。相同成品自測可重跑，不需遠端存取、相機或其他設備。`dist` 及 `.build` 內的驗收檔是產物，每個 checkout 以本節命令重新生成。
 
-## 下一批　保留深度與 alpha 的 PNG 匯出
+## 下一批　PNG 進階編碼旗標
 
-- IO-006 已用兩張已知答案 PNG 建立基線。以 `IMREAD_UNCHANGED` 讀取成功，但既有 `vw_image_encode` 會拒絕 16UC1 及 8UC4。該版 OpenCV 的 libpng 編碼器接受 8U 和 16U。這兩張圖也已嵌入 `ImageReadVerification.cs`。[橋接基線](.build/evidence/native-read-fixtures/encode-before.txt)
-- 第一個實作步驟是以 `NativeImage` 接上 PNG 的深度及 alpha 保留，寫入後重新解碼並核對全部原始樣本。再將原始匯入、預覽及另存接到使用者操作，讓 8 位元預覽與原始樣本各自保留。
+- 已以同一 OpenCV 靜態庫直接呼叫 `imencode`。33 × 16 黑白樣本能輸出 1 位元 PNG，讀回每樣本相符。七種濾波旗標、五種壓縮策略都可產生 PNG，6 位元組 zlib 緩衝實際形成七個 IDAT 區塊。對照輸出、原生探針及 CMake 來源在 `.build/evidence/png-options`。[對照報告](.build/evidence/png-options/probe.txt)
+- 第一個實作步驟是從 IO-006 細分上述旗標，接到同一原生編碼流程並留下預設輸出的回歸驗證。指定壓縮級別會重設策略，參數順序須符合 `grfmt_png.cpp` 的實作。1 位元輸出須限制為已知黑白的 8 位元灰階樣本，避免捨棄其他值。
 - 待細分項包含未接的多深度、alpha、遮罩及門檻數值、非中心的形態學核心、各媒體後端、模型與硬體依賴。完整待辦以覆蓋矩陣為準。

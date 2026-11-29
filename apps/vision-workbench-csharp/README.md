@@ -31,6 +31,8 @@ Windows x64 離線工作台。桌面介面使用 C# WinForms，影像運算透�
 
 在「影像處理」按「OpenCV 編碼另存」，再選擇 PNG 或 JPEG 的檔名。PNG 可設定壓縮級別 0～9。JPEG 可設定品質 0～100 並選用漸進式編碼。按「編碼並儲存」輸出目前的 8 位元彩色結果。按「取消」可回到原畫面。仍可用「另存結果」走原有的快速匯出流程。
 
+要保留來源的 8 或 16 位元樣本及 alpha，在同一頁按「來源另存 PNG」。選擇 PNG 或 JPEG 來源、另一個輸出檔名及 PNG 壓縮級別。此入口保留灰階、色彩與 alpha 像素，依檔案儲存的方向解碼。原檔的 EXIF、ICC 等中繼資料及原始編碼需由來源檔保留。
+
 ## 幾何圖形運算
 
 1. 在工作台最右側開啟「幾何圖形運算」。可直接使用空白畫布，也可開啟 PNG 或 JPEG 底圖。已有直線、箭頭、矩形、橢圓或多邊形標註時，在「影像標註」按「送至幾何運算」。
@@ -57,7 +59,7 @@ Windows x64 離線工作台。桌面介面使用 C# WinForms，影像運算透�
 在同一個 Windows 使用者工作階段執行桌面驗收。它會短暫顯示解壓後的程式及原生檔案對話框，並在 `.build/evidence` 保留輸入、匯出 PNG 與驗收報告。
 
 ~~~powershell
-.\verify-processing-ui.ps1 -ZipPath .\dist\<建置時間>\OpenCV-Vision-Workbench-CSharp-Windows-x64.zip -CheckOpenCvEncoding
+.\verify-processing-ui.ps1 -ZipPath .\dist\<建置時間>\OpenCV-Vision-Workbench-CSharp-Windows-x64.zip -CheckOpenCvEncoding -CheckOriginalPng
 ~~~
 
 儲存庫內的 `OPEN_CV_COVERAGE.md` 記錄來源 API、工作台入口及驗收範圍。
@@ -70,6 +72,7 @@ Windows x64 離線工作台。桌面介面使用 C# WinForms，影像運算透�
 using var image = NativeVision.DecodeRaw(File.ReadAllBytes(inputPath), ImageReadMode.Unchanged);
 ImageSampleLayout layout = image.Layout;
 byte[] samples = image.CopySamples();
+byte[] png = NativeVision.Encode(image, jpeg: false, level: 9, progressive: false);
 ```
 
-Windows x64 的 16 位元樣本以小端序排列。要讀取 RGB 順序，指定 `ImageReadMode.Rgb`。現有分頁的預覽使用 8 位元灰階或 BGR，讀取原始樣本的入口供工作台內的 C# 呼叫使用。
+Windows x64 的 16 位元樣本以小端序排列。要讀取 RGB 順序，指定 `ImageReadMode.Rgb`。PNG 編碼接受灰階、BGR 及 BGRA，適用於上述範例採用的 `Unchanged` 模式所解出的 8 或 16 位元影像。

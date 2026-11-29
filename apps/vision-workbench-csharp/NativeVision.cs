@@ -30,13 +30,13 @@ internal readonly record struct ImageSampleLayout(int Width, int Height, int Dep
 /// <summary>持有獨立的 cv::Mat，並讓 P/Invoke 在呼叫期間保留其生命週期。</summary>
 internal sealed class NativeImage : SafeHandle
 {
-    /// <summary>明確以 RGB 解碼時，禁止以假定 BGR 的預覽例程讀取。</summary>
-    private readonly bool _rgb;
+    /// <summary>辨識明確以 RGB 解碼的影像，避免以 BGR 解讀後預覽或編碼。</summary>
+    internal bool IsRgb { get; }
 
     /// <summary>接管由橋接 DLL 配置的 cv::Mat；呼叫端不得再次釋放同一指標。</summary>
     private NativeImage(IntPtr pointer, bool rgb) : base(IntPtr.Zero, true)
     {
-        _rgb = rgb;
+        IsRgb = rgb;
         SetHandle(pointer);
     }
 
@@ -78,7 +78,7 @@ internal sealed class NativeImage : SafeHandle
     /// <summary>將 8 位元灰階或 BGR 複製為表單用的 24 位元 Bitmap。</summary>
     internal Bitmap ToBitmap()
     {
-        if (_rgb)
+        if (IsRgb)
             throw new InvalidOperationException("RGB 原始樣本須先轉成 BGR 才能使用此預覽入口。");
         NativeVision.Check(NativeVision.ImageInfo(this, out var width, out var height));
         var bitmap = new Bitmap(width, height, PixelFormat.Format24bppRgb);
@@ -175,10 +175,19 @@ internal static class NativeVision
     internal static void CopySamples(NativeImage image, byte[] samples) =>
         Check(CopySampleBuffer(image, samples, samples.Length));
 
-    /// <summary>以 OpenCV 回傳 PNG 或 JPEG 位元組，將原生向量的生命週期限於複製期間。</summary>
+    /// <summary>將表單的 8 位元 Bitmap 轉成 BGR，再由 OpenCV 編碼。</summary>
     internal static byte[] Encode(Bitmap source, bool jpeg, int level, bool progressive)
     {
         using var input = NativeImage.FromBitmap(source);
+        return Encode(input, jpeg, level, progressive);
+    }
+
+    /// <summary>以原生深度及通道編碼 PNG，或由 8 位元灰階、BGR 編碼 JPEG。</summary>
+    internal static byte[] Encode(NativeImage input, bool jpeg, int level, bool progressive)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        if (input.IsRgb)
+            throw new InvalidOperationException("RGB 原始樣本須先轉成 BGR 才能編碼。");
         Check(EncodeImage(input, jpeg ? 1 : 0, level, progressive ? 1 : 0, out var owner, out var bytes, out int length));
         try
         {

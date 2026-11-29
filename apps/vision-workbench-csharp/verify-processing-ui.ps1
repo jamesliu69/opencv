@@ -3,11 +3,13 @@ param(
     [Parameter(Mandatory)][string]$ZipPath,
     [string]$EvidenceRoot = (Join-Path $PSScriptRoot '.build/evidence'),
     [string]$VerificationReport,
-    [switch]$CheckOpenCvEncoding
+    [switch]$CheckOpenCvEncoding,
+    [switch]$CheckOriginalPng
 )
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing.Common
+if ($CheckOriginalPng) { Add-Type -AssemblyName PresentationCore }
 Add-Type @'
 using System.Text;
 using System.Runtime.InteropServices;
@@ -119,22 +121,36 @@ function Select-Option($Name, $Option) {
 }
 
 # 排入按鈕點擊，避免同步自動化呼叫被應用程式的模態對話框阻塞。
-function Start-Click($Name, $Root = $window) {
+function Start-Click($Name, $Root = $window, [switch]$PostSpace) {
     $button = Wait-For $Name {
         $element = Find-Control $Root $Name ([Windows.Automation.ControlType]::Button)
         if ($element -and $element.Current.IsEnabled) { $element }
     }
-    [WorkbenchUiMessages]::Invoke($button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern))
+    if ($PostSpace) {
+        # 模態編碼視窗開啟前先返回，讓 UIA 能操作後續對話框。
+        [WorkbenchUiMessages]::PressSpace($button.Current.NativeWindowHandle)
+    } else {
+        [WorkbenchUiMessages]::Invoke($button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern))
+    }
 }
 
 # 透過「OpenCV 編碼另存」選路徑與參數，並核對取消時未建立檔案。
 function Export-WithOpenCv($Path, [int]$Level, [switch]$Jpeg, [switch]$Cancel) {
-    $button = Wait-For 'OpenCV 編碼另存' {
-        $element = Find-Control $window 'OpenCV 編碼另存' ([Windows.Automation.ControlType]::Button)
-        if ($element -and $element.Current.IsEnabled) { $element }
-    }
-    [WorkbenchUiMessages]::PressSpace($button.Current.NativeWindowHandle)
+    Start-Click 'OpenCV 編碼另存' -PostSpace
     Submit-FileDialog $Path
+    Set-EncodingOptions -Path $Path -Level $Level -Jpeg:$Jpeg -Cancel:$Cancel
+}
+
+# 選擇獨立來源並操作重新編碼流程，來源頁面可以保留原有的處理結果。
+function Export-OriginalPng($Raw, [switch]$Cancel) {
+    Start-Click '來源另存 PNG' -PostSpace
+    Submit-FileDialog $Raw.Input '選擇原始影像'
+    Submit-FileDialog $Raw.Output '來源另存 PNG'
+    Set-EncodingOptions -Path $Raw.Output -Level 9 -Cancel:$Cancel
+}
+
+# 操作兩個另存入口共用的編碼參數對話框。
+function Set-EncodingOptions($Path, [int]$Level, [switch]$Jpeg, [switch]$Cancel) {
     $title = if ($Jpeg) { 'OpenCV JPEG 編碼' } else { 'OpenCV PNG 編碼' }
     $handle = Wait-For $title { [WorkbenchUiMessages]::Dialog($process.Id, $title).ToInt64() }
     $options = [Windows.Automation.AutomationElement]::FromHandle($handle)
@@ -156,12 +172,12 @@ function Export-WithOpenCv($Path, [int]$Level, [switch]$Jpeg, [switch]$Cancel) {
 }
 
 # 操作同一處理序的檔案對話框，以 Win32 控制項 ID 辨識確定與檔名欄。
-function Submit-FileDialog($Path) {
-    $handle = Wait-For "開啟 $Path 的檔案對話框" { [WorkbenchUiMessages]::Dialog($process.Id).ToInt64() }
+function Submit-FileDialog($Path, $Title = [NullString]::Value) {
+    $handle = Wait-For "開啟 $Path 的檔案對話框" { [WorkbenchUiMessages]::Dialog($process.Id, $Title).ToInt64() }
     try {
         Write-Verbose "提交 $Path"
         $null = Wait-For '檔案名稱與確定按鈕' { [WorkbenchUiMessages]::Submit($handle, $Path) }
-        $null = Wait-For '檔案對話框關閉' { [WorkbenchUiMessages]::Dialog($process.Id) -eq [IntPtr]::Zero }
+        $null = Wait-For '檔案對話框關閉' { [WorkbenchUiMessages]::Dialog($process.Id, $Title) -eq [IntPtr]::Zero }
     } catch {
         throw "$_ $Path [$([WorkbenchUiMessages]::Describe($handle))]"
     }
@@ -177,6 +193,26 @@ $fixture = Join-Path $evidence '檢查來源.png'
 $output = Join-Path $evidence '形態學梯度結果.png'
 $nativePng = Join-Path $evidence 'OpenCV 梯度.png'
 $nativeJpeg = Join-Path $evidence 'OpenCV 梯度.jpg'
+$afterOriginal = Join-Path $evidence '來源另存後的處理結果.png'
+$rawFixtures = @()
+if ($CheckOriginalPng) {
+    $rawFixtures = @(
+        @{
+            Name = '16 位元灰階'; Format = 'Gray16'; Height = 2; Samples = '000001003412FFFF'
+            Png = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACEAAAAAAHTY67AAAAEklEQVR4nGNgYGBgZBAy+f8fAAPxAkafUtRjAAAAAElFTkSuQmCC'
+        },
+        @{
+            Name = '含透明像素'; Format = 'Bgra32'; Height = 1; Samples = '0705030B13110D00'
+            Png = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGNgZmXn5hUUZgAAATIATA2aMLYAAAAASUVORK5CYII='
+        }
+    )
+    foreach ($raw in $rawFixtures) {
+        $raw.Input = Join-Path $evidence "$($raw.Name)來源.png"
+        $raw.Output = Join-Path $evidence "$($raw.Name)另存.png"
+        [IO.File]::WriteAllBytes($raw.Input, [Convert]::FromBase64String($raw.Png))
+        $raw.Hash = (Get-FileHash -LiteralPath $raw.Input).Hash
+    }
+}
 
 $source = [Drawing.Bitmap]::new(9, 9, [Drawing.Imaging.PixelFormat]::Format24bppRgb)
 try {
@@ -227,6 +263,19 @@ try {
         Export-WithOpenCv -Path $nativePng -Cancel
         Export-WithOpenCv -Path $nativePng -Level 9
         Export-WithOpenCv -Path $nativeJpeg -Level 88 -Jpeg
+    }
+    if ($CheckOriginalPng) {
+        Export-OriginalPng $rawFixtures[0] -Cancel
+        foreach ($raw in $rawFixtures) {
+            Export-OriginalPng $raw
+            $null = Wait-For "原始樣本完成 $($raw.Name)" {
+                Find-Control $window "已儲存原始樣本 $([IO.Path]::GetFileName($raw.Output))。" ([Windows.Automation.ControlType]::Text)
+            }
+        }
+        $click = Start-Click '另存結果'
+        Submit-FileDialog $afterOriginal
+        $click.GetAwaiter().GetResult()
+        $null = Wait-For '來源另存後仍可另存目前結果' { Test-Path -LiteralPath $afterOriginal }
     }
 } finally {
     if (-not $process.HasExited) {
@@ -288,5 +337,27 @@ if ($CheckOpenCvEncoding) {
     $checks += "OpenCV PNG SHA256=$((Get-FileHash -LiteralPath $nativePng).Hash)"
     $checks += "OpenCV JPEG SHA256=$((Get-FileHash -LiteralPath $nativeJpeg).Hash)"
     $checks += 'PASS OpenCV 編碼另存、取消、PNG 壓縮級別、9 × 9 全像素、JPEG 品質／漸進與讀回'
+}
+if ($CheckOriginalPng) {
+    Confirm-Gradient $afterOriginal
+    foreach ($raw in $rawFixtures) {
+        if ((Get-FileHash -LiteralPath $raw.Input).Hash -ne $raw.Hash) { throw "來源檔案已改變：$($raw.Input)" }
+        $stream = [IO.File]::OpenRead($raw.Output)
+        try {
+            # WIC 直接讀回未轉色的 Gray16 或 Bgra32，以獨立驗證原始樣本。
+            $frame = [Windows.Media.Imaging.PngBitmapDecoder]::new($stream,
+                [Windows.Media.Imaging.BitmapCreateOptions]::PreservePixelFormat,
+                [Windows.Media.Imaging.BitmapCacheOption]::OnLoad).Frames[0]
+            if ($frame.Format.ToString() -ne $raw.Format -or $frame.PixelWidth -ne 2 -or $frame.PixelHeight -ne $raw.Height) {
+                throw "原始 PNG 輸出型別或尺寸錯誤：$($raw.Output)"
+            }
+            $stride = [int]($frame.PixelWidth * $frame.Format.BitsPerPixel / 8)
+            $pixels = [byte[]]::new($stride * $frame.PixelHeight)
+            $frame.CopyPixels($pixels, $stride, 0)
+            if ([Convert]::ToHexString($pixels) -ne $raw.Samples) { throw "原始 PNG 樣本錯誤：$($raw.Output)" }
+        } finally { $stream.Dispose() }
+        $checks += "$($raw.Format) 來源 SHA256=$($raw.Hash) 輸出 SHA256=$((Get-FileHash -LiteralPath $raw.Output).Hash)"
+    }
+    $checks += 'PASS 來源另存 PNG、取消、WIC 驗證 16 位元及透明色彩原值，來源檔及目前處理結果保留'
 }
 $checks | Tee-Object -FilePath (Join-Path $evidence 'report.txt')

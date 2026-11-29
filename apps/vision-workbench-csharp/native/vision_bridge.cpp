@@ -214,7 +214,7 @@ VW_API const char* vw_last_error() noexcept
     return vw::last_error.c_str();
 }
 
-/// 以 OpenCV 壓縮單張 8 位元影像；位元組借自回傳的原生向量。
+/// 編碼單張 JPEG 或保留原生深度及通道的 PNG；位元組借自回傳的向量。
 VW_API int vw_image_encode(const void* input, int jpeg, int level, int progressive,
     void** owner, const unsigned char** bytes, int* length) noexcept
 {
@@ -228,7 +228,10 @@ VW_API int vw_image_encode(const void* input, int jpeg, int level, int progressi
         if ((jpeg != 0 && jpeg != 1) || level < 0 || level > (jpeg ? 100 : 9)
             || progressive < 0 || progressive > jpeg)
             throw std::invalid_argument("影像編碼選項超出範圍。");
-        const auto& source = vw::image(input);
+        const auto& source = jpeg ? vw::image(input) : vw::matrix(input);
+        if (!jpeg && ((source.depth() != CV_8U && source.depth() != CV_16U)
+            || (source.channels() != 1 && source.channels() != 3 && source.channels() != 4)))
+            throw std::invalid_argument("PNG 須使用 8 或 16 位元灰階、BGR 或 BGRA 影像。");
         const std::vector<int> options = jpeg
             ? std::vector<int>{cv::IMWRITE_JPEG_QUALITY, level, cv::IMWRITE_JPEG_PROGRESSIVE, progressive}
             : std::vector<int>{cv::IMWRITE_PNG_COMPRESSION, level};

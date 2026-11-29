@@ -42,6 +42,19 @@ internal static class ImageFiles
         OutputFile.Write(path, stream => stream.Write(NativeVision.Encode(image, jpeg, level, progressive)), protectedPaths);
     }
 
+    /// <summary>以原始樣本重新編碼來源，並保護所選來源與已開啟的文件。</summary>
+    internal static void SaveOriginalPng(string source, string path, int level, params string[] protectedPaths)
+    {
+        _ = Format(source);
+        if (!Format(path).Equals(ImageFormat.Png))
+            throw new ArgumentException("保留原始樣本時請輸出 PNG。", nameof(path));
+        OutputFile.Write(path, stream =>
+        {
+            using var image = NativeVision.DecodeRaw(File.ReadAllBytes(source), ImageReadMode.Unchanged);
+            stream.Write(NativeVision.Encode(image, jpeg: false, level, progressive: false));
+        }, [source, .. protectedPaths]);
+    }
+
     /// <summary>列出資料夾這一層支援的圖檔，供批次按固定順序處理。</summary>
     internal static string[] Folder(string path) => Directory.EnumerateFiles(path)
         .Where(file => Path.GetExtension(file).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg")
