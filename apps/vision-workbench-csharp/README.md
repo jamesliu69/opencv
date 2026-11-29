@@ -82,6 +82,8 @@ byte[] png = NativeVision.EncodePng(image,
 
 Windows x64 的 16 位元樣本以小端序排列。要讀取 RGB 順序，指定 `ImageReadMode.Rgb`。PNG 編碼接受灰階、BGR 及 BGRA，適用於上述範例採用的 `Unchanged` 模式所解出的 8 或 16 位元影像。
 
+`NativeImage.FromSamples`、`Layout` 與 `CopySamples` 可往返此 OpenCV 5 checkout 的全部 15 種像素深度。FP16、BF16、兩種 FP8 與整數都按對應型別的原始位元傳遞。來源緩衝區以 Windows x64 小端序排列，通道逐像素交錯。每項運算接受的深度請見該入口的說明。
+
 `PngEncodingOptions` 的可選數值留空時，使用 OpenCV 的預設。可設定壓縮級別 0～9、五種壓縮策略、五種列濾波和兩種濾波組合，以及 6～1,048,576 位元組的 zlib 緩衝區。可用 `Bilevel: true` 輸出 1 位元黑白 PNG。這些旗標對應成品使用的 libpng 單張編碼器。
 
 ## C# 多深度門檻與遮罩

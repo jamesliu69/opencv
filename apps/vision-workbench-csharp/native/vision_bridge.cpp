@@ -219,7 +219,7 @@ VW_API int vw_image_from_samples(const unsigned char* samples, int length, int w
             throw std::invalid_argument("影像輸出參數不可為空。");
         *output = nullptr;
         if (!samples || length <= 0 || width <= 0 || height <= 0 || channels < 1 || channels > CV_CN_MAX
-            || depth < CV_8U || (depth > CV_64F && depth != CV_Bool))
+            || depth < CV_8U || depth >= CV_DEPTH_CURR_MAX)
             throw std::invalid_argument("樣本資料、矩陣尺寸或型別不正確。");
         const int type = CV_MAKETYPE(depth, channels);
         const auto row_bytes = static_cast<size_t>(width) * CV_ELEM_SIZE(type);

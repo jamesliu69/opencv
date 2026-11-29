@@ -15,6 +15,44 @@ internal static class ImageReadVerification
     /// <summary>兩個獨立產生的 16 位元 RGBA 像素，第二個像素透明但仍含色彩。</summary>
     private const string Rgba16 = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABEAYAAACksqPJAAAAGUlEQVR4nGNgYGRhOFH9b+f//0ImDEwMDAAv1QVGCfgm/wAAAABJRU5ErkJggg==";
 
+    /// <summary>原生矩陣建立及讀回須保留所有公開深度的位元，包含半精度浮點特殊值。</summary>
+    internal static void VerifySampleDepths()
+    {
+        (ImageDepth Depth, int SampleBytes)[] types =
+        [
+            (ImageDepth.UInt8, 1), (ImageDepth.Int8, 1), (ImageDepth.UInt16, 2), (ImageDepth.Int16, 2),
+            (ImageDepth.Int32, 4), (ImageDepth.Float32, 4), (ImageDepth.Float64, 8), (ImageDepth.Float16, 2),
+            (ImageDepth.BFloat16, 2), (ImageDepth.Boolean, 1), (ImageDepth.UInt64, 8), (ImageDepth.Int64, 8),
+            (ImageDepth.UInt32, 4), (ImageDepth.Float8E4M3Fn, 1), (ImageDepth.Float8E4M3Fnuz, 1)
+        ];
+        for (int code = 0; code < types.Length; code++)
+        {
+            var (depth, sampleBytes) = types[code];
+            byte[] expected = new byte[18 * sampleBytes];
+            for (int index = 0; index < expected.Length; index++)
+                expected[index] = depth == ImageDepth.Boolean ? (byte)(index % 2) : unchecked((byte)(index * 61 + code));
+            if (depth is ImageDepth.Float16 or ImageDepth.BFloat16)
+            {
+                BinaryPrimitives.WriteUInt16LittleEndian(expected, 0x8000);
+                BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(2), depth == ImageDepth.Float16 ? (ushort)0x7E01 : (ushort)0x7FC1);
+            }
+            byte[] input = (byte[])expected.Clone();
+            using var image = NativeImage.FromSamples(input, 3, 2, depth, 3);
+            Require(image.Layout == new ImageSampleLayout(3, 2, code, 3, sampleBytes),
+                $"深度 {depth} 的尺寸、通道、代碼或樣本長度不符。");
+            Array.Clear(input);
+            Require(image.CopySamples().AsSpan().SequenceEqual(expected), $"深度 {depth} 的交錯樣本位元不符。");
+        }
+        byte[] channels = Enumerable.Range(0, 128).Select(value => (byte)(255 - value)).ToArray();
+        using var wide = NativeImage.FromSamples(channels, 1, 1, ImageDepth.Float8E4M3Fnuz, 128);
+        Require(wide.Layout.Channels == 128 && wide.CopySamples().AsSpan().SequenceEqual(channels),
+            "原生矩陣的最大通道數或通道樣本不符。");
+        Reject(() => NativeImage.FromSamples([0], 1, 1, (ImageDepth)15, 1).Dispose(), "保留的深度代碼被接受。");
+        Reject(() => NativeImage.FromSamples(new byte[129], 1, 1, ImageDepth.UInt8, 129).Dispose(), "超出最大通道數。");
+        Reject(() => NativeImage.FromSamples(new byte[15], 2, 1, ImageDepth.UInt64, 1).Dispose(), "樣本缺少一個位元組。");
+        Reject(() => NativeImage.FromSamples(new byte[17], 2, 1, ImageDepth.UInt64, 1).Dispose(), "樣本多出一個位元組。");
+    }
+
     /// <summary>透過原生讀取入口檢查複製出的所有樣本及常見旗標、EXIF 和無效輸入。</summary>
     internal static void Run()
     {

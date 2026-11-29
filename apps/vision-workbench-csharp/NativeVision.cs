@@ -35,7 +35,12 @@ internal readonly record struct PngEncodingOptions(int? Compression = null,
     PngStrategy? Strategy = null, PngFilter? Filter = null, int? ZlibBufferSize = null, bool Bilevel = false);
 
 /// <summary>對應工作台可從交錯位元組直接建立的 OpenCV 矩陣深度。</summary>
-internal enum ImageDepth { UInt8, Int8, UInt16, Int16, Int32, Float32, Float64, Boolean = 9 }
+internal enum ImageDepth
+{
+    UInt8 = 0, Int8 = 1, UInt16 = 2, Int16 = 3, Int32 = 4, Float32 = 5, Float64 = 6,
+    Float16 = 7, BFloat16 = 8, Boolean = 9, UInt64 = 10, Int64 = 11, UInt32 = 12,
+    Float8E4M3Fn = 13, Float8E4M3Fnuz = 14
+}
 
 /// <summary>對應固定、自動和遮罩門檻共用的五種輸出模式。</summary>
 internal enum ThresholdMode { Binary, BinaryInverse, Truncate, ToZero, ToZeroInverse }
