@@ -3,7 +3,7 @@ project(WorkbenchVision LANGUAGES CXX)
 
 # 使用工作台建置的 OpenCV package，不從系統下載或修改上游原始碼。
 find_package(OpenCV CONFIG REQUIRED COMPONENTS core imgproc imgcodecs video calib geometry objdetect)
-add_library(WorkbenchVision SHARED vision_bridge.cpp aoi_bridge.cpp calibration_bridge.cpp)
+add_library(WorkbenchVision SHARED vision_bridge.cpp aoi_bridge.cpp calibration_bridge.cpp contours_bridge.cpp)
 target_compile_features(WorkbenchVision PRIVATE cxx_std_17)
 target_include_directories(WorkbenchVision PRIVATE ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(WorkbenchVision PRIVATE ${OpenCV_LIBS})
