@@ -154,12 +154,13 @@ internal sealed class ProcessingPane : UserControl, IWorkbenchActivity
         if (_operation.Items.Count > 0) _operation.SelectedIndex = 0;
     }
 
-    /// <summary>依操作建立具名選單與數值欄位，縮放預設採用目前尺寸。</summary>
+    /// <summary>依操作建立具名選單與數值欄位，指定尺寸的縮放預設採用目前影像大小。</summary>
     private void BuildParameters()
     {
         foreach (Control control in _parameters.Controls.Cast<Control>().ToArray()) control.Dispose();
         _parameters.Controls.Clear(); _values.Clear();
         if (_operation.SelectedItem is not OperationDefinition operation) return;
+        bool useCurrentSize = (ImageOperation)operation.Id is ImageOperation.Resize or ImageOperation.ResizeWithInterpolation;
         for (int i = 0; i < operation.Parameters.Length; i++)
         {
             ImageParameter parameter = operation.Parameters[i];
@@ -172,7 +173,7 @@ internal sealed class ProcessingPane : UserControl, IWorkbenchActivity
                 _parameters.Controls.Add(choice); _values.Add(choice);
                 continue;
             }
-            double initial = operation.Id == 1 && _document.Current is Bitmap image ? (i == 0 ? image.Width : image.Height) : parameter.Default;
+            double initial = useCurrentSize && _document.Current is Bitmap image ? (i == 0 ? image.Width : image.Height) : parameter.Default;
             var entry = new NumericUpDown { Width = 280, DecimalPlaces = parameter.Integer ? 0 : 3,
                 Minimum = (decimal)parameter.Minimum, Maximum = (decimal)parameter.Maximum,
                 Increment = parameter.Odd ? 2 : parameter.Integer ? 1 : .1m,

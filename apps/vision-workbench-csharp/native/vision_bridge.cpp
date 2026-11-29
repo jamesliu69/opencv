@@ -79,11 +79,20 @@ namespace
             return source(cv::Rect(x, y, width, height)).clone();
         }
         case 1:
+        case 25:
         {
             const int width = static_cast<int>(number(a, "width", 1, 16384, true));
             const int height = static_cast<int>(number(b, "height", 1, 16384, true));
-            result = resize_image(source, cv::Size(width, height), 0, 0,
-                width < source.cols && height < source.rows ? cv::INTER_AREA : cv::INTER_LINEAR);
+            const int method = operation == 1
+                ? (width < source.cols && height < source.rows ? cv::INTER_AREA : cv::INTER_LINEAR)
+                : static_cast<int>(number(c, "interpolation", cv::INTER_NEAREST, cv::INTER_NEAREST_EXACT, true));
+            result = resize_image(source, cv::Size(width, height), 0, 0, method);
+            break;
+        }
+        case 26:
+        {
+            const int method = static_cast<int>(number(c, "interpolation", cv::INTER_NEAREST, cv::INTER_NEAREST_EXACT, true));
+            result = resize_image(source, cv::Size(), a, b, method);
             break;
         }
         case 2: cv::rotate(source, result, cv::ROTATE_90_CLOCKWISE); break;

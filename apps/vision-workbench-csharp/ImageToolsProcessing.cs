@@ -23,6 +23,9 @@ internal static class ImageToolsOperations
         Choices: ["二值", "反向二值", "截斷", "低值歸零", "高值歸零"]);
     /// <summary>二值類模式命中時的亮度；截斷及歸零模式依原像素與門檻決定。</summary>
     private static readonly ImageParameter ThresholdMaximum = new("二值輸出亮度", 255, 1, 255, true);
+    /// <summary>清單索引對應 ResizeInterpolation，尺寸與比例縮放共用。</summary>
+    private static readonly ImageParameter ResizeMode = new("縮放插值", (int)ResizeInterpolation.Linear, 0, 6, true,
+        Choices: ["最近鄰", "線性", "立方", "面積", "Lanczos4", "精確線性", "精確最近鄰"]);
     /// <summary>共用置中、奇數邊長的結構元素及套用次數。</summary>
     private static readonly ImageParameter[] MorphologyParameters =
     [
@@ -56,7 +59,11 @@ internal static class ImageToolsOperations
         new(21, "形態學", "形態學梯度", MorphologyParameters),
         new(22, "形態學", "頂帽", MorphologyParameters),
         new(23, "形態學", "黑帽", MorphologyParameters),
-        new((int)ImageOperation.Triangle, "二值化", "Triangle 自動門檻", ThresholdMode, ThresholdMaximum)
+        new((int)ImageOperation.Triangle, "二值化", "Triangle 自動門檻", ThresholdMode, ThresholdMaximum),
+        new((int)ImageOperation.ResizeWithInterpolation, "幾何", "自訂插值縮放",
+            new("寬度 px", 640, 1, 16384, true), new("高度 px", 480, 1, 16384, true), ResizeMode),
+        new((int)ImageOperation.ResizeByRatio, "幾何", "依比例縮放",
+            new("水平倍率", 1, 0.001, 16384), new("垂直倍率", 1, 0.001, 16384), ResizeMode)
     ];
 
     /// <summary>在呼叫原生橋接前驗證參數，裁切採用目前結果的原圖座標。</summary>
@@ -80,7 +87,8 @@ internal static class ImageToolsOperations
                 throw new ArgumentException($"{parameter.Label} 須在有效範圍內{(parameter.Odd ? "，且須為奇數" : "")}。");
             arguments[i] = value;
         }
-        if (operation.Id == 1 && arguments[0] * arguments[1] > 40_000_000)
+        if (((ImageOperation)operation.Id is ImageOperation.Resize or ImageOperation.ResizeWithInterpolation)
+            && arguments[0] * arguments[1] > 40_000_000)
             throw new ArgumentException("縮放後不可超過 4,000 萬像素。");
         if (operation.Id == 13 && arguments[0] > arguments[1])
             throw new ArgumentException("Canny 低門檻不可大於高門檻。");

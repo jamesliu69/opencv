@@ -12,7 +12,7 @@ internal static class ImageToolsSelfTest
     /// <summary>檢查參數拒絕、RGB／灰階分箱、串接、十步復原及失敗不改動文件。</summary>
     internal static void RunProcessing()
     {
-        Require(ImageToolsOperations.All.Select(operation => operation.Id).SequenceEqual(Enumerable.Range(0, 25)), "既有及新增原生操作編號");
+        Require(ImageToolsOperations.All.Select(operation => operation.Id).SequenceEqual(Enumerable.Range(0, 27)), "既有及新增原生操作編號");
         Reject(() => ImageToolsOperations.Arguments(ImageToolsOperations.All[11], [2], new Size(3, 1), null));
         Reject(() => ImageToolsOperations.Arguments(ImageToolsOperations.All[13], [200, 100], new Size(3, 1), null));
         Reject(() => ImageToolsOperations.Arguments(ImageToolsOperations.All[10], [double.NaN], new Size(3, 1), null));

@@ -48,6 +48,35 @@ internal static class ResizeVerification
         VerifyDocument();
     }
 
+    /// <summary>由原本的處理文件入口驗證兩個新操作的用值次序、像素及失敗時的歷程。</summary>
+    internal static void VerifyAdvancedDocument()
+    {
+        using var input = new Bitmap(3, 1);
+        for (int x = 0; x < input.Width; x++) input.SetPixel(x, 0, Color.FromArgb(x * 60, x * 60, x * 60));
+        using var document = new ImageProcessingDocument();
+        document.Load(input, null, false);
+        var size = ImageToolsOperations.All[(int)ImageOperation.ResizeWithInterpolation];
+        var ratio = ImageToolsOperations.All[(int)ImageOperation.ResizeByRatio];
+        if (!size.Parameters[2].Choices!.SequenceEqual(ratio.Parameters[2].Choices!)
+            || ratio.Parameters[2].Choices!.Length != 7)
+            throw new InvalidOperationException("縮放操作的插值選項不同步。");
+        document.Apply(size, [4, 1, (int)ResizeInterpolation.Linear], null, false);
+        if (document.Current?.Size != new Size(4, 1) || document.Current.GetPixel(1, 0).R != 38)
+            throw new InvalidOperationException("自訂尺寸操作未依指定尺寸取樣。");
+        document.Undo(false);
+        document.Apply(ratio, [1.4, 1, (int)ResizeInterpolation.Linear], null, false);
+        Bitmap? result = document.Current;
+        if (result?.Size != new Size(4, 1) || result.GetPixel(1, 0).R != 34 || result.GetPixel(2, 0).R != 77)
+            throw new InvalidOperationException("倍率操作未依原始數值取樣。");
+        Reject(() => document.Apply(ratio, [0.01, 1, (int)ResizeInterpolation.Linear], null, false));
+        Reject(() => document.Apply(size, [4, 1, 7], null, false));
+        if (!ReferenceEquals(document.Current, result) || document.HistoryCount != 1)
+            throw new InvalidOperationException("失敗的進階縮放改動了目前影像或歷程。");
+        document.Undo(false);
+        if (document.Current?.Size != input.Size || document.Current.GetPixel(1, 0).R != 60)
+            throw new InvalidOperationException("進階縮放復原後的來源不符。");
+    }
+
     /// <summary>驗證既有桌面操作以面積插值同時縮小兩軸，單軸放大仍線性插值。</summary>
     private static void VerifyDocument()
     {

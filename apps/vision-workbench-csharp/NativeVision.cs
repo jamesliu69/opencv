@@ -13,7 +13,7 @@ internal enum ImageOperation
     FlipHorizontal = 5, FlipVertical = 6, Grayscale = 7, Invert = 8,
     Adjust = 9, Gamma = 10, Gaussian = 11, Median = 12, Canny = 13,
     Threshold = 14, Otsu = 15, Adaptive = 16, Erode = 17, Dilate = 18,
-    Open = 19, Close = 20, Triangle = 24
+    Open = 19, Close = 20, Triangle = 24, ResizeWithInterpolation = 25, ResizeByRatio = 26
 }
 
 /// <summary>對應現有離線建置可使用的 OpenCV ImreadModes。</summary>

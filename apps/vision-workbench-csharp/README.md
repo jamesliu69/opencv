@@ -31,6 +31,8 @@ Windows x64 離線工作台。桌面介面使用 C# WinForms，影像運算透�
 
 在「幾何」選擇「指定尺寸縮放」，兩軸都縮小時使用面積插值，其餘使用線性插值。輸入寬高後，可套用、另存或復原。
 
+要指定插值，可選「自訂插值縮放」並輸入寬高。要以原圖比例計算新尺寸，可選「依比例縮放」並輸入水平和垂直倍率。兩個操作都有七種插值可選，倍率 1 表示保留該方向的大小。
+
 ## 設定 PNG 與 JPEG 編碼
 
 在「影像處理」按「OpenCV 編碼另存」，再選擇 PNG 或 JPEG 的檔名。PNG 可設定壓縮級別 0～9。JPEG 可設定品質 0～100 並選用漸進式編碼。按「編碼並儲存」輸出目前的 8 位元彩色結果。按「取消」可回到原畫面。仍可用「另存結果」走原有的快速匯出流程。
@@ -65,7 +67,7 @@ Windows x64 離線工作台。桌面介面使用 C# WinForms，影像運算透�
 在同一個 Windows 使用者工作階段執行桌面驗收。它會短暫顯示解壓後的程式及原生檔案對話框，並在 `.build/evidence` 保留輸入、匯出 PNG 與驗收報告。
 
 ~~~powershell
-.\verify-processing-ui.ps1 -ZipPath .\dist\<建置時間>\OpenCV-Vision-Workbench-CSharp-Windows-x64.zip -CheckOpenCvEncoding -CheckOriginalPng -CheckBilevelPng -CheckThresholdMeasure -CheckResize
+.\verify-processing-ui.ps1 -ZipPath .\dist\<建置時間>\OpenCV-Vision-Workbench-CSharp-Windows-x64.zip -CheckOpenCvEncoding -CheckOriginalPng -CheckBilevelPng -CheckThresholdMeasure -CheckResize -CheckAdvancedResize
 ~~~
 
 儲存庫內的 `OPEN_CV_COVERAGE.md` 記錄來源 API、工作台入口及驗收範圍。

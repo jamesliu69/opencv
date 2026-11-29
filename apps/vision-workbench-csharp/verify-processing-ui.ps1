@@ -7,7 +7,8 @@ param(
     [switch]$CheckOriginalPng,
     [switch]$CheckBilevelPng,
     [switch]$CheckThresholdMeasure,
-    [switch]$CheckResize
+    [switch]$CheckResize,
+    [switch]$CheckAdvancedResize
 )
 
 $ErrorActionPreference = 'Stop'
@@ -240,6 +241,27 @@ try {
 } finally { $source.Dispose() }
 $hash = (Get-FileHash -LiteralPath $fixture).Hash
 
+if ($CheckAdvancedResize) {
+    $stripPath = Join-Path $evidence '灰階縮放來源.png'
+    $strip = [Drawing.Bitmap]::new(3, 1, [Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    try {
+        for ($x = 0; $x -lt 3; $x++) {
+            $level = 60 * $x
+            $strip.SetPixel($x, 0, [Drawing.Color]::FromArgb($level, $level, $level))
+        }
+        $strip.Save($stripPath, [Drawing.Imaging.ImageFormat]::Png)
+    } finally { $strip.Dispose() }
+    $stripHash = (Get-FileHash -LiteralPath $stripPath).Hash
+    $advancedCases = @(
+        @{ Title = '自訂插值縮放'; Method = '線性'; Fields = [ordered]@{ '寬度 px' = '4'; '高度 px' = '1' };
+            Path = (Join-Path $evidence '指定尺寸線性.png'); Pixels = @(0, 38, 83, 120) }
+        @{ Title = '自訂插值縮放'; Method = '精確最近鄰'; Fields = [ordered]@{ '寬度 px' = '4'; '高度 px' = '1' };
+            Path = (Join-Path $evidence '指定尺寸精確最近鄰.png'); Pixels = @(0, 60, 60, 120) }
+        @{ Title = '依比例縮放'; Method = '線性'; Fields = [ordered]@{ '水平倍率' = '1.4'; '垂直倍率' = '1' };
+            Path = (Join-Path $evidence '指定原始倍率線性.png'); Pixels = @(0, 34, 77, 120) }
+    )
+}
+
 $exe = Join-Path $unpacked 'OpenCV-Vision-Workbench-CSharp.exe'
 $process = Start-Process -FilePath $exe -WindowStyle Normal -PassThru
 try {
@@ -335,6 +357,30 @@ try {
     }
     if ($CheckBilevelPng) {
         Export-OriginalPng $blackWhite -Bilevel
+    }
+    if ($CheckAdvancedResize) {
+        $click = Start-Click '開啟影像'
+        Submit-FileDialog $stripPath
+        $click.GetAwaiter().GetResult()
+        Select-Option '處理分類' '幾何'
+        foreach ($case in $advancedCases) {
+            Select-Option '處理操作' $case.Title
+            foreach ($field in $case.Fields.GetEnumerator()) {
+                $entry = Wait-For $field.Key { Find-Control $window $field.Key ([Windows.Automation.ControlType]::Edit) }
+                $entry.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($field.Value)
+            }
+            Select-Option '縮放插值' $case.Method
+            (Start-Click '套用操作').GetAwaiter().GetResult()
+            $null = Wait-For $case.Title {
+                Find-Control $window "已套用「$($case.Title)」。" ([Windows.Automation.ControlType]::Text)
+            }
+            $click = Start-Click '另存結果'
+            Submit-FileDialog $case.Path
+            $click.GetAwaiter().GetResult()
+            $null = Wait-For '進階縮放 PNG 匯出' { Test-Path -LiteralPath $case.Path }
+            (Start-Click '復原上一步').GetAwaiter().GetResult()
+            $null = Wait-For '進階縮放復原' { Find-Control $window '已復原上一步。' ([Windows.Automation.ControlType]::Text) }
+        }
     }
 } finally {
     if (-not $process.HasExited) {
@@ -455,5 +501,21 @@ if ($CheckResize) {
         }
     } finally { $resized.Dispose() }
     $checks += 'PASS 桌面指定尺寸縮放、面積插值的 3 × 3 全像素及復原'
+}
+if ($CheckAdvancedResize) {
+    foreach ($case in $advancedCases) {
+        $result = [Drawing.Bitmap]::new($case.Path)
+        try {
+            if ($result.Width -ne 4 -or $result.Height -ne 1) { throw '進階縮放後尺寸不符。' }
+            for ($x = 0; $x -lt 4; $x++) {
+                $value = $case.Pixels[$x]
+                if ($result.GetPixel($x, 0).ToArgb() -ne [Drawing.Color]::FromArgb($value, $value, $value).ToArgb()) {
+                    throw "進階縮放 $($case.Title)／$($case.Method) 像素 ($x, 0) 不符。"
+                }
+            }
+        } finally { $result.Dispose() }
+    }
+    if ((Get-FileHash -LiteralPath $stripPath).Hash -ne $stripHash) { throw '進階縮放來源影像已改變。' }
+    $checks += 'PASS 桌面指定插值及倍率，三個同尺寸 PNG 各自逐像素正確，來源及復原可用'
 }
 $checks | Tee-Object -FilePath (Join-Path $evidence 'report.txt')
