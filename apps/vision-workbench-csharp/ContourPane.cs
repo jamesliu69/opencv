@@ -50,7 +50,8 @@ internal sealed class ContourPane : AoiPaneBase
         _threshold = Field(segmentation, "輪廓門檻 0–255", "127", 95);
         _foreground = LabeledChoice(segmentation, "輪廓前景", "亮區 > 門檻", "暗區 ≤ 門檻");
         var extraction = Row();
-        _retrieval = LabeledChoice(extraction, "輪廓階層", "外輪廓", "平面清單", "兩層階層", "樹狀階層", "連結列 LinkRuns");
+        _retrieval = LabeledChoice(extraction, "輪廓階層", "外輪廓", "平面清單", "兩層階層", "樹狀階層",
+            "連結列 LinkRuns", "平面清單（無階層）", "連結列（無階層）");
         _approximation = LabeledChoice(extraction, "輪廓簡化", "全部邊界點", "線段端點", "TC89 L1", "TC89 KCOS");
         _retrieval.SelectedIndex = (int)ContourRetrieval.Tree;
         _approximation.SelectedIndex = (int)ContourApproximation.Simple - 1;
@@ -78,8 +79,8 @@ internal sealed class ContourPane : AoiPaneBase
         UpdateButtons();
     }
 
-    /// <summary>同一選單最後一項使用 OpenCV 的連結列演算法。</summary>
-    private bool UseLinkRuns => _retrieval.SelectedIndex == 4;
+    /// <summary>兩個連結列選項使用 OpenCV 的 LinkRuns，後者只傳回輪廓。</summary>
+    private bool UseLinkRuns => _retrieval.SelectedIndex is 4 or 6;
 
     /// <summary>為原生下拉選單保留可見及輔助工具可讀的欄名。</summary>
     private ComboBox LabeledChoice(Control row, string label, params string[] items)
@@ -155,9 +156,11 @@ internal sealed class ContourPane : AoiPaneBase
         if (cutoff is < 0 or > 255) throw new ArgumentException("輪廓門檻須在 0 至 255 之間。");
         var mode = _foreground.SelectedIndex == 0 ? ThresholdMode.Binary : ThresholdMode.BinaryInverse;
         bool linkRuns = UseLinkRuns;
-        var retrieval = linkRuns ? ContourRetrieval.CComp : (ContourRetrieval)_retrieval.SelectedIndex;
+        bool hierarchy = _retrieval.SelectedIndex < 5;
+        var retrieval = linkRuns ? ContourRetrieval.CComp :
+            hierarchy ? (ContourRetrieval)_retrieval.SelectedIndex : ContourRetrieval.List;
         var approximation = (ContourApproximation)(_approximation.SelectedIndex + 1);
-        Work("正在擷取與量測輪廓…", () => Analyze(source, cutoff, mode, retrieval, approximation, linkRuns), value =>
+        Work("正在擷取與量測輪廓…", () => Analyze(source, cutoff, mode, retrieval, approximation, linkRuns, hierarchy), value =>
         {
             _analysis?.Dispose();
             _analysis = value;
@@ -165,18 +168,22 @@ internal sealed class ContourPane : AoiPaneBase
             _table.Invalidate();
             _overlay.SetImage(value.Overlay);
             _previews.SelectedIndex = 1;
-            Status.Text = $"{value.Contours.Length} 個輪廓，{value.Contours.Count(item => item.Parent < 0)} 個無父層。";
+            Status.Text = hierarchy ?
+                $"{value.Contours.Length} 個輪廓，{value.Contours.Count(item => item.Parent < 0)} 個無父層。" :
+                $"{value.Contours.Length} 個輪廓（未計算階層）。";
             UpdateButtons();
         });
     }
 
     /// <summary>從灰階樣本產生獨立前景遮罩，原圖及來源樣本保持原樣。</summary>
     private static Analysis Analyze(Source source, int cutoff, ThresholdMode mode,
-        ContourRetrieval retrieval, ContourApproximation approximation, bool linkRuns)
+        ContourRetrieval retrieval, ContourApproximation approximation, bool linkRuns, bool hierarchy)
     {
         using var mask = NativeVision.ThresholdRaw(source.Gray, cutoff, 255, mode).Image
             ?? throw new InvalidOperationException("無法建立輪廓遮罩。");
-        ContourResult[] contours = ContourAnalysis.Find(mask, retrieval, approximation, linkRuns: linkRuns);
+        ContourResult[] contours = hierarchy
+            ? ContourAnalysis.Find(mask, retrieval, approximation, linkRuns: linkRuns)
+            : ContourAnalysis.FindWithoutHierarchy(mask, retrieval, approximation, linkRuns: linkRuns);
         var overlay = (Bitmap)source.Picture.Clone();
         try
         {

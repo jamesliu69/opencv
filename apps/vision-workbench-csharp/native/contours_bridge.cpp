@@ -34,9 +34,9 @@ namespace
             throw std::invalid_argument("輪廓輸入單邊不可超過 16384，且不可超過 4,000 萬像素。");
         if (link_runs)
         {
-            if (source.type() != CV_8UC1 || retrieval != cv::RETR_CCOMP
+            if ((source.type() != CV_8UC1 && source.type() != CV_8SC1) || retrieval != cv::RETR_CCOMP
                 || approximation != cv::CHAIN_APPROX_SIMPLE || offset != cv::Point())
-                throw std::invalid_argument("LinkRuns 只接受 8UC1、CComp、Simple 及零偏移。");
+                throw std::invalid_argument("LinkRuns 只接受 8UC1 或 8SC1、CComp、Simple 及零偏移。");
             return;
         }
         const bool labels = source.type() == CV_32SC1
@@ -63,28 +63,31 @@ namespace
             throw std::invalid_argument("輪廓索引超出結果範圍。");
         return value;
     }
-}
 
-/// 擷取所有輪廓與階層；成功時轉移結果擁有權，失敗時由 RAII 釋放。
-VW_API int vw_contours_find(const void* input, int retrieval, int approximation,
-    int offset_x, int offset_y, int link_runs, void** output, int* count) noexcept
-{
-    return vw::guard([&]
+    /// 依請求呼叫含階層或只有輪廓的公開重載，共用圖幅、偏移與輸出大小驗證。
+    void find_contours(const void* input, int retrieval, int approximation,
+        cv::Point offset, int link_runs, bool hierarchy, void** output, int* count)
     {
         if (!output || !count)
             throw std::invalid_argument("輪廓輸出參數不可為空。");
         *output = nullptr;
         *count = 0;
         const auto& source = vw::matrix(input);
-        const cv::Point offset(offset_x, offset_y);
         check_input(source, retrieval, approximation, offset, link_runs);
         auto result = std::make_unique<ContourSet>();
         result->offset = offset;
-        if (link_runs)
-            cv::findContoursLinkRuns(source, result->contours, result->hierarchy);
+        if (hierarchy)
+        {
+            if (link_runs)
+                cv::findContoursLinkRuns(source, result->contours, result->hierarchy);
+            else
+                cv::findContours(source, result->contours, result->hierarchy, retrieval, approximation);
+        }
+        else if (link_runs)
+            cv::findContoursLinkRuns(source, result->contours);
         else
-            cv::findContours(source, result->contours, result->hierarchy, retrieval, approximation);
-        if (result->contours.size() != result->hierarchy.size())
+            cv::findContours(source, result->contours, retrieval, approximation);
+        if (hierarchy && result->contours.size() != result->hierarchy.size())
             throw std::runtime_error("OpenCV 輪廓階層數量不符。");
         if (result->contours.size() > 10000)
             throw std::invalid_argument("每批最多 10,000 個輪廓；請縮小 ROI 或先去除雜點。");
@@ -107,6 +110,26 @@ VW_API int vw_contours_find(const void* input, int retrieval, int approximation,
         }
         *count = static_cast<int>(result->contours.size());
         *output = result.release();
+    }
+}
+
+/// 擷取輪廓與階層，將成功產生的結果擁有權交給呼叫端。
+VW_API int vw_contours_find(const void* input, int retrieval, int approximation,
+    int offset_x, int offset_y, int link_runs, void** output, int* count) noexcept
+{
+    return vw::guard([&]
+    {
+        find_contours(input, retrieval, approximation, cv::Point(offset_x, offset_y), link_runs, true, output, count);
+    });
+}
+
+/// 呼叫不輸出階層的 OpenCV 重載，保留同一輪廓結果和釋放方式。
+VW_API int vw_contours_find_flat(const void* input, int retrieval, int approximation,
+    int offset_x, int offset_y, int link_runs, void** output, int* count) noexcept
+{
+    return vw::guard([&]
+    {
+        find_contours(input, retrieval, approximation, cv::Point(offset_x, offset_y), link_runs, false, output, count);
     });
 }
 
@@ -119,7 +142,8 @@ VW_API int vw_contour_info(const void* pointer, int index, ContourInfo* info, in
             throw std::invalid_argument("輪廓資訊輸出參數不可為空。");
         const auto& result = contour_set(pointer, index);
         const auto& contour = result.contours[index];
-        const auto& hierarchy = result.hierarchy[index];
+        // 未要求階層時，四個索引統一回傳 -1。
+        const auto hierarchy = result.hierarchy.empty() ? cv::Vec4i(-1, -1, -1, -1) : result.hierarchy[index];
         const auto bounds = cv::boundingRect(contour);
         *info = { hierarchy[0], hierarchy[1], hierarchy[2], hierarchy[3],
             bounds.x + result.offset.x, bounds.y + result.offset.y, bounds.width, bounds.height,

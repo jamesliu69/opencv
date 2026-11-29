@@ -485,6 +485,13 @@ try {
         $null = Wait-For '連結列原生平面清單' {
             Find-Control $window '2 個輪廓，2 個無父層。' ([Windows.Automation.ControlType]::Text)
         }
+        foreach ($choice in @('平面清單（無階層）', '連結列（無階層）')) {
+            Select-Option '輪廓階層' $choice
+            (Start-Click '擷取輪廓').GetAwaiter().GetResult()
+            $null = Wait-For $choice {
+                Find-Control $window '2 個輪廓（未計算階層）。' ([Windows.Automation.ControlType]::Text)
+            }
+        }
     }
 } finally {
     if (-not $process.HasExited) {

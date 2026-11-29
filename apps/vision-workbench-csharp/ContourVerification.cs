@@ -13,6 +13,7 @@ internal static class ContourVerification
         VerifyHierarchy();
         VerifyLabels();
         VerifyLinkRuns();
+        VerifyWithoutHierarchy();
         VerifyRejections();
         VerifyOutputLimits();
     }
@@ -151,6 +152,45 @@ internal static class ContourVerification
         ContourResult result = ContourAnalysis.Find(solid, ContourRetrieval.CComp, ContourApproximation.Simple, linkRuns: true).Single();
         Require(result.Bounds == new Rectangle(1, 1, 5, 4) && result.Area == 12 && result.Perimeter == 14,
             "LinkRuns 矩形的量測不符。");
+    }
+
+    /// <summary>核對不輸出階層的重載、8 位元有號遮罩和原始資料保護。</summary>
+    private static void VerifyWithoutHierarchy()
+    {
+        byte[] mask = NestedSamples();
+        using var input = NativeImage.FromSamples(mask, 28, 22, ImageDepth.UInt8, 1);
+        foreach (ContourRetrieval retrieval in new[] { ContourRetrieval.External, ContourRetrieval.List,
+            ContourRetrieval.CComp, ContourRetrieval.Tree })
+        {
+            foreach (ContourApproximation approximation in Enum.GetValues<ContourApproximation>())
+            {
+                ContourResult[] results = ContourAnalysis.FindWithoutHierarchy(input, retrieval, approximation);
+                Require(results.Length == (retrieval == ContourRetrieval.External ? 2 : 5)
+                    && results.All(item => item is { Next: -1, Previous: -1, FirstChild: -1, Parent: -1 }),
+                    $"{retrieval} 無階層輸出的輪廓數或索引不符。");
+            }
+        }
+
+        var signedMask = mask.Select(value => value == 0 ? (byte)0 : (byte)128).ToArray();
+        using var signed = NativeImage.FromSamples(signedMask, 28, 22, ImageDepth.Int8, 1);
+        ContourResult[] original = ContourAnalysis.Find(input, ContourRetrieval.CComp, ContourApproximation.Simple, linkRuns: true);
+        ContourResult[] signedHierarchy = ContourAnalysis.Find(signed, ContourRetrieval.CComp, ContourApproximation.Simple, linkRuns: true);
+        ContourResult[] flat = ContourAnalysis.FindWithoutHierarchy(signed, ContourRetrieval.CComp, ContourApproximation.Simple, linkRuns: true);
+        Require(Equal(original, signedHierarchy) && flat.Length == original.Length
+            && flat.Zip(original).All(pair => pair.First.Points.SequenceEqual(pair.Second.Points)
+                && pair.First is { Next: -1, Previous: -1, FirstChild: -1, Parent: -1 }),
+            "8SC1 LinkRuns 的正負樣本語意、點序或無階層索引不符。");
+
+        using var labels = NativeImage.FromSamples([0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0],
+            2, 2, ImageDepth.Int32, 1);
+        ContourResult[] shifted = ContourAnalysis.FindWithoutHierarchy(labels, ContourRetrieval.FloodFill,
+            ContourApproximation.Simple, new Point(7, -3));
+        Require(shifted.Length == 2 && shifted[0].Bounds == new Rectangle(6, -3, 3, 3),
+            "無階層標籤的外框及偏移不符。");
+        Reject(() => ContourAnalysis.FindWithoutHierarchy(labels, ContourRetrieval.FloodFill,
+            ContourApproximation.Simple, new Point(int.MinValue, 0)));
+        Require(input.CopySamples().AsSpan().SequenceEqual(mask) && signed.CopySamples().AsSpan().SequenceEqual(signedMask),
+            "無階層提取改動了來源樣本。");
     }
 
     /// <summary>確認型別、模式、標籤旗標、圖幅與偏移的無效組合在橋接邊界被拒絕。</summary>
