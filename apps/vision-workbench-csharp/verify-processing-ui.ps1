@@ -17,6 +17,7 @@ Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing.Commo
 if ($CheckOriginalPng) { Add-Type -AssemblyName PresentationCore }
 Add-Type @'
 using System.Text;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 public static class WorkbenchUiMessages {
@@ -33,6 +34,9 @@ public static class WorkbenchUiMessages {
     private static extern nint SendMessageTimeout(nint window, int message, nint argument, string data, uint flags, uint timeout, out nint result);
     [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", SetLastError = true)]
     private static extern nint SendNumber(nint window, int message, nint argument, nint data, uint flags, uint timeout, out nint result);
+    // 以帶輸出緩衝區的同步訊息讀取跨處理序控制項文字。
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode)]
+    private static extern nint ReadText(nint window, int message, nint argument, StringBuilder data, uint flags, uint timeout, out nint result);
     [DllImport("user32.dll")] internal static extern bool PostMessage(nint window, int message, nint argument, nint data);
     public static void Post(nint window, int message, nint argument, nint data) {
         if (!PostMessage(window, message, argument, data)) throw new System.ComponentModel.Win32Exception();
@@ -74,12 +78,14 @@ public static class WorkbenchUiMessages {
         Post(dialog, 0x0111, 1, button);
         return true;
     }
+    // 確認下拉選單的選取值，並等父視窗處理選取通知後才返回。
     public static void Select(nint combo, string text) {
         if (SendMessageTimeout(combo, 0x0158, -1, text, 2, 2000, out nint index) == 0 || index < 0)
             throw new System.InvalidOperationException(text);
         if (SendNumber(combo, 0x014E, index, 0, 2, 2000, out nint selected) == 0 || selected != index)
             throw new System.InvalidOperationException(text);
-        Post(GetParent(combo), 0x0111, (GetDlgCtrlID(combo) & 0xffff) | (1 << 16), combo);
+        if (SendNumber(GetParent(combo), 0x0111, (GetDlgCtrlID(combo) & 0xffff) | (1 << 16), combo, 2, 2000, out _) == 0)
+            throw new System.ComponentModel.Win32Exception();
     }
     public static string Describe(nint dialog) {
         var title = new StringBuilder(256);
@@ -92,6 +98,29 @@ public static class WorkbenchUiMessages {
             return true;
         }, 0);
         return title.ToString();
+    }
+    // 列出目標視窗中符合類型且可見的原生控制項，供 UIA 查找失敗時比對。
+    public static nint[] VisibleHandles(nint root, string className) {
+        var handles = new List<nint>();
+        EnumChildWindows(root, (window, _) => {
+            var name = new StringBuilder(64);
+            GetClassName(window, name, name.Capacity);
+            if (IsWindowVisible(window) && name.ToString().Contains(className, System.StringComparison.OrdinalIgnoreCase))
+                handles.Add(window);
+            return true;
+        }, 0);
+        return handles.ToArray();
+    }
+    // 由控制項的視窗處理程序取得目前文字，避免重用 UIA 的舊狀態。
+    public static string ControlText(nint window) {
+        var value = new StringBuilder(512);
+        return ReadText(window, 0x000D, value.Capacity, value, 2, 500, out _) == 0 ? "" : value.ToString();
+    }
+    // 讀取原生 TabControl 的選取索引，區分分頁切換與控制項查找失敗。
+    public static nint SelectedTab(nint tab) {
+        if (SendNumber(tab, 0x130B, 0, 0, 2, 1000, out nint index) == 0)
+            return -1;
+        return index;
     }
 }
 '@
@@ -117,7 +146,29 @@ function Find-Control($Root, $Name, $Type) {
 
 # 在原生 ComboBox 依文字選取項目並送出 CBN_SELCHANGE，確認表單收到選取值。
 function Select-Option($Name, $Option) {
-    $combo = Wait-For $Name { Find-Control $window $Name ([Windows.Automation.ControlType]::ComboBox) }
+    try {
+        $combo = Wait-For "${Name}（$Option）" {
+            $element = Find-Control $window $Name ([Windows.Automation.ControlType]::ComboBox)
+            if ($element -and $element.Current.IsEnabled) { return $element }
+            # UIA 找不到啟用的選單時，以同一視窗的原生控制項查找其可存取名稱。
+            foreach ($handle in [WorkbenchUiMessages]::VisibleHandles($window.Current.NativeWindowHandle, 'COMBOBOX')) {
+                try {
+                    $candidate = [Windows.Automation.AutomationElement]::FromHandle($handle)
+                    if ($candidate.Current.IsEnabled -and $candidate.Current.Name -eq $Name) { return $candidate }
+                } catch [Windows.Automation.ElementNotAvailableException] {
+                    # 選單切換會重建參數控制項，繼續檢查下一個或等候下次輪詢。
+                }
+            }
+        }
+    } catch {
+        $dialog = [WorkbenchUiMessages]::Dialog($process.Id)
+        $combos = $window.FindAll([Windows.Automation.TreeScope]::Descendants,
+            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ComboBox))
+        $visible = foreach ($item in $combos) { $item.Current.Name }
+        $native = [WorkbenchUiMessages]::VisibleHandles($window.Current.NativeWindowHandle, 'COMBOBOX').Count
+        $selected = [WorkbenchUiMessages]::SelectedTab($tab.Current.NativeWindowHandle)
+        throw "$($_.Exception.Message) 對話框=$dialog，分頁=$selected，原生下拉選單數=$native，UIA 控制項=$($visible -join ' | ')"
+    }
     if ($combo.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -eq $Option) { return }
     [WorkbenchUiMessages]::Select($combo.Current.NativeWindowHandle, $Option)
     $null = Wait-For "選取 $Option" {
@@ -153,6 +204,7 @@ function Export-WithOpenCv($Path, [int]$Level, [switch]$Jpeg, [switch]$Cancel) {
     Start-Click 'OpenCV 編碼另存' -PostSpace
     Submit-FileDialog $Path
     Set-EncodingOptions -Path $Path -Level $Level -Jpeg:$Jpeg -Cancel:$Cancel
+    if (-not $Cancel) { Wait-ForProcessingText "已儲存 $([IO.Path]::GetFileName($Path))。" }
 }
 
 # 選擇獨立來源並操作重新編碼流程，來源頁面可以保留原有的處理結果。
@@ -161,6 +213,7 @@ function Export-OriginalPng($Raw, [switch]$Cancel, [switch]$Bilevel) {
     Submit-FileDialog $Raw.Input '選擇原始影像'
     Submit-FileDialog $Raw.Output '來源另存 PNG'
     Set-EncodingOptions -Path $Raw.Output -Level 9 -Cancel:$Cancel -Bilevel:$Bilevel
+    if (-not $Cancel) { Wait-ForProcessingText "已儲存原始樣本 $([IO.Path]::GetFileName($Raw.Output))。" }
 }
 
 # 操作兩個另存入口共用的編碼參數對話框。
@@ -201,6 +254,40 @@ function Submit-FileDialog($Path, $Title = [NullString]::Value) {
     } catch {
         throw "$_ $Path [$([WorkbenchUiMessages]::Describe($handle))]"
     }
+}
+
+# 讀取或儲存會在對話框關閉後繼續背景工作，等候表單確認完成再操作。
+function Wait-ForProcessingText([string]$Text) {
+    try {
+        $null = Wait-For $Text {
+            if (Find-Control $window $Text ([Windows.Automation.ControlType]::Text)) { return $true }
+            foreach ($label in [WorkbenchUiMessages]::VisibleHandles($window.Current.NativeWindowHandle, 'STATIC')) {
+                if ([WorkbenchUiMessages]::ControlText($label) -ceq $Text) { return $true }
+            }
+        }
+    } catch {
+        $labels = foreach ($label in [WorkbenchUiMessages]::VisibleHandles($window.Current.NativeWindowHandle, 'STATIC')) {
+            [WorkbenchUiMessages]::ControlText($label)
+        }
+        $selected = [WorkbenchUiMessages]::SelectedTab($tab.Current.NativeWindowHandle)
+        throw "$($_.Exception.Message) 分頁=$selected，原生狀態=$($labels -join ' | ')"
+    }
+}
+
+# 由開檔對話框送入路徑，確認表單已載入目的影像。
+function Open-ProcessingImage([string]$Path) {
+    $click = Start-Click '開啟影像'
+    Submit-FileDialog $Path
+    $click.GetAwaiter().GetResult()
+    Wait-ForProcessingText "已讀取 $([IO.Path]::GetFileName($Path))；可依序套用操作。"
+}
+
+# 由原有另存入口寫出影像，確認背景儲存完成。
+function Save-ProcessingImage([string]$Path) {
+    $click = Start-Click '另存結果'
+    Submit-FileDialog $Path
+    $click.GetAwaiter().GetResult()
+    Wait-ForProcessingText "已儲存 $([IO.Path]::GetFileName($Path))。"
 }
 
 $zip = (Resolve-Path -LiteralPath $ZipPath).Path
@@ -302,9 +389,7 @@ try {
     $position = ([int]$coords[1] -shl 16) -bor [int]$coords[0]
     [WorkbenchUiMessages]::Post($tab.Current.NativeWindowHandle, 0x0201, 1, $position)
     [WorkbenchUiMessages]::Post($tab.Current.NativeWindowHandle, 0x0202, 0, $position)
-    $click = Start-Click '開啟影像'
-    Submit-FileDialog $fixture
-    $click.GetAwaiter().GetResult()
+    Open-ProcessingImage $fixture
     if ($CheckResize) {
         Select-Option '處理分類' '幾何'
         Select-Option '處理操作' '指定尺寸縮放'
@@ -313,15 +398,10 @@ try {
             $entry.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('3')
         }
         (Start-Click '套用操作').GetAwaiter().GetResult()
-        $null = Wait-For '指定尺寸縮放套用' {
-            Find-Control $window '已套用「指定尺寸縮放」。' ([Windows.Automation.ControlType]::Text)
-        }
-        $click = Start-Click '另存結果'
-        Submit-FileDialog $resizedOutput
-        $click.GetAwaiter().GetResult()
-        $null = Wait-For '縮放 PNG 匯出' { Test-Path -LiteralPath $resizedOutput }
+        Wait-ForProcessingText '已套用「指定尺寸縮放」。'
+        Save-ProcessingImage $resizedOutput
         (Start-Click '復原上一步').GetAwaiter().GetResult()
-        $null = Wait-For '縮放結果復原' { Find-Control $window '已復原上一步。' ([Windows.Automation.ControlType]::Text) }
+        Wait-ForProcessingText '已復原上一步。'
     }
     Select-Option '處理分類' '二值化'
     if ($CheckThresholdMeasure) {
@@ -329,19 +409,14 @@ try {
                 @{ Name = 'Triangle 自動門檻'; Value = 2 })) {
             Select-Option '處理操作' $case.Name
             (Start-Click '只量測門檻').GetAwaiter().GetResult()
-            $null = Wait-For "只量測 $($case.Name) = $($case.Value)" {
-                Find-Control $window "「$($case.Name)」實際門檻 $($case.Value)。" ([Windows.Automation.ControlType]::Text)
-            }
+            Wait-ForProcessingText "「$($case.Name)」實際門檻 $($case.Value)。"
         }
         $undo = Find-Control $window '復原上一步' ([Windows.Automation.ControlType]::Button)
         if ($undo.Current.IsEnabled) { throw '只量測門檻後不應新增可復原步驟。' }
         Select-Option '處理操作' '自適應門檻'
         $measure = Find-Control $window '只量測門檻' ([Windows.Automation.ControlType]::Button)
         if ($measure.Current.IsEnabled) { throw '自適應門檻不應提供全圖單一門檻量測。' }
-        $click = Start-Click '另存結果'
-        Submit-FileDialog $measuredOutput
-        $click.GetAwaiter().GetResult()
-        $null = Wait-For '量測後的處理結果' { Test-Path -LiteralPath $measuredOutput }
+        Save-ProcessingImage $measuredOutput
     }
     Select-Option '處理操作' 'Triangle 自動門檻'
     Select-Option '門檻模式' '反向二值'
@@ -352,17 +427,14 @@ try {
         else { Find-Control $window '已套用「Triangle 自動門檻」。' ([Windows.Automation.ControlType]::Text) }
     }
     (Start-Click '復原上一步').GetAwaiter().GetResult()
-    $null = Wait-For '原像素復原' { Find-Control $window '已復原上一步。' ([Windows.Automation.ControlType]::Text) }
+    Wait-ForProcessingText '已復原上一步。'
 
     Select-Option '處理分類' '形態學'
     Select-Option '處理操作' '形態學梯度'
     Select-Option '結構元素' '菱形'
     (Start-Click '套用操作').GetAwaiter().GetResult()
-    $null = Wait-For '形態學梯度預覽' { Find-Control $window '已套用「形態學梯度」。' ([Windows.Automation.ControlType]::Text) }
-    $click = Start-Click '另存結果'
-    Submit-FileDialog $output
-    $click.GetAwaiter().GetResult()
-    $null = Wait-For '另存 PNG 完成' { Test-Path -LiteralPath $output }
+    Wait-ForProcessingText '已套用「形態學梯度」。'
+    Save-ProcessingImage $output
     if ($CheckOpenCvEncoding) {
         Export-WithOpenCv -Path $nativePng -Cancel
         Export-WithOpenCv -Path $nativePng -Level 9
@@ -372,22 +444,14 @@ try {
         Export-OriginalPng $rawFixtures[0] -Cancel
         foreach ($raw in $rawFixtures) {
             Export-OriginalPng $raw
-            $null = Wait-For "原始樣本完成 $($raw.Name)" {
-                Find-Control $window "已儲存原始樣本 $([IO.Path]::GetFileName($raw.Output))。" ([Windows.Automation.ControlType]::Text)
-            }
         }
-        $click = Start-Click '另存結果'
-        Submit-FileDialog $afterOriginal
-        $click.GetAwaiter().GetResult()
-        $null = Wait-For '來源另存後仍可另存目前結果' { Test-Path -LiteralPath $afterOriginal }
+        Save-ProcessingImage $afterOriginal
     }
     if ($CheckBilevelPng) {
         Export-OriginalPng $blackWhite -Bilevel
     }
     if ($CheckAdvancedResize) {
-        $click = Start-Click '開啟影像'
-        Submit-FileDialog $stripPath
-        $click.GetAwaiter().GetResult()
+        Open-ProcessingImage $stripPath
         Select-Option '處理分類' '幾何'
         foreach ($case in $advancedCases) {
             Select-Option '處理操作' $case.Title
@@ -397,31 +461,21 @@ try {
             }
             Select-Option '縮放插值' $case.Method
             (Start-Click '套用操作').GetAwaiter().GetResult()
-            $null = Wait-For $case.Title {
-                Find-Control $window "已套用「$($case.Title)」。" ([Windows.Automation.ControlType]::Text)
-            }
-            $click = Start-Click '另存結果'
-            Submit-FileDialog $case.Path
-            $click.GetAwaiter().GetResult()
-            $null = Wait-For '進階縮放 PNG 匯出' { Test-Path -LiteralPath $case.Path }
+            Wait-ForProcessingText "已套用「$($case.Title)」。"
+            Save-ProcessingImage $case.Path
             (Start-Click '復原上一步').GetAwaiter().GetResult()
-            $null = Wait-For '進階縮放復原' { Find-Control $window '已復原上一步。' ([Windows.Automation.ControlType]::Text) }
+            Wait-ForProcessingText '已復原上一步。'
         }
     }
     if ($CheckOrientation) {
-        $click = Start-Click '開啟影像'
-        Submit-FileDialog $orientationPath
-        $click.GetAwaiter().GetResult()
+        Open-ProcessingImage $orientationPath
         Select-Option '處理分類' '幾何'
         foreach ($title in @('順時針 90°', '左右翻轉')) {
             Select-Option '處理操作' $title
             (Start-Click '套用操作').GetAwaiter().GetResult()
-            $null = Wait-For $title { Find-Control $window "已套用「$title」。" ([Windows.Automation.ControlType]::Text) }
+            Wait-ForProcessingText "已套用「$title」。"
         }
-        $click = Start-Click '另存結果'
-        Submit-FileDialog $orientationOutput
-        $click.GetAwaiter().GetResult()
-        $null = Wait-For '旋轉翻轉 PNG 匯出' { Test-Path -LiteralPath $orientationOutput }
+        Save-ProcessingImage $orientationOutput
     }
 } finally {
     if (-not $process.HasExited) {

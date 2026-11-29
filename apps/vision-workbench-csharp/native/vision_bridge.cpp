@@ -709,3 +709,48 @@ VW_API int vw_color_layout(const void* input, int source_rgb, int target_channel
         *output = result.release();
     });
 }
+
+/// 依所選位元格式在 8U 灰階或彩色與兩位元組的打包像素之間轉換。
+VW_API int vw_color_packed(const void* input, int green_bits, int source_rgb, int target_channels,
+    int target_rgb, void** output) noexcept
+{
+    return vw::guard([&]
+    {
+        if (!output)
+            throw std::invalid_argument("打包色彩轉換的輸出指標不可為空。");
+        *output = nullptr;
+        const auto& source = vw::matrix(input);
+        const int channels = source.channels();
+        if (source.depth() != CV_8U || (green_bits != 5 && green_bits != 6) ||
+            source_rgb < 0 || source_rgb > 1 || target_rgb < 0 || target_rgb > 1)
+            throw std::invalid_argument("打包色彩轉換須使用 8U 樣本及 BGR555 或 BGR565 格式。");
+        const bool bgr565 = green_bits == 6;
+        int code;
+        if (target_channels == 2)
+        {
+            if ((channels != 1 && channels != 3 && channels != 4) || (channels == 1 && source_rgb) || target_rgb)
+                throw std::invalid_argument("打包來源須為灰階、BGR、RGB、BGRA 或 RGBA。");
+            if (channels == 1)
+                code = bgr565 ? cv::COLOR_GRAY2BGR565 : cv::COLOR_GRAY2BGR555;
+            else if (source_rgb)
+                code = bgr565 ? cv::COLOR_RGB2BGR565 : cv::COLOR_RGB2BGR555;
+            else
+                code = bgr565 ? cv::COLOR_BGR2BGR565 : cv::COLOR_BGR2BGR555;
+        }
+        else
+        {
+            if (channels != 2 || source_rgb || (target_channels != 1 && target_channels != 3 && target_channels != 4) ||
+                (target_channels == 1 && target_rgb))
+                throw std::invalid_argument("展開來源須為每像素兩個交錯位元組，目的須為灰階、三通道或四通道。");
+            if (target_channels == 1)
+                code = bgr565 ? cv::COLOR_BGR5652GRAY : cv::COLOR_BGR5552GRAY;
+            else if (target_rgb)
+                code = bgr565 ? cv::COLOR_BGR5652RGB : cv::COLOR_BGR5552RGB;
+            else
+                code = bgr565 ? cv::COLOR_BGR5652BGR : cv::COLOR_BGR5552BGR;
+        }
+        auto result = std::make_unique<cv::Mat>();
+        cv::cvtColor(source, *result, code, target_channels);
+        *output = result.release();
+    });
+}

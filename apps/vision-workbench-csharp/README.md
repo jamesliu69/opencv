@@ -157,3 +157,15 @@ using var bgra = NativeVision.ConvertColor(rgba, ImageColorLayout.Bgra);
 ~~~
 
 OpenCV 依目的通道數保留或移除 alpha。若來源缺少 alpha，8U、16U 與 32F 分別補 255、65535 與 1.0。轉成相同色序時會回傳獨立副本。原始 PNG 編碼接受 8U／16U 灰階、BGR 或 BGRA，可先把 RGB／RGBA 轉成編碼所需的色序。
+
+## C# BGR565 與 BGR555
+
+`PackColor` 將 8U 灰階、BGR、RGB、BGRA 或 RGBA 交給 OpenCV 壓縮通道位元。結果是兩通道 8U 矩陣，在 Windows x64 依低位元組、高位元組排列。格式由呼叫端保存。既有原始打包資料可用 `NativeImage.FromSamples` 建立兩通道矩陣，再指定同一格式展開。
+
+~~~csharp
+using var packed = NativeVision.PackColor(bgra8, PackedColorFormat.Bgr555);
+byte[] words = packed.CopySamples();
+using var preview = NativeVision.UnpackColor(packed, PackedColorFormat.Bgr555, ImageColorLayout.Bgra);
+~~~
+
+色彩量化後再展開，會將被截去的低位元補零。BGR565 展開為四通道時補 alpha 255。BGR555 使用最高位元記錄 alpha，四通道來源的非零 alpha 打包為 1，灰階或三通道來源打包為 0。先展開成灰階、BGR 或 BGRA，便可沿用預覽與 PNG 編碼。

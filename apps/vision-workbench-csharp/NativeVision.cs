@@ -66,6 +66,9 @@ internal enum RotateMode { Clockwise90, Rotate180, Counterclockwise90 }
 /// <summary>指定灰階或三、四通道的原始像素排列。</summary>
 internal enum ImageColorLayout { Gray, Bgr, Rgb, Bgra, Rgba }
 
+/// <summary>指定 BGR16 位元像素的綠色位元數及對應的打包格式。</summary>
+internal enum PackedColorFormat { Bgr555 = 5, Bgr565 = 6 }
+
 /// <summary>描述原生矩陣的尺寸、OpenCV 深度代碼、通道數及每通道樣本的位元組數。</summary>
 internal readonly record struct ImageSampleLayout(int Width, int Height, int Depth, int Channels, int SampleBytes);
 
@@ -231,18 +234,38 @@ internal static class NativeVision
     internal static NativeImage ConvertColor(NativeImage input, ImageColorLayout target)
     {
         ArgumentNullException.ThrowIfNull(input);
-        var (channels, rgb) = target switch
-        {
-            ImageColorLayout.Gray => (1, false),
-            ImageColorLayout.Bgr => (3, false),
-            ImageColorLayout.Rgb => (3, true),
-            ImageColorLayout.Bgra => (4, false),
-            ImageColorLayout.Rgba => (4, true),
-            _ => throw new ArgumentOutOfRangeException(nameof(target), "不支援指定的像素排列。")
-        };
+        var (channels, rgb) = ColorChannels(target);
         Check(ConvertColorImage(input, input.IsRgb ? 1 : 0, channels, rgb ? 1 : 0, out var pointer));
         return NativeImage.Adopt(pointer, rgb);
     }
+
+    /// <summary>將 8U 色彩或灰階打包成每像素兩個交錯位元組，格式由呼叫端保存。</summary>
+    internal static NativeImage PackColor(NativeImage input, PackedColorFormat format)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        Check(ConvertPackedColor(input, format, input.IsRgb ? 1 : 0, 2, 0, out var pointer));
+        return NativeImage.Adopt(pointer);
+    }
+
+    /// <summary>以指定 BGR565／BGR555 解讀原始位元組，展開成可預覽或轉換的 8U 色彩或灰階。</summary>
+    internal static NativeImage UnpackColor(NativeImage input, PackedColorFormat format, ImageColorLayout target)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        var (channels, rgb) = ColorChannels(target);
+        Check(ConvertPackedColor(input, format, input.IsRgb ? 1 : 0, channels, rgb ? 1 : 0, out var pointer));
+        return NativeImage.Adopt(pointer, rgb);
+    }
+
+    /// <summary>將具名色序轉為橋接層使用的通道數與紅、藍排列。</summary>
+    private static (int Channels, bool Rgb) ColorChannels(ImageColorLayout target) => target switch
+    {
+        ImageColorLayout.Gray => (1, false),
+        ImageColorLayout.Bgr => (3, false),
+        ImageColorLayout.Rgb => (3, true),
+        ImageColorLayout.Bgra => (4, false),
+        ImageColorLayout.Rgba => (4, true),
+        _ => throw new ArgumentOutOfRangeException(nameof(target), "不支援指定的像素排列。")
+    };
 
     /// <summary>旋轉原始樣本。90 度會交換影像寬高，結果保留通道順序及深度。</summary>
     internal static NativeImage RotateRaw(NativeImage input, RotateMode mode) =>
@@ -508,6 +531,11 @@ internal static class NativeVision
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_color_layout")]
     private static extern int ConvertColorImage(NativeImage input, int sourceRgb, int targetChannels, int targetRgb,
         out IntPtr output);
+
+    /// <summary>呼叫 OpenCV 的打包或展開轉換，目的通道數為二時產生打包像素。</summary>
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_color_packed")]
+    private static extern int ConvertPackedColor(NativeImage input, PackedColorFormat format, int sourceRgb,
+        int targetChannels, int targetRgb, out IntPtr output);
 
     /// <summary>取得編碼向量及其連續位元組，直到釋放擁有者前皆有效。</summary>
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_image_encode")]
