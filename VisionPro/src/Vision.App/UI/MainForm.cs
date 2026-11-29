@@ -12,8 +12,8 @@ namespace VisionPro;
 internal sealed class MainForm : Form
 {
     private static readonly Color Accent = Color.FromArgb(20, 104, 147);
-    private static readonly string[] ImageExtensions = [".png", ".bmp", ".jpg", ".jpeg", ".tif", ".tiff"];
-    private const string ImageFilter = "影像檔案|*.png;*.bmp;*.jpg;*.jpeg;*.tif;*.tiff|所有檔案|*.*";
+    private static readonly string[] ImageExtensions = [".png", ".bmp", ".jpg", ".jpeg", ".pgm", ".ppm"];
+    private const string ImageFilter = "影像檔案|*.png;*.bmp;*.jpg;*.jpeg;*.pgm;*.ppm|所有檔案|*.*";
 
     private readonly RecipeRepository _recipes;
     private readonly ResultRepository _results;
@@ -67,7 +67,9 @@ internal sealed class MainForm : Form
     private bool _dirty;
     private bool _closeRequested;
 
-    public MainForm()
+    public MainForm() : this(null) { }
+
+    internal MainForm(string? dataRoot)
     {
         Text = "VisionPro | AOI 檢測工作台";
         Font = new Font("Microsoft JhengHei UI", 10);
@@ -77,7 +79,7 @@ internal sealed class MainForm : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         BackColor = Color.FromArgb(242, 245, 248);
 
-        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VisionPro");
+        var root = dataRoot ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VisionPro");
         _recipes = new RecipeRepository(Path.Combine(root, "recipes"));
         _results = new ResultRepository(Path.Combine(root, "results.db"));
         _runtime = new Runtime(_results);
@@ -148,7 +150,7 @@ internal sealed class MainForm : Form
         Add(line1, LabelFor("草稿"), _drafts,
             EngineButton("載入", () => LoadChoice(_drafts, true)), LabelFor("已發佈"), _enginePublished,
             EngineButton("編輯副本", () => LoadChoice(_enginePublished, false)),
-            EngineButton("新配方", NewDraft));
+            EngineButton("新配方", NewDraft), EngineButton("新手精靈", RunWizard, true));
         var line2 = Flow();
         Add(line2, LabelFor("產品"), _product, LabelFor("料號"), _part, _version,
             EngineButton("儲存草稿", SaveDraft), EngineButton("發佈版本", Publish, true));
@@ -416,6 +418,16 @@ internal sealed class MainForm : Form
     private void NewDraft()
     {
         if (CanReplaceDraft()) LoadRecipe(NewRecipe(), null);
+    }
+
+    private void RunWizard()
+    {
+        if (!CanReplaceDraft()) return;
+        using var wizard = new QuickSetupWizard();
+        if (wizard.ShowDialog(this) != DialogResult.OK || wizard.RecipeResult is null) return;
+        LoadRecipe(wizard.RecipeResult, wizard.GoldenResult);
+        MarkDirty();
+        SetFooter("已建立精靈草稿，請確認參數後儲存或發佈。");
     }
 
     private sealed record RecipeChoice(PublishedRecipe Item)
