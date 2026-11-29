@@ -755,32 +755,46 @@ VW_API int vw_color_packed(const void* input, int green_bits, int source_rgb, in
     });
 }
 
-/// 依色相刻度與轉換方向選擇 OpenCV 的 HSV／HLS 代碼，維持 8U 或 32F 深度。
-VW_API int vw_color_hue(const void* input, int space, int reverse, int rgb, int target_channels, void** output) noexcept
+/// 依色彩空間、方向及來源深度套用 OpenCV 色彩分量轉換。
+VW_API int vw_color_space(const void* input, int space, int reverse, int rgb, int target_channels,
+    int hint, void** output) noexcept
 {
     return vw::guard([&]
     {
         if (!output)
-            throw std::invalid_argument("色相轉換的輸出指標不可為空。");
+            throw std::invalid_argument("色彩空間轉換的輸出指標不可為空。");
         *output = nullptr;
         // 同列依序記錄 BGR／RGB 輸入及 BGR／RGB 輸出所用代碼。
-        constexpr int codes[][4] = {
-            {cv::COLOR_BGR2HSV, cv::COLOR_RGB2HSV, cv::COLOR_HSV2BGR, cv::COLOR_HSV2RGB},
-            {cv::COLOR_BGR2HSV_FULL, cv::COLOR_RGB2HSV_FULL, cv::COLOR_HSV2BGR_FULL, cv::COLOR_HSV2RGB_FULL},
-            {cv::COLOR_BGR2HLS, cv::COLOR_RGB2HLS, cv::COLOR_HLS2BGR, cv::COLOR_HLS2RGB},
-            {cv::COLOR_BGR2HLS_FULL, cv::COLOR_RGB2HLS_FULL, cv::COLOR_HLS2BGR_FULL, cv::COLOR_HLS2RGB_FULL}
+        constexpr struct { int code[4]; bool supports_16u; } spaces[] = {
+            {{cv::COLOR_BGR2HSV, cv::COLOR_RGB2HSV, cv::COLOR_HSV2BGR, cv::COLOR_HSV2RGB}, false},
+            {{cv::COLOR_BGR2HSV_FULL, cv::COLOR_RGB2HSV_FULL, cv::COLOR_HSV2BGR_FULL, cv::COLOR_HSV2RGB_FULL}, false},
+            {{cv::COLOR_BGR2HLS, cv::COLOR_RGB2HLS, cv::COLOR_HLS2BGR, cv::COLOR_HLS2RGB}, false},
+            {{cv::COLOR_BGR2HLS_FULL, cv::COLOR_RGB2HLS_FULL, cv::COLOR_HLS2BGR_FULL, cv::COLOR_HLS2RGB_FULL}, false},
+            {{cv::COLOR_BGR2XYZ, cv::COLOR_RGB2XYZ, cv::COLOR_XYZ2BGR, cv::COLOR_XYZ2RGB}, true},
+            {{cv::COLOR_BGR2YCrCb, cv::COLOR_RGB2YCrCb, cv::COLOR_YCrCb2BGR, cv::COLOR_YCrCb2RGB}, true},
+            {{cv::COLOR_BGR2YUV, cv::COLOR_RGB2YUV, cv::COLOR_YUV2BGR, cv::COLOR_YUV2RGB}, true}
         };
+        if (space < 0 || space >= static_cast<int>(std::size(spaces)) ||
+            (reverse != 0 && reverse != 1) || (rgb != 0 && rgb != 1) ||
+            hint < cv::ALGO_HINT_DEFAULT || hint > cv::ALGO_HINT_APPROX)
+            throw std::invalid_argument("不支援指定的色彩空間、方向、色序或演算法提示。");
         const auto& source = vw::matrix(input);
         const int depth = source.depth();
-        if (space < 0 || space >= static_cast<int>(std::size(codes)) ||
-            (reverse != 0 && reverse != 1) || (rgb != 0 && rgb != 1) || (depth != CV_8U && depth != CV_32F))
-            throw std::invalid_argument("色相轉換須使用支援的 HSV／HLS 格式及 8U 或 32F 來源。");
+        const auto& conversion = spaces[space];
+        if (depth != CV_8U && depth != CV_32F && !(depth == CV_16U && conversion.supports_16u))
+            throw std::invalid_argument("所選的色彩空間不支援來源深度。");
         const int channels = source.channels();
         if (reverse ? (channels != 3 || (target_channels != 3 && target_channels != 4))
                     : ((channels != 3 && channels != 4) || target_channels != 3))
-            throw std::invalid_argument("色相轉換在三通道 HSV／HLS 與三或四通道彩色影像間運算。");
+            throw std::invalid_argument("色彩空間轉換在三通道分量與三或四通道彩色影像間運算。");
         auto result = std::make_unique<cv::Mat>();
-        cv::cvtColor(source, *result, codes[space][2 * reverse + rgb], target_channels);
+        cv::cvtColor(source, *result, conversion.code[2 * reverse + rgb], target_channels, static_cast<cv::AlgorithmHint>(hint));
         *output = result.release();
     });
+}
+
+/// 舊入口維持 HSV／HLS 原有的四種色相刻度與預設演算法。
+VW_API int vw_color_hue(const void* input, int space, int reverse, int rgb, int target_channels, void** output) noexcept
+{
+    return vw_color_space(input, space <= 3 ? space : -1, reverse, rgb, target_channels, cv::ALGO_HINT_DEFAULT, output);
 }

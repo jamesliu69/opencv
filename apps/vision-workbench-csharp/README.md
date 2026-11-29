@@ -181,3 +181,14 @@ using var preview = NativeVision.FromColorSpace(hsv, ImageColorLayout.Bgr);
 ~~~
 
 原生矩陣記錄 `ColorSpace`，外部交錯樣本以 `FromSamples(..., colorSpace: ImageColorSpace.Hsv)` 指定。來源的 alpha 轉成 HSV 或 HLS 時移除。轉回 BGRA 或 RGBA 時，8U 補 255，32F 補 1.0。工作台預覽與 PNG 編碼可用轉回的 8U BGR 結果。
+
+## C# XYZ、YCrCb 與三通道 YUV
+
+同一對轉換方法接受 `Xyz`、`YCrCb`、`Yuv`，使用 8U、16U 或 32F。YCrCb 的順序是 Y、Cr、Cb，三通道 YUV 的順序是 Y、U、V。8U、16U、32F 的中性色度值分別為 128、32768、0.5。XYZ 依 OpenCV 的線性矩陣轉換，整數通道超過可表示範圍時會飽和，例如 8U 的白色轉成 XYZ 會截去超過 255 的 Z 分量。
+
+~~~csharp
+using var yuv = NativeVision.ToColorSpace(bgr16, ImageColorSpace.Yuv, ColorAlgorithmHint.Accurate);
+using var converted = NativeVision.FromColorSpace(yuv, ImageColorLayout.Bgra);
+~~~
+
+YCrCb 與 YUV 可傳入 `Default`、`Accurate` 或 `Approximate`。目前 Windows x64 靜態建置的已知樣本在三種提示下得到相同結果。XYZ 使用參數指定的正反方向與色序，原生 XYZ 路徑使用同一套矩陣運算。還原到四通道時，8U、16U、32F 分別補 alpha 255、65535、1.0。

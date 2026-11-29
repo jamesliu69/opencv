@@ -69,8 +69,11 @@ internal enum ImageColorLayout { Gray, Bgr, Rgb, Bgra, Rgba }
 /// <summary>指定 BGR16 位元像素的綠色位元數及對應的打包格式。</summary>
 internal enum PackedColorFormat { Bgr555 = 5, Bgr565 = 6 }
 
-/// <summary>標記三通道色相樣本的色彩空間及 8U 色相刻度。</summary>
-internal enum ImageColorSpace { Hsv = 0, HsvFull = 1, Hls = 2, HlsFull = 3 }
+/// <summary>標記三通道色彩分量的色彩空間，並辨識 8U 的兩種色相刻度。</summary>
+internal enum ImageColorSpace { Hsv = 0, HsvFull = 1, Hls = 2, HlsFull = 3, Xyz = 4, YCrCb = 5, Yuv = 6 }
+
+/// <summary>對應 OpenCV 會依建置及色彩轉換路徑解讀的演算法提示。</summary>
+internal enum ColorAlgorithmHint { Default = 0, Accurate = 1, Approximate = 2 }
 
 /// <summary>描述原生矩陣的尺寸、OpenCV 深度代碼、通道數及每通道樣本的位元組數。</summary>
 internal readonly record struct ImageSampleLayout(int Width, int Height, int Depth, int Channels, int SampleBytes);
@@ -81,7 +84,7 @@ internal sealed class NativeImage : SafeHandle
     /// <summary>辨識 RGB／RGBA 樣本，避免以 BGR／BGRA 解讀後預覽或編碼。</summary>
     internal bool IsRgb { get; }
 
-    /// <summary>標記三通道色相資料，讓預覽與編碼入口能辨識其通道意義。</summary>
+    /// <summary>標記轉換後的三通道色彩分量，避免預覽或編碼按 BGR 解讀。</summary>
     internal ImageColorSpace? ColorSpace { get; }
 
     /// <summary>接管由橋接 DLL 配置的 cv::Mat；呼叫端不得再次釋放同一指標。</summary>
@@ -127,25 +130,29 @@ internal sealed class NativeImage : SafeHandle
         }
     }
 
-    /// <summary>複製 Windows x64 小端序交錯樣本。布林樣本用 0 或 1；可明確標示 RGB／RGBA 或色相空間。</summary>
+    /// <summary>複製 Windows x64 小端序交錯樣本。布林樣本用 0 或 1；可明確標示 RGB／RGBA 或色彩空間。</summary>
     internal static NativeImage FromSamples(byte[] samples, int width, int height, ImageDepth depth, int channels,
         bool rgb = false, ImageColorSpace? colorSpace = null)
     {
         ArgumentNullException.ThrowIfNull(samples);
         if (rgb && channels is not (3 or 4))
             throw new ArgumentException("RGB 或 RGBA 標記須搭配三或四通道。", nameof(channels));
-        if (colorSpace is ImageColorSpace space &&
-            (!Enum.IsDefined(space) || rgb || channels != 3 || depth is not (ImageDepth.UInt8 or ImageDepth.Float32)))
-            throw new ArgumentException("色相標記須搭配三通道 8U 或 32F 樣本。", nameof(colorSpace));
+        if (colorSpace is ImageColorSpace space)
+        {
+            bool supportedDepth = depth is ImageDepth.UInt8 or ImageDepth.Float32 ||
+                (depth == ImageDepth.UInt16 && space is ImageColorSpace.Xyz or ImageColorSpace.YCrCb or ImageColorSpace.Yuv);
+            if (!Enum.IsDefined(space) || rgb || channels != 3 || !supportedDepth)
+                throw new ArgumentException("色彩空間標記須搭配該空間支援的三通道深度。", nameof(colorSpace));
+        }
         NativeVision.Check(NativeVision.ImageFromSamples(samples, samples.Length, width, height, depth, channels, out var pointer));
         return Adopt(pointer, rgb, colorSpace);
     }
 
-    /// <summary>預覽、編碼及 BGR 通道運算共用的原始色相標記防護。</summary>
+    /// <summary>預覽、編碼及 BGR 通道運算共用的色彩空間防護。</summary>
     internal void RequireBasicColorLayout()
     {
         if (ColorSpace.HasValue)
-            throw new InvalidOperationException("色相資料須先轉回 BGR、RGB、BGRA 或 RGBA。");
+            throw new InvalidOperationException("色彩分量須先轉回 BGR、RGB、BGRA 或 RGBA。");
     }
 
     /// <summary>將 8 位元灰階或 BGR 複製為表單用的 24 位元 Bitmap。</summary>
@@ -277,23 +284,25 @@ internal static class NativeVision
         return NativeImage.Adopt(pointer, rgb);
     }
 
-    /// <summary>由 8U 或 32F 彩色矩陣取得有色彩空間標記的三通道 HSV／HLS。</summary>
-    internal static NativeImage ToColorSpace(NativeImage input, ImageColorSpace colorSpace)
+    /// <summary>依來源深度、色序及演算法提示取得有標記的三通道色彩分量。</summary>
+    internal static NativeImage ToColorSpace(NativeImage input, ImageColorSpace colorSpace,
+        ColorAlgorithmHint hint = ColorAlgorithmHint.Default)
     {
         ArgumentNullException.ThrowIfNull(input);
         input.RequireBasicColorLayout();
-        Check(ConvertHueColor(input, colorSpace, 0, input.IsRgb ? 1 : 0, 3, out var pointer));
+        Check(ConvertImageColorSpace(input, colorSpace, 0, input.IsRgb ? 1 : 0, 3, hint, out var pointer));
         return NativeImage.Adopt(pointer, colorSpace: colorSpace);
     }
 
     /// <summary>依樣本標記還原三或四通道色彩，新增的不透明通道由 OpenCV 填入。</summary>
-    internal static NativeImage FromColorSpace(NativeImage input, ImageColorLayout target)
+    internal static NativeImage FromColorSpace(NativeImage input, ImageColorLayout target,
+        ColorAlgorithmHint hint = ColorAlgorithmHint.Default)
     {
         ArgumentNullException.ThrowIfNull(input);
         ImageColorSpace space = input.ColorSpace ??
-            throw new ArgumentException("來源須具有 HSV 或 HLS 色彩空間標記。", nameof(input));
+            throw new ArgumentException("來源須具有色彩空間標記。", nameof(input));
         var (channels, rgb) = ColorChannels(target);
-        Check(ConvertHueColor(input, space, 1, rgb ? 1 : 0, channels, out var pointer));
+        Check(ConvertImageColorSpace(input, space, 1, rgb ? 1 : 0, channels, hint, out var pointer));
         return NativeImage.Adopt(pointer, rgb);
     }
 
@@ -581,10 +590,10 @@ internal static class NativeVision
     private static extern int ConvertPackedColor(NativeImage input, PackedColorFormat format, int sourceRgb,
         int targetChannels, int targetRgb, out IntPtr output);
 
-    /// <summary>交由 OpenCV 轉換 HSV／HLS，依方向使用來源或目的的 RGB 標記。</summary>
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_color_hue")]
-    private static extern int ConvertHueColor(NativeImage input, ImageColorSpace space, int reverse,
-        int rgb, int targetChannels, out IntPtr output);
+    /// <summary>將色彩空間、轉換方向、RGB 順序及演算法提示交給 OpenCV。</summary>
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_color_space")]
+    private static extern int ConvertImageColorSpace(NativeImage input, ImageColorSpace space, int reverse,
+        int rgb, int targetChannels, ColorAlgorithmHint hint, out IntPtr output);
 
     /// <summary>取得編碼向量及其連續位元組，直到釋放擁有者前皆有效。</summary>
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_image_encode")]

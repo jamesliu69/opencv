@@ -69,7 +69,7 @@ internal static class HueColorVerification
     {
         float[] colors = [0f, 0.5f, 1f, 0.25f];
         using var source = NativeImage.FromSamples(MemoryMarshal.AsBytes(colors.AsSpan()).ToArray(), 1, 1, ImageDepth.Float32, 4);
-        foreach (var space in Enum.GetValues<ImageColorSpace>())
+        foreach (var space in new[] { ImageColorSpace.Hsv, ImageColorSpace.HsvFull, ImageColorSpace.Hls, ImageColorSpace.HlsFull })
         {
             using var hue = NativeVision.ToColorSpace(source, space);
             Require(hue.Layout == new ImageSampleLayout(1, 1, 5, 3, 4) && hue.ColorSpace == space, $"32F {space} 型別不符。");
@@ -100,6 +100,11 @@ internal static class HueColorVerification
         using var deep = NativeImage.FromSamples([0, 1, 0, 2, 0, 3], 1, 1, ImageDepth.UInt16, 3);
         using var resized = NativeVision.ResizeRaw(hsv, new Size(3, 1), ResizeInterpolation.Nearest);
         using var rotated = NativeVision.RotateRaw(resized, RotateMode.Clockwise90);
+        using var thresholded = NativeVision.ThresholdRaw(hsv, 255, 255, ThresholdMode.Truncate).Image;
+        using var eroded = NativeVision.ErodeRaw(hsv);
+        Require(thresholded is { ColorSpace: ImageColorSpace.Hsv } && eroded.ColorSpace == ImageColorSpace.Hsv &&
+            thresholded.CopySamples().SequenceEqual(hsv.CopySamples()) && eroded.CopySamples().SequenceEqual(hsv.CopySamples()),
+            "原始門檻或侵蝕的輸出色彩空間標記不符。");
         using var restored = NativeVision.FromColorSpace(rotated, ImageColorLayout.Bgr);
         Require(rotated.ColorSpace == ImageColorSpace.Hsv && restored.Layout == new ImageSampleLayout(1, 3, 0, 3, 1) &&
             restored.CopySamples().AsSpan().SequenceEqual<byte>([0, 255, 0, 0, 255, 0, 0, 255, 0]),
@@ -112,7 +117,7 @@ internal static class HueColorVerification
         Reject(() => NativeVision.ToColorSpace(hsv, ImageColorSpace.Hls).Dispose());
         Reject(() => NativeVision.ToColorSpace(gray, ImageColorSpace.Hsv).Dispose());
         Reject(() => NativeVision.ToColorSpace(deep, ImageColorSpace.Hls).Dispose());
-        Reject(() => NativeVision.ToColorSpace(ordinary, (ImageColorSpace)4).Dispose());
+        Reject(() => NativeVision.ToColorSpace(ordinary, (ImageColorSpace)int.MaxValue).Dispose());
         Reject(() => NativeVision.FromColorSpace(ordinary, ImageColorLayout.Bgr).Dispose());
         Reject(() => NativeVision.FromColorSpace(hls, ImageColorLayout.Gray).Dispose());
         Reject(() => NativeImage.FromSamples([1], 1, 1, ImageDepth.UInt8, 1, colorSpace: ImageColorSpace.Hsv).Dispose());

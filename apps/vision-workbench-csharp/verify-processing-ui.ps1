@@ -151,7 +151,7 @@ function Select-Option($Name, $Option) {
             $element = Find-Control $window $Name ([Windows.Automation.ControlType]::ComboBox)
             if ($element -and $element.Current.IsEnabled) { return $element }
             # UIA 找不到啟用的選單時，以同一視窗的原生控制項查找其可存取名稱。
-            foreach ($handle in [WorkbenchUiMessages]::VisibleHandles($window.Current.NativeWindowHandle, 'COMBOBOX')) {
+            foreach ($handle in [WorkbenchUiMessages]::VisibleHandles($mainHandle, 'COMBOBOX')) {
                 try {
                     $candidate = [Windows.Automation.AutomationElement]::FromHandle($handle)
                     if ($candidate.Current.IsEnabled -and $candidate.Current.Name -eq $Name) { return $candidate }
@@ -165,8 +165,8 @@ function Select-Option($Name, $Option) {
         $combos = $window.FindAll([Windows.Automation.TreeScope]::Descendants,
             [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ComboBox))
         $visible = foreach ($item in $combos) { $item.Current.Name }
-        $native = [WorkbenchUiMessages]::VisibleHandles($window.Current.NativeWindowHandle, 'COMBOBOX').Count
-        $selected = [WorkbenchUiMessages]::SelectedTab($tab.Current.NativeWindowHandle)
+        $native = [WorkbenchUiMessages]::VisibleHandles($mainHandle, 'COMBOBOX').Count
+        $selected = [WorkbenchUiMessages]::SelectedTab($tabHandle)
         throw "$($_.Exception.Message) 對話框=$dialog，分頁=$selected，原生下拉選單數=$native，UIA 控制項=$($visible -join ' | ')"
     }
     if ($combo.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -eq $Option) { return }
@@ -261,16 +261,18 @@ function Wait-ForProcessingText([string]$Text) {
     try {
         $null = Wait-For $Text {
             if (Find-Control $window $Text ([Windows.Automation.ControlType]::Text)) { return $true }
-            foreach ($label in [WorkbenchUiMessages]::VisibleHandles($window.Current.NativeWindowHandle, 'STATIC')) {
+            foreach ($label in [WorkbenchUiMessages]::VisibleHandles($mainHandle, 'STATIC')) {
                 if ([WorkbenchUiMessages]::ControlText($label) -ceq $Text) { return $true }
             }
         }
     } catch {
-        $labels = foreach ($label in [WorkbenchUiMessages]::VisibleHandles($window.Current.NativeWindowHandle, 'STATIC')) {
+        $labels = foreach ($label in [WorkbenchUiMessages]::VisibleHandles($mainHandle, 'STATIC')) {
             [WorkbenchUiMessages]::ControlText($label)
         }
-        $selected = [WorkbenchUiMessages]::SelectedTab($tab.Current.NativeWindowHandle)
-        throw "$($_.Exception.Message) 分頁=$selected，原生狀態=$($labels -join ' | ')"
+        $selected = [WorkbenchUiMessages]::SelectedTab($tabHandle)
+        $process.Refresh()
+        $lifecycle = if ($process.HasExited) { "已結束，退出碼=$($process.ExitCode)" } else { "執行中，主視窗=$($process.MainWindowHandle)" }
+        throw "$($_.Exception.Message) 程序=$lifecycle，分頁=$selected，原生狀態=$($labels -join ' | ')"
     }
 }
 
@@ -383,12 +385,15 @@ try {
     $windowCondition = [Windows.Automation.AndCondition]::new($pidCondition,
         [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'OpenCV 影像工作台（C#）'))
     $window = Wait-For '工作台正常啟動' { $desktop.FindFirst([Windows.Automation.TreeScope]::Children, $windowCondition) }
+    # 啟動時保留已按程序核對的原生控制代碼，避免 GUI 回歸的備援查找再依賴 UIA 提供 HWND。
+    $mainHandle = [IntPtr]($window.Current.NativeWindowHandle)
     $tab = $window.FindFirst([Windows.Automation.TreeScope]::Descendants,
         [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Tab))
+    $tabHandle = [IntPtr]($tab.Current.NativeWindowHandle)
     # 使用成品自測擷取的 WinForms 分頁標頭座標，避開原生 UIA 分頁代理的索引錯位。
     $position = ([int]$coords[1] -shl 16) -bor [int]$coords[0]
-    [WorkbenchUiMessages]::Post($tab.Current.NativeWindowHandle, 0x0201, 1, $position)
-    [WorkbenchUiMessages]::Post($tab.Current.NativeWindowHandle, 0x0202, 0, $position)
+    [WorkbenchUiMessages]::Post($tabHandle, 0x0201, 1, $position)
+    [WorkbenchUiMessages]::Post($tabHandle, 0x0202, 0, $position)
     Open-ProcessingImage $fixture
     if ($CheckResize) {
         Select-Option '處理分類' '幾何'
