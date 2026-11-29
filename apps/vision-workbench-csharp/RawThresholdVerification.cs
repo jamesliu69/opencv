@@ -21,6 +21,7 @@ internal static class RawThresholdVerification
             new short[] { -30000, -8, -8, -8 });
         using var unsigned16 = Create<ushort>([1000, 1000, 60000, 60000], 4, 1, ImageDepth.UInt16);
         using var split = Create<byte>([1, 0, 2, 0], 4, 1, ImageDepth.UInt8);
+        VerifySeeded(image, split, unsigned16);
         Applied(NativeVision.ThresholdRaw(image, 255, 255, ThresholdMode.Binary, mask: split), 255, image.Layout,
             new byte[] { 0, 10, 0, 255 });
         Applied(NativeVision.ThresholdRaw(image, -1, 255, ThresholdMode.Binary, mask: split), -1, image.Layout,
@@ -81,6 +82,41 @@ internal static class RawThresholdVerification
         Reject(() => NativeImage.FromSamples([1], int.MaxValue, int.MaxValue, ImageDepth.Float64, 128).Dispose());
         Reject(() => NativeImage.FromSamples([1], 1, 1, ImageDepth.UInt8, 129).Dispose());
         Reject(() => NativeImage.FromSamples([1], 1, 1, (ImageDepth)15, 1).Dispose());
+    }
+
+    /// <summary>核對遮罩外的自訂初值、上下邊界、只量測與來源獨立性。</summary>
+    private static void VerifySeeded(NativeImage source, NativeImage mask, NativeImage wrongDepth)
+    {
+        byte[] initialBytes = [41, 42, 43, 44];
+        using var initial = Create(initialBytes, 4, 1, ImageDepth.UInt8);
+        Applied(NativeVision.ThresholdRaw(source, 10, 199, ThresholdMode.Binary, mask: mask, initialDestination: initial),
+            10, source.Layout, new byte[] { 0, 42, 199, 44 });
+        Applied(NativeVision.ThresholdRaw(source, 255, 199, ThresholdMode.Binary, mask: mask, initialDestination: initial),
+            255, source.Layout, new byte[] { 0, 42, 0, 44 });
+        Applied(NativeVision.ThresholdRaw(source, -1, 199, ThresholdMode.Binary, mask: mask, initialDestination: initial),
+            -1, source.Layout, new byte[] { 199, 42, 199, 44 });
+        using var clear = Create(new byte[4], 4, 1, ImageDepth.UInt8);
+        Applied(NativeVision.ThresholdRaw(source, 255, 199, ThresholdMode.Binary, mask: clear, initialDestination: initial),
+            255, source.Layout, initialBytes);
+        Require(NativeVision.ThresholdRaw(source, 10, 199, ThresholdMode.Binary, mask: mask, dryRun: true, initialDestination: initial)
+            == (10d, null), "含目的初值時只量測仍須回傳實際門檻與空影像。");
+        Require(source.CopySamples().AsSpan().SequenceEqual(new byte[] { 0, 10, 11, 255 })
+            && initial.CopySamples().AsSpan().SequenceEqual(initialBytes), "門檻寫入來源或目的初值。");
+
+        using var wrongSize = Create(new byte[3], 3, 1, ImageDepth.UInt8);
+        Reject(() => NativeVision.ThresholdRaw(source, 10, 199, ThresholdMode.Binary, initialDestination: initial).Image?.Dispose());
+        Reject(() => NativeVision.ThresholdRaw(source, 10, 199, ThresholdMode.Binary, mask: mask, initialDestination: wrongSize).Image?.Dispose());
+        Reject(() => NativeVision.ThresholdRaw(source, 10, 199, ThresholdMode.Binary, mask: mask, initialDestination: wrongDepth).Image?.Dispose());
+
+        using var bgr = Create<byte>([1, 2, 3, 4, 5, 6], 2, 1, ImageDepth.UInt8, channels: 3);
+        using var rgb = NativeVision.DecodeRaw(NativeVision.EncodePng(bgr), ImageReadMode.Rgb);
+        using var colorMask = Create<byte>([1, 0], 2, 1, ImageDepth.UInt8);
+        try
+        {
+            NativeVision.ThresholdRaw(bgr, 10, 199, ThresholdMode.Binary, mask: colorMask, initialDestination: rgb).Image?.Dispose();
+            throw new InvalidOperationException("目的初值與來源的 BGR／RGB 順序不合時應拒絕。");
+        }
+        catch (ArgumentException exception) when (exception.ParamName == "initialDestination") { }
     }
 
     /// <summary>將測試樣本依 Windows x64 小端序傳入正式原生建構入口。</summary>

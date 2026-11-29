@@ -85,6 +85,12 @@ internal static class ImageToolsSelfTest
                 Require(document.Current!.Size == strip.Size
                     && Enumerable.Range(0, 6).All(x => document.Current.GetPixel(x, 0).R == (mode == 1 ? 201 : 0))
                     && document.Current.GetPixel(6, 0).R == high[mode], $"自動門檻 {operation} 模式 {mode} 的精確像素");
+                var processed = document.Current;
+                _ = document.MeasureThreshold(definition, [mode, 201]);
+                Require(ReferenceEquals(processed, document.Current) && document.HistoryCount == 1,
+                    "量測後應保留已存在的復原步驟");
+                document.Undo(false);
+                Require(ReferenceEquals(before, document.Current), "量測後仍能復原至前一張影像");
             }
         }
         using var spot = new Bitmap(9, 9);

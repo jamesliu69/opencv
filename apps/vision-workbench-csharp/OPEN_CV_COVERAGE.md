@@ -69,7 +69,7 @@
 | PROC-011 | `blur`、`boxFilter`、`bilateralFilter`、`filter2D`、`sepFilter2D`、梯度及核產生 | 待接 | 各深度、邊界、原始核、輸出深度及單位待細分 | 待盤點 | `imgproc_filter` 及 `imgproc_feature` 公開宣告。 |
 | PROC-012 | `warpAffine`、`warpPerspective`、`remap`、`get*Transform`、`warpPolar`、`pyr*` | AOI 內部有仿射；通用變換待接 | 矩陣、點座標、插值、邊界及 map 型別 | 待盤點 | `imgproc_transform` 公開宣告。 |
 | PROC-013 | `line`、`arrowedLine`、`rectangle`、`circle`、`ellipse`、`polylines`、`fillPoly`、`putText` | 原生 AOI 用 `rectangle`；現有 `ImageAnnotationDocument` 走 GDI+ | 既有標註有 Unicode 字型。原生固定小數座標、線段型別及原生字型待接出 | 待盤點 | `imgproc_draw`、`RunAnnotations`。保留既有輸出下新增可驗證的原生用途。 |
-| PROC-014 | `thresholdWithMask` 的自訂目的矩陣 | C# 已可用 PROC-007 的來源保留預設 | 待接同尺寸同型目的樣本，遮罩外由自訂目的矩陣提供 | 待實作 | 驗證指定背景的遮罩外樣本、尺寸型別及上下邊界，保留呼叫端矩陣。 |
+| PROC-014 | `thresholdWithMask` 的自訂目的矩陣 | C# `ThresholdRaw(initialDestination: ...)`／`vw_threshold_raw_seeded` | 同尺寸、同型別、同通道順序的初值矩陣。遮罩外沿用初值，輸出是獨立矩陣；未指定初值時沿用來源 | 已離線驗證 | `RawThresholdVerification.VerifySeeded` 核對上下門檻、全零遮罩、只量測、錯誤尺寸型別與色序，並讀回來源及初值。 |
 | PROC-015 | `threshold` 回傳值及 `THRESH_DRYRUN` 的桌面操作 | 影像處理的「只量測門檻」與「套用操作」 | 固定、Otsu、Triangle 在相同 8 位元灰階輸入計算數值，只量測保留目前結果、選區、直方圖及復原歷程 | 已離線驗證 | 文件自測核對數值與狀態。桌面由單亮點樣本取得 127、0、2，另存後逐像素核對結果，並驗證自適應門檻按鈕狀態及 Triangle 套用。 |
 | AOI-001 | `connectedComponentsWithStats`、`threshold`、`absdiff`、`bitwise_and` | `AoiCore`／`vw_aoi_inspect`、`vw_aoi_compare`，AOI 三個分頁 | 8U、8 連通、ROI、像素面積、外接框及質心；比較、亮區、暗區，輸出標記、配方 JSON、CSV | 已離線驗證 | `AoiSelfCheck.Run`。連通標籤、4 連通、ltype 及算法選項另行盤點。 |
 | AOI-002 | `phaseCorrelate`、`matchTemplate`、`findTransformECC`、`warpAffine` | AOI 檢查的配準選項 | 平移及小角度，既有正規化相似度及有效邊界；其他 motion、模板度量與遮罩待接 | 已離線驗證 | `AoiSelfCheck.Run`。補模板比對及配準獨立入口。 |

@@ -232,8 +232,9 @@ VW_API int vw_image_from_samples(const unsigned char* samples, int length, int w
     });
 }
 
-/// 回傳 OpenCV 採用的門檻；可用遮罩限定像素，或只量測門檻而不產生影像。
-VW_API int vw_threshold_raw(const void* input, const void* mask_input, double cutoff, double maximum,
+/// 套用原生門檻、保護遮罩外樣本，並在只量測時跳過結果配置。
+static int threshold_raw(const void* input, const void* mask_input, const void* initial_destination,
+    double cutoff, double maximum,
     int mode, int method, int dry_run, double* measured, void** output) noexcept
 {
     return vw::guard([&]
@@ -246,6 +247,8 @@ VW_API int vw_threshold_raw(const void* input, const void* mask_input, double cu
             || (method != 0 && method != cv::THRESH_OTSU && method != cv::THRESH_TRIANGLE)
             || (dry_run != 0 && dry_run != 1))
             throw std::invalid_argument("門檻模式或方法不正確。");
+        if (initial_destination && !mask_input)
+            throw std::invalid_argument("指定目的初值時須一併提供遮罩。");
         const auto& source = vw::matrix(input);
         const int depth = source.depth();
         if (depth != CV_8U && depth != CV_16U && depth != CV_16S && depth != CV_32F && depth != CV_64F)
@@ -268,18 +271,35 @@ VW_API int vw_threshold_raw(const void* input, const void* mask_input, double cu
             const auto& mask = vw::matrix(mask_input);
             if (mask.type() != CV_8UC1 || mask.size() != source.size())
                 throw std::invalid_argument("遮罩須為同尺寸的 8 位元單通道影像。");
+            const auto& initial = initial_destination ? vw::matrix(initial_destination) : source;
+            if (initial.size() != source.size() || initial.type() != source.type())
+                throw std::invalid_argument("目的初值須與來源的尺寸及型別相同。");
             // 即使只量測門檻，OpenCV 仍會檢查目的矩陣的尺寸與型別。只量測時不寫像素。
-            result = dry_run ? source : source.clone();
+            result = dry_run ? initial : initial.clone();
             *measured = cv::thresholdWithMask(source, result, mask, cutoff, maximum, flags);
             // OpenCV 的整數邊界捷徑可能填寫整張結果，須還原未選取的樣本。
             if (!dry_run)
-                source.copyTo(result, mask == 0);
+                initial.copyTo(result, mask == 0);
         }
         else
             *measured = cv::threshold(source, result, cutoff, maximum, flags);
         if (!dry_run)
             *output = new cv::Mat(std::move(result));
     });
+}
+
+/// 回傳門檻及結果，遮罩外沿用來源或只量測數值。
+VW_API int vw_threshold_raw(const void* input, const void* mask_input, double cutoff, double maximum,
+    int mode, int method, int dry_run, double* measured, void** output) noexcept
+{
+    return threshold_raw(input, mask_input, nullptr, cutoff, maximum, mode, method, dry_run, measured, output);
+}
+
+/// 輸出獨立矩陣，遮罩外沿用目的初值。只量測時不回傳矩陣。
+VW_API int vw_threshold_raw_seeded(const void* input, const void* mask_input, const void* initial_destination,
+    double cutoff, double maximum, int mode, int method, int dry_run, double* measured, void** output) noexcept
+{
+    return threshold_raw(input, mask_input, initial_destination, cutoff, maximum, mode, method, dry_run, measured, output);
 }
 
 /// 傳回目前呼叫執行緒的 UTF-8 錯誤；此查詢不清除訊息。

@@ -202,17 +202,25 @@ internal static class NativeVision
     internal static void CopySamples(NativeImage image, byte[] samples) =>
         Check(CopySampleBuffer(image, samples, samples.Length));
 
-    /// <summary>執行原生門檻並回傳使用的數值。只量測時無影像；其餘由呼叫端釋放結果。</summary>
+    /// <summary>執行門檻並回傳使用的數值。可用目的初值保留遮罩外樣本，產生的獨立影像由呼叫端釋放。</summary>
     internal static (double Threshold, NativeImage? Image) ThresholdRaw(NativeImage input, double cutoff, double maximum,
-        ThresholdMode mode, ThresholdMethod method = ThresholdMethod.Fixed, NativeImage? mask = null, bool dryRun = false)
+        ThresholdMode mode, ThresholdMethod method = ThresholdMethod.Fixed, NativeImage? mask = null, bool dryRun = false,
+        NativeImage? initialDestination = null)
     {
         ArgumentNullException.ThrowIfNull(input);
+        if (initialDestination is not null && initialDestination.IsRgb != input.IsRgb)
+            throw new ArgumentException("目的初值須與來源的通道順序相同。", nameof(initialDestination));
         bool borrowed = false;
         try
         {
             mask?.DangerousAddRef(ref borrowed);
-            Check(ThresholdImage(input, mask?.DangerousGetHandle() ?? IntPtr.Zero, cutoff, maximum, mode, method,
-                dryRun ? 1 : 0, out double measured, out var pointer));
+            IntPtr maskPointer = mask?.DangerousGetHandle() ?? IntPtr.Zero;
+            int dryRunFlag = dryRun ? 1 : 0;
+            int status = initialDestination is null
+                ? ThresholdImage(input, maskPointer, cutoff, maximum, mode, method, dryRunFlag, out double measured, out var pointer)
+                : ThresholdSeededImage(input, maskPointer, initialDestination, cutoff, maximum, mode, method,
+                    dryRunFlag, out measured, out pointer);
+            Check(status);
             return (measured, dryRun ? null : NativeImage.Adopt(pointer, input.IsRgb));
         }
         finally
@@ -315,6 +323,12 @@ internal static class NativeVision
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_threshold_raw")]
     private static extern int ThresholdImage(NativeImage image, IntPtr mask, double cutoff, double maximum,
         ThresholdMode mode, ThresholdMethod method, int dryRun, out double measured, out IntPtr output);
+
+    /// <summary>在遮罩門檻呼叫期間保留來源與目的初值的 SafeHandle。</summary>
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_threshold_raw_seeded")]
+    private static extern int ThresholdSeededImage(NativeImage image, IntPtr mask, NativeImage initialDestination,
+        double cutoff, double maximum, ThresholdMode mode, ThresholdMethod method, int dryRun,
+        out double measured, out IntPtr output);
 
     /// <summary>將受控制的檔案位元組傳給 OpenCV 圖檔解碼器。</summary>
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_image_decode")]

@@ -2,7 +2,7 @@
 
 工作樹為 `D:\Github\opencv-workbench-csharp`，分支為 `codex/vision-workbench-csharp`。v2 基線是 `9ad5df34b8766edea41d95119c58999d7fc50ef1`。OpenCV 來源提交及逐項狀態見 [OPEN_CV_COVERAGE.md](OPEN_CV_COVERAGE.md)。
 
-從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 至 06 分別為 `7c09c0a0ed`、`950f93c154`、`654537f87a`、`30f7cf8396`、`44182f65d9`、`6438799f47`。批次 05 的驗收補強為 `5d37962001`，批次 06 的遮罩修正為 `da04e4aa90`。批次 07 提交主旨為 `feat(vision-workbench): 在影像處理頁量測與顯示門檻`。
+從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 至 06 分別為 `7c09c0a0ed`、`950f93c154`、`654537f87a`、`30f7cf8396`、`44182f65d9`、`6438799f47`。批次 05 的驗收補強為 `5d37962001`，批次 06 的遮罩修正為 `da04e4aa90`。批次 07 為 `cbece392de`。批次 08 提交主旨為 `feat(vision-workbench): 支援遮罩門檻的自訂目的初值`。
 
 ## 批次 01　門檻與形態學
 
@@ -66,6 +66,15 @@
 - **免安裝包**　`dist/20261129-082149-023/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `239F6EEB8426CB88D7C1060B16AEE6A31E954EDAF32B779A4BDAC1E1E9879282`。
 - **盤點**　矩陣 55 列，含 20 列已離線驗證、4 列已實作待驗證、10 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
 
+## 批次 08　遮罩門檻的自訂目的初值
+
+- **入口**　C# 呼叫 NativeVision.ThresholdRaw 時傳入遮罩和同尺寸、同型別、同通道順序的 initialDestination。遮罩外複製初值，來源與初值保持原樣。只量測時只回傳門檻。
+- **原生驗收**　直接載入成品 WorkbenchVision.dll，舊匯出以門檻 10 回傳 [0,10,199,255]。新匯出回傳 [0,42,199,44]，門檻上界 255 回傳 [0,42,0,44]。逐樣本確認來源與初值未變。[原生匯出報告](.build/evidence/threshold-seeded/bridge.txt) [OpenCV 對照](.build/evidence/threshold-seeded/probe.txt)
+- **Release 與離線驗收**　14 項成品自測通過。加測門檻上下界、全零遮罩、只量測、空遮罩、尺寸／型別／色序不合，以及非空影像處理歷程量測後仍可復原。[Release 驗收](dist/20261129-082426-211/verification.txt)
+- **桌面回歸**　同一 ZIP 由乾淨目錄啟動，五組桌面驗收均通過。本批新增的目的初值由 C# 入口與原生匯出驗收。[桌面報告](.build/evidence/processing-ui-20261129-082430-428/report.txt)
+- **免安裝包**　dist/20261129-082426-211/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip，SHA-256 為 93D8E7EEC79C6F8931DDAE3E75BEBD93CF697DDEBD590D61A7753307D339D734。
+- **盤點**　矩陣 55 列，含 21 列已離線驗證、4 列已實作待驗證、9 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
+
 ## 重跑
 
 ```powershell
@@ -78,8 +87,8 @@ $zip = Get-ChildItem ./dist -Recurse -Filter OpenCV-Vision-Workbench-CSharp-Wind
 
 沒有靜態庫快取時執行 `./build-windows.ps1`。桌面驗收需同一個 Windows 使用者工作階段。相同成品自測可重跑，不需遠端存取、相機或其他設備。`dist` 及 `.build` 內的驗收檔是產物，每個 checkout 以本節命令重新生成。
 
-## 下一批　遮罩門檻的自訂目的矩陣
+## 下一批　自訂形態學
 
-- 已用同一 OpenCV 靜態庫驗證 PROC-014。目的初值為 `[41,42,43,44]`，遮罩 `[1,0,1,0]`，門檻 10 的結果為 `[0,42,199,44]`。上界 255 時須在橋接保護遮罩外初值，目標為 `[0,42,0,44]`。[對照報告](.build/evidence/threshold-seeded/probe.txt)
-- 第一個實作步驟是沿用已修正的遮罩橋接，增加同尺寸同型目的矩陣作為初值，加入初值與來源不變、上界、全零遮罩及無效尺寸／型別回歸。
-- 待細分項包含未接的多深度、alpha、遮罩及門檻數值、非中心的形態學核心、各媒體後端、模型與硬體依賴。完整待辦以覆蓋矩陣為準。
+- PROC-009 已用現有靜態 OpenCV 驗證非中心錨點、帶負值的 hit-or-miss 結構元素與 32F 常數邊界。[原生探針](.build/evidence/morphology-options/probe.txt)
+- 從 C# 原生矩陣入口接入自訂核心、錨點及邊界參數。加入二值圖樣、邊界樣本和浮點深度的逐值比較，確認預設的桌面形態學路徑。
+- 待細分項包含其他影像基礎和繪圖 API、各媒體後端、模型及硬體依賴。完整待辦見覆蓋矩陣。
