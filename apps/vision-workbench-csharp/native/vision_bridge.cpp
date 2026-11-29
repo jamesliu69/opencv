@@ -302,6 +302,68 @@ VW_API int vw_threshold_raw_seeded(const void* input, const void* mask_input, co
     return threshold_raw(input, mask_input, initial_destination, cutoff, maximum, mode, method, dry_run, measured, output);
 }
 
+/// 驗證核心、錨點及邊界，回傳由呼叫端接管的同型形態學結果。
+VW_API int vw_morphology_raw(const void* input, const void* kernel_input, int mode, int x, int y,
+    int iterations, int border, double first, double second, double third, double fourth, void** output) noexcept
+{
+    return vw::guard([&]
+    {
+        if (!output)
+            throw std::invalid_argument("形態學輸出指標不可為空。");
+        *output = nullptr;
+        const auto& source = vw::matrix(input);
+        const auto& kernel = vw::matrix(kernel_input);
+        const int depth = source.depth();
+        const int border_mode = border & ~cv::BORDER_ISOLATED;
+        if (mode < cv::MORPH_ERODE || mode > cv::MORPH_HITMISS
+            || (depth != CV_8U && depth != CV_16U && depth != CV_16S && depth != CV_32F && depth != CV_64F))
+            throw std::invalid_argument("形態學模式或來源深度不支援。");
+        if (x < -1 || x >= kernel.cols || y < -1 || y >= kernel.rows || iterations < 0)
+            throw std::invalid_argument("形態學錨點超出核心範圍，或重複次數為負值。");
+        if (border_mode != cv::BORDER_CONSTANT && border_mode != cv::BORDER_REPLICATE
+            && border_mode != cv::BORDER_REFLECT && border_mode != cv::BORDER_REFLECT_101)
+            throw std::invalid_argument("不支援指定的形態學邊界類型。");
+
+        if (mode == cv::MORPH_HITMISS)
+        {
+            if (source.type() != CV_8UC1
+                || (kernel.type() != CV_8UC1 && kernel.type() != CV_8SC1 && kernel.type() != CV_32SC1))
+                throw std::invalid_argument("Hit-or-miss 須使用 8 位元二值灰階和單通道整數核心。");
+            cv::Mat valid;
+            cv::inRange(kernel, cv::Scalar(-1), cv::Scalar(1), valid);
+            if (cv::countNonZero((source != 0) & (source != 255)) != 0
+                || cv::countNonZero(valid) != valid.total())
+                throw std::invalid_argument("Hit-or-miss 影像只接受 0 和 255，核心只接受 -1、0 和 1。");
+        }
+        else if (kernel.type() != CV_8UC1 || cv::countNonZero(kernel) == 0)
+            throw std::invalid_argument("形態學核心須為 8 位元單通道，且至少含一個非零值。");
+
+        // OpenCV 會把重複的完整矩形合成較大的核心，其座標、面積和列偏移以 int 計算。
+        const auto passes = std::max(iterations, 1);
+        const auto width = 1 + static_cast<std::int64_t>(kernel.cols - 1) * passes;
+        const auto height = 1 + static_cast<std::int64_t>(kernel.rows - 1) * passes;
+        const int limit = std::numeric_limits<int>::max();
+        if (width > limit - source.cols || height > limit - source.rows || width > limit / height
+            || width > limit / static_cast<int>(source.elemSize()))
+            throw std::invalid_argument("形態學核心與重複次數的組合過大。");
+
+        const cv::Scalar fill(first, second, third, fourth);
+        if (border_mode == cv::BORDER_CONSTANT && fill != cv::morphologyDefaultBorderValue())
+        {
+            for (double sample : fill.val)
+            {
+                if (!std::isfinite(sample)
+                    || (depth == CV_32F && std::abs(sample) > std::numeric_limits<float>::max())
+                    || (depth <= CV_16S && (sample < std::numeric_limits<int>::min() || sample > limit)))
+                    throw std::invalid_argument("形態學常數邊界值超出來源深度可接受的範圍。");
+            }
+        }
+        auto result = std::make_unique<cv::Mat>();
+        cv::morphologyEx(source, *result, mode, kernel, cv::Point(x, y), iterations, border, fill);
+        *output = result.release();
+    });
+}
+
 /// 傳回目前呼叫執行緒的 UTF-8 錯誤；此查詢不清除訊息。
 VW_API const char* vw_last_error() noexcept
 {

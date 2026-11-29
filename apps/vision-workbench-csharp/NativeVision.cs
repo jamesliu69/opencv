@@ -43,6 +43,12 @@ internal enum ThresholdMode { Binary, BinaryInverse, Truncate, ToZero, ToZeroInv
 /// <summary>指定門檻來源，固定值由呼叫端傳入，自動值由原生影像計算。</summary>
 internal enum ThresholdMethod { Fixed = 0, Otsu = 8, Triangle = 16 }
 
+/// <summary>對應 OpenCV 的侵蝕、膨脹及複合形態學操作。</summary>
+internal enum MorphologyMode { Erode, Dilate, Open, Close, Gradient, TopHat, BlackHat, HitMiss }
+
+/// <summary>對應形態學可用的邊界延拓方式；Isolated 可與任一方式併用。</summary>
+internal enum MorphologyBorder { Constant = 0, Replicate = 1, Reflect = 2, Reflect101 = 4, Isolated = 16 }
+
 /// <summary>描述原生矩陣的尺寸、OpenCV 深度代碼、通道數及每通道樣本的位元組數。</summary>
 internal readonly record struct ImageSampleLayout(int Width, int Height, int Depth, int Channels, int SampleBytes);
 
@@ -230,6 +236,20 @@ internal static class NativeVision
         }
     }
 
+    /// <summary>使用呼叫端的核心與邊界設定，回傳保留來源型別及色序的獨立矩陣。</summary>
+    internal static NativeImage MorphologyRaw(NativeImage input, MorphologyMode mode, NativeImage kernel,
+        Point? anchor = null, int iterations = 1, MorphologyBorder border = MorphologyBorder.Constant,
+        (double First, double Second, double Third, double Fourth)? borderValue = null)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(kernel);
+        Point origin = anchor ?? new Point(-1, -1);
+        var value = borderValue ?? (double.MaxValue, double.MaxValue, double.MaxValue, double.MaxValue);
+        Check(MorphologyImage(input, kernel, mode, origin.X, origin.Y, iterations, border,
+            value.First, value.Second, value.Third, value.Fourth, out var pointer));
+        return NativeImage.Adopt(pointer, input.IsRgb);
+    }
+
     /// <summary>以處理頁既有的 BGR 轉灰階規則計算門檻；只量測時不建立結果 Bitmap。</summary>
     internal static (double Threshold, Bitmap? Image) ThresholdBitmap(Bitmap source, double cutoff, double maximum,
         ThresholdMode mode, ThresholdMethod method, bool dryRun)
@@ -329,6 +349,12 @@ internal static class NativeVision
     private static extern int ThresholdSeededImage(NativeImage image, IntPtr mask, NativeImage initialDestination,
         double cutoff, double maximum, ThresholdMode mode, ThresholdMethod method, int dryRun,
         out double measured, out IntPtr output);
+
+    /// <summary>由 SafeHandle 保留來源及核心，並以 OpenCV 純量的四個分量傳遞邊界值。</summary>
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_morphology_raw")]
+    private static extern int MorphologyImage(NativeImage image, NativeImage kernel, MorphologyMode mode,
+        int anchorX, int anchorY, int iterations, MorphologyBorder border, double first, double second,
+        double third, double fourth, out IntPtr output);
 
     /// <summary>將受控制的檔案位元組傳給 OpenCV 圖檔解碼器。</summary>
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_image_decode")]

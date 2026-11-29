@@ -99,3 +99,19 @@ double cutoff = result.Threshold;
 遮罩使用同尺寸 8 位元單通道矩陣。非零位置套用門檻，零值位置保留來源樣本。設定 `dryRun: true` 時只回傳實際門檻，結果的 `Image` 為空值。上述範例的最大值 65,535 適用於 16 位元來源。
 
 提供 `initialDestination` 可以指定遮罩外的初始樣本。它須與來源同尺寸、同型別、同通道順序，並與遮罩一併傳入。回傳影像獨立持有處理後的像素，來源及目的初值可繼續使用。
+
+## C# 自訂形態學
+
+`NativeVision.MorphologyRaw` 接受自訂核心、錨點、重複次數與邊界。結果保留來源的尺寸、通道和深度，支援 8U、16U、16S、32F、64F。一般核心使用 8 位元單通道，非零格代表納入。以下範例向右取三點的最大值，超出來源時使用最靠近的像素。
+
+~~~csharp
+using var image = NativeVision.DecodeRaw(File.ReadAllBytes(inputPath), ImageReadMode.Unchanged);
+using var kernel = NativeImage.FromSamples([1, 1, 1], 3, 1, ImageDepth.UInt8, 1);
+using var output = NativeVision.MorphologyRaw(image, MorphologyMode.Dilate, kernel,
+    anchor: new System.Drawing.Point(0, 0), border: MorphologyBorder.Replicate);
+byte[] samples = output.CopySamples();
+~~~
+
+錨點省略時置中。邊界可選常數、複製、反射或 Reflect101。常數可傳最多四個分量，依來源的通道順序填寫，未指定時採 OpenCV 的預設值。
+
+使用 `MorphologyMode.HitMiss` 時，來源須是 8 位元灰階且樣本為 0 或 255。核心可用 8S 或 32S，分別以 1、−1 和 0 指定必須亮、必須暗和忽略的位置。只標記亮點或忽略位置時也可用 8U 核心。

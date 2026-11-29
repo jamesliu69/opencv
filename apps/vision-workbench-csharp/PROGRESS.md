@@ -2,7 +2,7 @@
 
 工作樹為 `D:\Github\opencv-workbench-csharp`，分支為 `codex/vision-workbench-csharp`。v2 基線是 `9ad5df34b8766edea41d95119c58999d7fc50ef1`。OpenCV 來源提交及逐項狀態見 [OPEN_CV_COVERAGE.md](OPEN_CV_COVERAGE.md)。
 
-從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 至 06 分別為 `7c09c0a0ed`、`950f93c154`、`654537f87a`、`30f7cf8396`、`44182f65d9`、`6438799f47`。批次 05 的驗收補強為 `5d37962001`，批次 06 的遮罩修正為 `da04e4aa90`。批次 07 為 `cbece392de`。批次 08 提交主旨為 `feat(vision-workbench): 支援遮罩門檻的自訂目的初值`。
+從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 至 06 分別為 `7c09c0a0ed`、`950f93c154`、`654537f87a`、`30f7cf8396`、`44182f65d9`、`6438799f47`。批次 05 的驗收補強為 `5d37962001`，批次 06 的遮罩修正為 `da04e4aa90`。批次 07 為 `cbece392de`，批次 08 為 `6a0f88d2bb`。批次 09 提交主旨為 `feat(vision-workbench): 接入自訂核心與多深度形態學`。
 
 ## 批次 01　門檻與形態學
 
@@ -75,6 +75,15 @@
 - **免安裝包**　dist/20261129-082426-211/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip，SHA-256 為 93D8E7EEC79C6F8931DDAE3E75BEBD93CF697DDEBD590D61A7753307D339D734。
 - **盤點**　矩陣 55 列，含 21 列已離線驗證、4 列已實作待驗證、9 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
 
+## 批次 09　自訂核心與多深度形態學
+
+- **OpenCV 對照**　同一靜態庫驗證非中心錨點、帶負值的 hit-or-miss 核心和 32F 常數邊界。[原生探針](.build/evidence/morphology-options/probe.txt)
+- **入口**　從 C# 呼叫 `NativeVision.MorphologyRaw`，用自訂核心、錨點、重複次數和邊界。回傳矩陣保留來源尺寸、深度及通道順序。
+- **Release 與離線驗收**　15 項成品自測通過。自訂形態學逐樣本比對八種操作、四種邊界、非中心錨點、偶數和稀疏核心、重複次數、五種深度及 16 位元四通道常數。另核對二值圖樣、無效遮罩圖樣、非法參數及來源和核心樣本。[Release 驗收](dist/20261129-082910-543/verification.txt)
+- **桌面回歸**　同一 ZIP 乾淨解壓啟動後五組桌面驗收通過，包含逐像素讀回桌面菱形梯度 PNG。本批新增自訂核心由 C# 成品入口驗收。[桌面報告](.build/evidence/processing-ui-20261129-082922-956/report.txt)
+- **免安裝包**　`dist/20261129-082910-543/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `9793E48BC240444638465DA19B95A124F552E847FB0C6130E744C948D57BC6B5`。
+- **盤點**　矩陣 57 列，含 22 列已離線驗證、4 列已實作待驗證、10 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
+
 ## 重跑
 
 ```powershell
@@ -87,8 +96,8 @@ $zip = Get-ChildItem ./dist -Recurse -Filter OpenCV-Vision-Workbench-CSharp-Wind
 
 沒有靜態庫快取時執行 `./build-windows.ps1`。桌面驗收需同一個 Windows 使用者工作階段。相同成品自測可重跑，不需遠端存取、相機或其他設備。`dist` 及 `.build` 內的驗收檔是產物，每個 checkout 以本節命令重新生成。
 
-## 下一批　自訂形態學
+## 下一批　結構元素產生與空核心
 
-- PROC-009 已用現有靜態 OpenCV 驗證非中心錨點、帶負值的 hit-or-miss 結構元素與 32F 常數邊界。[原生探針](.build/evidence/morphology-options/probe.txt)
-- 從 C# 原生矩陣入口接入自訂核心、錨點及邊界參數。加入二值圖樣、邊界樣本和浮點深度的逐值比較，確認預設的桌面形態學路徑。
+- PROC-016 已用同一靜態庫驗證 4 × 2 十字在置中與非中心錨點時的核心。空核心搭配錨點 (0,0) 時，直接呼叫 `dilate` 會置中，`morphologyEx` 會沿用傳入的錨點。[原生探針](.build/evidence/morphology-kernels/probe.txt)
+- 接入 `getStructuringElement` 及空核心預設，用實際核心樣本與兩種空核心行為驗收。
 - 待細分項包含其他影像基礎和繪圖 API、各媒體後端、模型及硬體依賴。完整待辦見覆蓋矩陣。
