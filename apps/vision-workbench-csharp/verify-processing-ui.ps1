@@ -6,7 +6,8 @@ param(
     [switch]$CheckOpenCvEncoding,
     [switch]$CheckOriginalPng,
     [switch]$CheckBilevelPng,
-    [switch]$CheckThresholdMeasure
+    [switch]$CheckThresholdMeasure,
+    [switch]$CheckResize
 )
 
 $ErrorActionPreference = 'Stop'
@@ -203,6 +204,7 @@ $nativePng = Join-Path $evidence 'OpenCV 梯度.png'
 $nativeJpeg = Join-Path $evidence 'OpenCV 梯度.jpg'
 $afterOriginal = Join-Path $evidence '來源另存後的處理結果.png'
 $measuredOutput = Join-Path $evidence '只量測後的處理結果.png'
+$resizedOutput = Join-Path $evidence '指定尺寸縮放結果.png'
 if ($CheckBilevelPng) {
     $blackWhite = @{ Input = (Join-Path $evidence '灰階棋盤.png'); Output = (Join-Path $evidence '1 位元棋盤.png') }
     [IO.File]::WriteAllBytes($blackWhite.Input, [Convert]::FromBase64String(
@@ -255,6 +257,24 @@ try {
     $click = Start-Click '開啟影像'
     Submit-FileDialog $fixture
     $click.GetAwaiter().GetResult()
+    if ($CheckResize) {
+        Select-Option '處理分類' '幾何'
+        Select-Option '處理操作' '指定尺寸縮放'
+        foreach ($name in @('寬度 px', '高度 px')) {
+            $entry = Wait-For $name { Find-Control $window $name ([Windows.Automation.ControlType]::Edit) }
+            $entry.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('3')
+        }
+        (Start-Click '套用操作').GetAwaiter().GetResult()
+        $null = Wait-For '指定尺寸縮放套用' {
+            Find-Control $window '已套用「指定尺寸縮放」。' ([Windows.Automation.ControlType]::Text)
+        }
+        $click = Start-Click '另存結果'
+        Submit-FileDialog $resizedOutput
+        $click.GetAwaiter().GetResult()
+        $null = Wait-For '縮放 PNG 匯出' { Test-Path -LiteralPath $resizedOutput }
+        (Start-Click '復原上一步').GetAwaiter().GetResult()
+        $null = Wait-For '縮放結果復原' { Find-Control $window '已復原上一步。' ([Windows.Automation.ControlType]::Text) }
+    }
     Select-Option '處理分類' '二值化'
     if ($CheckThresholdMeasure) {
         foreach ($case in @(@{ Name = '固定門檻'; Value = 127 }, @{ Name = 'Otsu 自動門檻'; Value = 0 },
@@ -420,5 +440,20 @@ if ($CheckBilevelPng) {
 if ($CheckThresholdMeasure) {
     Confirm-SpotOrGradient $measuredOutput -Spot
     $checks += 'PASS 三種全圖門檻只量測的數值、既有復原狀態、81 個原像素，以及 Triangle 套用實際門檻'
+}
+if ($CheckResize) {
+    $resized = [Drawing.Bitmap]::new($resizedOutput)
+    try {
+        if ($resized.Width -ne 3 -or $resized.Height -ne 3) { throw '桌面縮放後尺寸不符。' }
+        for ($y = 0; $y -lt 3; $y++) {
+            for ($x = 0; $x -lt 3; $x++) {
+                $value = if ($x -eq 1 -and $y -eq 1) { 28 } else { 0 }
+                if ($resized.GetPixel($x, $y).ToArgb() -ne [Drawing.Color]::FromArgb($value, $value, $value).ToArgb()) {
+                    throw "桌面面積縮放像素 ($x, $y) 不符。"
+                }
+            }
+        }
+    } finally { $resized.Dispose() }
+    $checks += 'PASS 桌面指定尺寸縮放、面積插值的 3 × 3 全像素及復原'
 }
 $checks | Tee-Object -FilePath (Join-Path $evidence 'report.txt')

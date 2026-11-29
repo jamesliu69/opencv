@@ -2,7 +2,7 @@
 
 工作樹為 `D:\Github\opencv-workbench-csharp`，分支為 `codex/vision-workbench-csharp`。v2 基線是 `9ad5df34b8766edea41d95119c58999d7fc50ef1`。OpenCV 來源提交及逐項狀態見 [OPEN_CV_COVERAGE.md](OPEN_CV_COVERAGE.md)。
 
-從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 至 06 分別為 `7c09c0a0ed`、`950f93c154`、`654537f87a`、`30f7cf8396`、`44182f65d9`、`6438799f47`。批次 05 的驗收補強為 `5d37962001`，批次 06 的遮罩修正為 `da04e4aa90`。批次 07 為 `cbece392de`，批次 08 為 `6a0f88d2bb`，批次 09 為 `1fded291ce`，批次 10 為 `b514abd7b3`，批次 11 為 `e88407ea32`。批次 12 提交主旨為 `feat(vision-workbench): 接入全部原生矩陣像素深度`。
+從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 至 06 分別為 `7c09c0a0ed`、`950f93c154`、`654537f87a`、`30f7cf8396`、`44182f65d9`、`6438799f47`。批次 05 的驗收補強為 `5d37962001`，批次 06 的遮罩修正為 `da04e4aa90`。批次 07 為 `cbece392de`，批次 08 為 `6a0f88d2bb`，批次 09 為 `1fded291ce`，批次 10 為 `b514abd7b3`，批次 11 為 `e88407ea32`，批次 12 為 `596efa93bf`。批次 13 提交主旨為 `feat(vision-workbench): 接入縮放比例與七種插值`。
 
 ## 批次 01　門檻與形態學
 
@@ -112,6 +112,15 @@
 - **免安裝包**　`dist/20261129-083930-974/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `781F81CEAE780ED68483280C3E6D9F3F95A4D58100BE0C53A81BA3DF450BB790`。
 - **盤點**　矩陣 58 列，含 25 列已離線驗證、4 列已實作待驗證、8 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
 
+## 批次 13　縮放比例與七種插值
+
+- **OpenCV 對照**　同一靜態庫回傳七種插值的 4 × 1 全像素。線性指定尺寸為 [0,38,83,120]，X 比例 1.4 為 [0,34,77,120]，兩種結果尺寸相同。32F 的精確線性採線性運算。[原生探針](.build/evidence/raw-resize/probe.txt)
+- **入口**　C# `ResizeRaw` 可指定尺寸或比例與插值，結果保留原生型別與通道。桌面「指定尺寸縮放」沿用原有自動選擇。
+- **Release 與離線驗收**　19 項成品自測通過。核對七種插值、比例和尺寸的像素差異、32F 線性轉用、64UC2 最近鄰及精確最近鄰、錯誤參數、來源及桌面文件的雙軸與單軸預設。[Release 驗收](dist/20261129-084328-561/verification.txt)
+- **桌面回歸**　同一 ZIP 乾淨解壓後，六組桌面驗收通過。由「指定尺寸縮放」將 9 × 9 單亮點匯出為 3 × 3 PNG，中央為 28、其餘為 0。復原後執行原有桌面驗收。[桌面報告](.build/evidence/processing-ui-20261129-084338-783/report.txt)
+- **免安裝包**　`dist/20261129-084328-561/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `4619FF705EBF5657E6F504595019B8971D0947E07B4E88D3B171EA77FE50BEB8`。
+- **盤點**　矩陣 59 列，含 26 列已離線驗證、3 列已實作待驗證、9 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
+
 ## 重跑
 
 ```powershell
@@ -119,13 +128,13 @@
 ./build-windows.ps1 -OpenCvBuild ./.build/opencv
 $zip = Get-ChildItem ./dist -Recurse -Filter OpenCV-Vision-Workbench-CSharp-Windows-x64.zip |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
-./verify-processing-ui.ps1 -ZipPath $zip.FullName -CheckOpenCvEncoding -CheckOriginalPng -CheckBilevelPng -CheckThresholdMeasure
+./verify-processing-ui.ps1 -ZipPath $zip.FullName -CheckOpenCvEncoding -CheckOriginalPng -CheckBilevelPng -CheckThresholdMeasure -CheckResize
 ```
 
 沒有靜態庫快取時執行 `./build-windows.ps1`。桌面驗收需同一個 Windows 使用者工作階段。相同成品自測可重跑，不需遠端存取、相機或其他設備。`dist` 及 `.build` 內的驗收檔是產物，每個 checkout 以本節命令重新生成。
 
-## 下一批　影像縮放的插值與比例
+## 下一批　影像縮放的桌面操作
 
-- 用同一靜態庫取得七種插值的全像素答案。3 × 1 樣本以指定 4 × 1 尺寸執行線性插值，回傳 [0,38,83,120]；以 X 比例 1.4 同樣產生 4 × 1，像素為 [0,34,77,120]。32F 的線性精確設定回到原生線性運算。[原生探針](.build/evidence/raw-resize/probe.txt)
-- 從 PROC-001 接入 C# 的明確尺寸、X/Y 比例及七種插值。驗證正常處理入口的既有自動插值、對照像素、輸出型別與無效輸入。
+- PROC-018 可重用 `NativeVision.ResizeRaw` 或同一原生縮放流程。在影像處理的「幾何」提供手選插值及 X／Y 比例。
+- 用 3 × 1 灰階樣本實際操作指定尺寸與比例，匯出兩個 4 × 1 PNG，逐像素核對同尺寸下不同的原生取樣結果。[原生探針](.build/evidence/raw-resize/probe.txt)
 - 待細分項包含其他影像基礎和繪圖 API、各媒體後端、模型及硬體依賴。完整待辦見覆蓋矩陣。

@@ -21,6 +21,40 @@ namespace
         return value;
     }
 
+    /// 先驗證輸出大小，再以原尺寸或原比例交給 OpenCV，保留其取樣規則。
+    cv::Mat resize_image(const cv::Mat& source, cv::Size size, double scale_x, double scale_y, int interpolation)
+    {
+        constexpr int side_limit = 16384;
+        cv::Size target = size;
+        if (size == cv::Size())
+        {
+            const double width = source.cols * scale_x;
+            const double height = source.rows * scale_y;
+            if (!std::isfinite(width) || !std::isfinite(height) || width < 0.5 || height < 0.5
+                || width > side_limit + 0.5 || height > side_limit + 0.5)
+                throw std::invalid_argument("縮放比例計算出的尺寸超出範圍。");
+            target = cv::Size(cvRound(width), cvRound(height));
+        }
+        if (target.width <= 0 || target.width > side_limit || target.height <= 0 || target.height > side_limit)
+            throw std::invalid_argument("縮放尺寸須介於 1 至 16384。");
+        if (interpolation < cv::INTER_NEAREST || interpolation > cv::INTER_NEAREST_EXACT)
+            throw std::invalid_argument("不支援指定的縮放插值方法。");
+        if (target.area() > 40000000)
+            throw std::invalid_argument("縮放後不可超過 4,000 萬像素。");
+        const int int_limit = std::numeric_limits<int>::max();
+        const auto sample_limit = static_cast<size_t>(int_limit) / source.elemSize();
+        // 原生面積插值以 int 計算水平及垂直取樣表的合計長度。
+        if (static_cast<std::int64_t>(source.cols) + source.rows > int_limit / 2
+            || source.total() > sample_limit || static_cast<size_t>(target.area()) > sample_limit)
+            throw std::invalid_argument("縮放來源或結果的樣本緩衝區過大。");
+        if (interpolation == cv::INTER_AREA && size == cv::Size() && scale_x <= 1 && scale_y <= 1
+            && 1 / (scale_x * scale_y) > int_limit - target.width * source.channels())
+            throw std::invalid_argument("縮放比例產生的面積取樣範圍過大。");
+        cv::Mat result;
+        cv::resize(source, result, size, scale_x, scale_y, interpolation);
+        return result;
+    }
+
     /// 驗證 GDI 像素與有號列距，避免寬度乘法溢位及不完整的列。
     void pixels(const void* pointer, int width, int height, int stride)
     {
@@ -48,9 +82,7 @@ namespace
         {
             const int width = static_cast<int>(number(a, "width", 1, 16384, true));
             const int height = static_cast<int>(number(b, "height", 1, 16384, true));
-            if (static_cast<std::int64_t>(width) * height > 40000000)
-                throw std::invalid_argument("縮放後不可超過 4,000 萬像素。");
-            cv::resize(source, result, cv::Size(width, height), 0, 0,
+            result = resize_image(source, cv::Size(width, height), 0, 0,
                 width < source.cols && height < source.rows ? cv::INTER_AREA : cv::INTER_LINEAR);
             break;
         }
@@ -592,5 +624,18 @@ VW_API int vw_process(const void* pointer, int operation, double a, double b, do
         *output = nullptr;
         auto result = process(vw::image(pointer), operation, a, b, c, d);
         *output = new cv::Mat(std::move(result));
+    });
+}
+
+/// 傳遞原始尺寸或比例並保留像素深度，成功時由呼叫端接管結果。
+VW_API int vw_resize_raw(const void* input, int width, int height, double scale_x, double scale_y,
+    int interpolation, void** output) noexcept
+{
+    return vw::guard([&]
+    {
+        if (!output)
+            throw std::invalid_argument("縮放輸出指標不可為空。");
+        *output = nullptr;
+        *output = new cv::Mat(resize_image(vw::matrix(input), cv::Size(width, height), scale_x, scale_y, interpolation));
     });
 }

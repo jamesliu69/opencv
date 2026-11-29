@@ -76,6 +76,7 @@ internal static class WorkbenchVerification
         Check(results, "OpenCV 多深度形態學、錨點、邊界及 hit-or-miss", RawMorphologyVerification.Run);
         Check(results, "OpenCV 四種結構元素與空核心預設", RawMorphologyVerification.VerifyKernels);
         Check(results, "OpenCV 5 布林樣本及形態學", RawMorphologyVerification.VerifyBoolean);
+        Check(results, "OpenCV 七種插值、縮放比例與原有指定尺寸", ResizeVerification.Run);
         Check(results, "點線與封閉幾何、交點、布林運算及標註轉入", GeoVerification.Run);
         if (samples is not null)
         {

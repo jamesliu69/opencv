@@ -29,6 +29,8 @@ Windows x64 離線工作台。桌面介面使用 C# WinForms，影像運算透�
 
 在「形態學」選擇侵蝕、膨脹、開運算、閉運算、形態學梯度、頂帽或黑帽。依影像選擇矩形、十字、橢圓或菱形結構元素，再設定奇數邊長與次數。「套用操作」以目前結果為輸入。使用「復原上一步」回到上一張結果，或使用「另存結果」匯出。
 
+在「幾何」選擇「指定尺寸縮放」，兩軸都縮小時使用面積插值，其餘使用線性插值。輸入寬高後，可套用、另存或復原。
+
 ## 設定 PNG 與 JPEG 編碼
 
 在「影像處理」按「OpenCV 編碼另存」，再選擇 PNG 或 JPEG 的檔名。PNG 可設定壓縮級別 0～9。JPEG 可設定品質 0～100 並選用漸進式編碼。按「編碼並儲存」輸出目前的 8 位元彩色結果。按「取消」可回到原畫面。仍可用「另存結果」走原有的快速匯出流程。
@@ -63,7 +65,7 @@ Windows x64 離線工作台。桌面介面使用 C# WinForms，影像運算透�
 在同一個 Windows 使用者工作階段執行桌面驗收。它會短暫顯示解壓後的程式及原生檔案對話框，並在 `.build/evidence` 保留輸入、匯出 PNG 與驗收報告。
 
 ~~~powershell
-.\verify-processing-ui.ps1 -ZipPath .\dist\<建置時間>\OpenCV-Vision-Workbench-CSharp-Windows-x64.zip -CheckOpenCvEncoding -CheckOriginalPng -CheckBilevelPng -CheckThresholdMeasure
+.\verify-processing-ui.ps1 -ZipPath .\dist\<建置時間>\OpenCV-Vision-Workbench-CSharp-Windows-x64.zip -CheckOpenCvEncoding -CheckOriginalPng -CheckBilevelPng -CheckThresholdMeasure -CheckResize
 ~~~
 
 儲存庫內的 `OPEN_CV_COVERAGE.md` 記錄來源 API、工作台入口及驗收範圍。
@@ -123,3 +125,15 @@ byte[] samples = output.CopySamples();
 使用 `MorphologyMode.HitMiss` 時，來源須是 8 位元灰階且樣本為 0 或 255。核心可用 8S 或 32S，分別以 1、−1 和 0 指定必須亮、必須暗和忽略的位置。只標記亮點或忽略位置時也可用 8U 核心。
 
 `NativeImage.FromSamples(bytes, width, height, ImageDepth.Boolean, channels)` 可建立 OpenCV 5 的布林矩陣。每個樣本用一個位元組，0 表示假，1 表示真。布林影像可做侵蝕、膨脹、開與閉，回傳的樣本仍為 0 或 1。核心依然使用 8U。處理 0／255 的 hit-or-miss 請使用 `ImageDepth.UInt8`。
+
+## C# 指定插值縮放
+
+`NativeVision.ResizeRaw` 可以傳入 `Size` 或 X／Y 兩個正比例。可選最近鄰、線性、立方、面積、Lanczos4、精確線性、精確最近鄰。結果保留原生深度及通道順序，呼叫端用 `using` 釋放。
+
+~~~csharp
+using var image = NativeVision.DecodeRaw(File.ReadAllBytes(inputPath), ImageReadMode.Unchanged);
+using var bySize = NativeVision.ResizeRaw(image, new System.Drawing.Size(320, 240), ResizeInterpolation.Area);
+using var byRatio = NativeVision.ResizeRaw(image, 0.75, 0.5, ResizeInterpolation.Linear);
+~~~
+
+OpenCV 以比例算出整數尺寸，再依插值法決定如何取樣。相同輸出尺寸仍可能得到不同樣本。每邊最多 16,384 像素，總面積最多 4,000 萬像素。最近鄰插值可直接複製像素樣本。其餘插值的合法深度由原生運算決定，例如 32F 的精確線性採 OpenCV 的線性運算。
