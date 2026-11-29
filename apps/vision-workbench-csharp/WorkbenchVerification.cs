@@ -78,6 +78,7 @@ internal static class WorkbenchVerification
         Check(results, "OpenCV 5 布林樣本及形態學", RawMorphologyVerification.VerifyBoolean);
         Check(results, "OpenCV 七種插值、縮放比例與原有指定尺寸", ResizeVerification.Run);
         Check(results, "影像處理自訂尺寸與倍率縮放的像素及復原", ResizeVerification.VerifyAdvancedDocument);
+        Check(results, "OpenCV 原始樣本旋轉、翻轉與尺寸變化", OrientationVerification.Run);
         Check(results, "點線與封閉幾何、交點、布林運算及標註轉入", GeoVerification.Run);
         if (samples is not null)
         {

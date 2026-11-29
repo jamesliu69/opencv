@@ -648,3 +648,24 @@ VW_API int vw_resize_raw(const void* input, int width, int height, double scale_
         *output = new cv::Mat(resize_image(vw::matrix(input), cv::Size(width, height), scale_x, scale_y, interpolation));
     });
 }
+
+/// 回傳保留來源像素型別的直角旋轉或翻轉結果。
+VW_API int vw_orient_raw(const void* input, int flip, int value, void** output) noexcept
+{
+    return vw::guard([&]
+    {
+        if (!output)
+            throw std::invalid_argument("旋轉或翻轉輸出指標不可為空。");
+        *output = nullptr;
+        if ((flip != 0 && flip != 1)
+            || (flip == 0 && (value < cv::ROTATE_90_CLOCKWISE || value > cv::ROTATE_90_COUNTERCLOCKWISE)))
+            throw std::invalid_argument("旋轉代碼或翻轉旗標不正確。");
+        const auto& source = vw::matrix(input);
+        auto result = std::make_unique<cv::Mat>();
+        if (flip)
+            cv::flip(source, *result, value);
+        else
+            cv::rotate(source, *result, value);
+        *output = result.release();
+    });
+}

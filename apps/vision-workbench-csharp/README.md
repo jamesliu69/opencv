@@ -33,6 +33,8 @@ Windows x64 離線工作台。桌面介面使用 C# WinForms，影像運算透�
 
 要指定插值，可選「自訂插值縮放」並輸入寬高。要以原圖比例計算新尺寸，可選「依比例縮放」並輸入水平和垂直倍率。兩個操作都有七種插值可選，倍率 1 表示保留該方向的大小。
 
+「幾何」也提供順時針或逆時針 90°、旋轉 180°、左右及上下翻轉。這些操作可連續套用到目前結果，再另存或逐步復原。
+
 ## 設定 PNG 與 JPEG 編碼
 
 在「影像處理」按「OpenCV 編碼另存」，再選擇 PNG 或 JPEG 的檔名。PNG 可設定壓縮級別 0～9。JPEG 可設定品質 0～100 並選用漸進式編碼。按「編碼並儲存」輸出目前的 8 位元彩色結果。按「取消」可回到原畫面。仍可用「另存結果」走原有的快速匯出流程。
@@ -67,7 +69,7 @@ Windows x64 離線工作台。桌面介面使用 C# WinForms，影像運算透�
 在同一個 Windows 使用者工作階段執行桌面驗收。它會短暫顯示解壓後的程式及原生檔案對話框，並在 `.build/evidence` 保留輸入、匯出 PNG 與驗收報告。
 
 ~~~powershell
-.\verify-processing-ui.ps1 -ZipPath .\dist\<建置時間>\OpenCV-Vision-Workbench-CSharp-Windows-x64.zip -CheckOpenCvEncoding -CheckOriginalPng -CheckBilevelPng -CheckThresholdMeasure -CheckResize -CheckAdvancedResize
+.\verify-processing-ui.ps1 -ZipPath .\dist\<建置時間>\OpenCV-Vision-Workbench-CSharp-Windows-x64.zip -CheckOpenCvEncoding -CheckOriginalPng -CheckBilevelPng -CheckThresholdMeasure -CheckResize -CheckAdvancedResize -CheckOrientation
 ~~~
 
 儲存庫內的 `OPEN_CV_COVERAGE.md` 記錄來源 API、工作台入口及驗收範圍。
@@ -139,3 +141,7 @@ using var byRatio = NativeVision.ResizeRaw(image, 0.75, 0.5, ResizeInterpolation
 ~~~
 
 OpenCV 以比例算出整數尺寸，再依插值法決定如何取樣。相同輸出尺寸仍可能得到不同樣本。每邊最多 16,384 像素，總面積最多 4,000 萬像素。最近鄰插值可直接複製像素樣本。其餘插值的合法深度由原生運算決定，例如 32F 的精確線性採 OpenCV 的線性運算。
+
+## C# 原始樣本旋轉與翻轉
+
+`NativeVision.RotateRaw(image, RotateMode.Clockwise90)` 以 OpenCV 將影像順時針旋轉 90°，結果交換寬高。也可指定 `Counterclockwise90` 或 `Rotate180`。`NativeVision.FlipRaw(image, flipCode)` 的零值上下翻轉，正值左右翻轉，負值同時翻轉兩軸。各操作回傳獨立原生矩陣並保留深度和通道順序。90° 旋轉受此版本 OpenCV 的轉置型別限制，成品已驗證 16 位元四通道的結果。

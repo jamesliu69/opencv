@@ -8,7 +8,8 @@ param(
     [switch]$CheckBilevelPng,
     [switch]$CheckThresholdMeasure,
     [switch]$CheckResize,
-    [switch]$CheckAdvancedResize
+    [switch]$CheckAdvancedResize,
+    [switch]$CheckOrientation
 )
 
 $ErrorActionPreference = 'Stop'
@@ -126,9 +127,18 @@ function Select-Option($Name, $Option) {
 
 # 排入按鈕點擊，避免同步自動化呼叫被應用程式的模態對話框阻塞。
 function Start-Click($Name, $Root = $window, [switch]$PostSpace) {
-    $button = Wait-For $Name {
+    try {
+        $button = Wait-For $Name {
+            $element = Find-Control $Root $Name ([Windows.Automation.ControlType]::Button)
+            if ($element -and $element.Current.IsEnabled) { $element }
+        }
+    } catch {
         $element = Find-Control $Root $Name ([Windows.Automation.ControlType]::Button)
-        if ($element -and $element.Current.IsEnabled) { $element }
+        $dialog = [WorkbenchUiMessages]::Dialog($process.Id)
+        $status = $Root.FindAll([Windows.Automation.TreeScope]::Descendants,
+            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text))
+        $labels = foreach ($item in $status) { $item.Current.Name }
+        throw "$($_.Exception.Message) 找到按鈕=$($null -ne $element)，啟用=$($element.Current.IsEnabled)，對話框=$dialog，狀態=$($labels -join ' | ')"
     }
     if ($PostSpace) {
         # 模態編碼視窗開啟前先返回，讓 UIA 能操作後續對話框。
@@ -262,6 +272,22 @@ if ($CheckAdvancedResize) {
     )
 }
 
+if ($CheckOrientation) {
+    $orientationPath = Join-Path $evidence '旋轉翻轉來源.png'
+    $orientationOutput = Join-Path $evidence '旋轉及左右翻轉.png'
+    $orientationImage = [Drawing.Bitmap]::new(3, 2, [Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    try {
+        for ($y = 0; $y -lt 2; $y++) {
+            for ($x = 0; $x -lt 3; $x++) {
+                $level = 20 * (1 + $y * 3 + $x)
+                $orientationImage.SetPixel($x, $y, [Drawing.Color]::FromArgb($level, $level, $level))
+            }
+        }
+        $orientationImage.Save($orientationPath, [Drawing.Imaging.ImageFormat]::Png)
+    } finally { $orientationImage.Dispose() }
+    $orientationHash = (Get-FileHash -LiteralPath $orientationPath).Hash
+}
+
 $exe = Join-Path $unpacked 'OpenCV-Vision-Workbench-CSharp.exe'
 $process = Start-Process -FilePath $exe -WindowStyle Normal -PassThru
 try {
@@ -381,6 +407,21 @@ try {
             (Start-Click '復原上一步').GetAwaiter().GetResult()
             $null = Wait-For '進階縮放復原' { Find-Control $window '已復原上一步。' ([Windows.Automation.ControlType]::Text) }
         }
+    }
+    if ($CheckOrientation) {
+        $click = Start-Click '開啟影像'
+        Submit-FileDialog $orientationPath
+        $click.GetAwaiter().GetResult()
+        Select-Option '處理分類' '幾何'
+        foreach ($title in @('順時針 90°', '左右翻轉')) {
+            Select-Option '處理操作' $title
+            (Start-Click '套用操作').GetAwaiter().GetResult()
+            $null = Wait-For $title { Find-Control $window "已套用「$title」。" ([Windows.Automation.ControlType]::Text) }
+        }
+        $click = Start-Click '另存結果'
+        Submit-FileDialog $orientationOutput
+        $click.GetAwaiter().GetResult()
+        $null = Wait-For '旋轉翻轉 PNG 匯出' { Test-Path -LiteralPath $orientationOutput }
     }
 } finally {
     if (-not $process.HasExited) {
@@ -517,5 +558,22 @@ if ($CheckAdvancedResize) {
     }
     if ((Get-FileHash -LiteralPath $stripPath).Hash -ne $stripHash) { throw '進階縮放來源影像已改變。' }
     $checks += 'PASS 桌面指定插值及倍率，三個同尺寸 PNG 各自逐像素正確，來源及復原可用'
+}
+if ($CheckOrientation) {
+    $oriented = [Drawing.Bitmap]::new($orientationOutput)
+    try {
+        if ($oriented.Width -ne 2 -or $oriented.Height -ne 3) { throw '桌面旋轉後尺寸不符。' }
+        $levels = @(20, 80, 40, 100, 60, 120)
+        for ($y = 0; $y -lt 3; $y++) {
+            for ($x = 0; $x -lt 2; $x++) {
+                $value = $levels[2 * $y + $x]
+                if ($oriented.GetPixel($x, $y).ToArgb() -ne [Drawing.Color]::FromArgb($value, $value, $value).ToArgb()) {
+                    throw "桌面旋轉翻轉像素 ($x, $y) 不符。"
+                }
+            }
+        }
+    } finally { $oriented.Dispose() }
+    if ((Get-FileHash -LiteralPath $orientationPath).Hash -ne $orientationHash) { throw '旋轉翻轉來源已改變。' }
+    $checks += 'PASS 桌面順時針旋轉及左右翻轉，讀回 2 × 3 全像素，來源雜湊相同'
 }
 $checks | Tee-Object -FilePath (Join-Path $evidence 'report.txt')

@@ -2,7 +2,7 @@
 
 工作樹為 `D:\Github\opencv-workbench-csharp`，分支為 `codex/vision-workbench-csharp`。v2 基線是 `9ad5df34b8766edea41d95119c58999d7fc50ef1`。OpenCV 來源提交及逐項狀態見 [OPEN_CV_COVERAGE.md](OPEN_CV_COVERAGE.md)。
 
-從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 至 06 分別為 `7c09c0a0ed`、`950f93c154`、`654537f87a`、`30f7cf8396`、`44182f65d9`、`6438799f47`。批次 05 的驗收補強為 `5d37962001`，批次 06 的遮罩修正為 `da04e4aa90`。批次 07 為 `cbece392de`，批次 08 為 `6a0f88d2bb`，批次 09 為 `1fded291ce`，批次 10 為 `b514abd7b3`，批次 11 為 `e88407ea32`，批次 12 為 `596efa93bf`，批次 13 為 `49b5db02ad`。批次 14 提交主旨為 `feat(vision-workbench): 提供桌面插值及倍率縮放`。
+從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 至 06 分別為 `7c09c0a0ed`、`950f93c154`、`654537f87a`、`30f7cf8396`、`44182f65d9`、`6438799f47`。批次 05 的驗收補強為 `5d37962001`，批次 06 的遮罩修正為 `da04e4aa90`。批次 07 為 `cbece392de`，批次 08 為 `6a0f88d2bb`，批次 09 為 `1fded291ce`，批次 10 為 `b514abd7b3`，批次 11 為 `e88407ea32`，批次 12 為 `596efa93bf`，批次 13 為 `49b5db02ad`，批次 14 為 `1f817a0a1f`。批次 15 提交主旨為 `feat(vision-workbench): 原生樣本旋轉與翻轉`。
 
 ## 批次 01　門檻與形態學
 
@@ -129,6 +129,15 @@
 - **免安裝包**　`dist/20261129-084637-117/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `8431A77F0F7389E72074BD5F0BCFB051410AE3DA20A8DED934E27136EB735A93`。
 - **盤點**　矩陣 59 列，含 27 列已離線驗證、3 列已實作待驗證、8 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
 
+## 批次 15　原生樣本旋轉與翻轉
+
+- **OpenCV 對照**　同一靜態庫逐樣本驗證三種旋轉和三種翻轉，核對順、逆時針、尺寸及非 ±1 的翻轉碼。[原生探針](.build/evidence/raw-orientation/probe.txt)
+- **入口**　C# `RotateRaw` 和 `FlipRaw` 回傳原生矩陣。保留深度與色序，90° 交換尺寸。桌面可串接影像處理頁「幾何」的旋轉與翻轉。
+- **Release 與離線驗收**　21 項成品自測通過。新增驗收涵蓋 3 × 2 矩陣、單列／欄、16 位元四通道、40 位元組像素的翻轉及不支援的 90°、非法旋轉碼與來源不變。[Release 驗收](dist/20261129-084942-208/verification.txt)
+- **桌面回歸**　同一 ZIP 乾淨解壓與啟動後，八組通過。3 × 2 依序旋轉 90°、左右翻轉，讀回 2 × 3 的 [20,80,40,100,60,120]，來源雜湊相同。較早兩次分別在既有另存按鈕等待逾時，加上等候診斷後，同一套件完整重跑通過。[桌面報告](.build/evidence/processing-ui-20261129-085139-235/report.txt)
+- **免安裝包**　`dist/20261129-084942-208/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `984A8CC5F5F0D4E4E5AB380A7850C74493D558561C53488D4A5986FC00A1B31D`。
+- **盤點**　矩陣 60 列，含 28 列已離線驗證、2 列已實作待驗證、9 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
+
 ## 重跑
 
 ```powershell
@@ -136,13 +145,13 @@
 ./build-windows.ps1 -OpenCvBuild ./.build/opencv
 $zip = Get-ChildItem ./dist -Recurse -Filter OpenCV-Vision-Workbench-CSharp-Windows-x64.zip |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
-./verify-processing-ui.ps1 -ZipPath $zip.FullName -CheckOpenCvEncoding -CheckOriginalPng -CheckBilevelPng -CheckThresholdMeasure -CheckResize -CheckAdvancedResize
+./verify-processing-ui.ps1 -ZipPath $zip.FullName -CheckOpenCvEncoding -CheckOriginalPng -CheckBilevelPng -CheckThresholdMeasure -CheckResize -CheckAdvancedResize -CheckOrientation
 ```
 
 沒有靜態庫快取時執行 `./build-windows.ps1`。桌面驗收需同一個 Windows 使用者工作階段。相同成品自測可重跑，不需遠端存取、相機或其他設備。`dist` 及 `.build` 內的驗收檔是產物，每個 checkout 以本節命令重新生成。
 
-## 下一批　保留原始型別的旋轉與翻轉
+## 下一批　灰階、RGB 與透明通道的色序轉換
 
-- CORE-003 已用同一靜態庫驗證 3 × 2 的三種直角旋轉及三種翻轉。順時針 90° 結果尺寸 2 × 3，依序為 [4,1,5,2,6,3]。[原生探針](.build/evidence/raw-orientation/probe.txt)
-- 接入 C# 原生矩陣入口，保留尺寸規則、深度與通道順序。核對所有變體、單列／單欄以及桌面開檔、套用和另存流程。
+- PROC-019 已用同一靜態庫驗證 16U 換色序時保留 α 4567，補 α 為 65535。32F BGR 灰階是 0.3105，補 α 是 1.0。[原生探針](.build/evidence/color-layouts/probe.txt)
+- 延用原生矩陣的通道順序標記，接入灰階、BGR、RGB、BGRA 和 RGBA。驗證標記可連續使用，並讓可編碼的 BGRA 保留透明樣本。
 - 待細分項包含其他影像基礎和繪圖 API、各媒體後端、模型及硬體依賴。完整待辦見覆蓋矩陣。

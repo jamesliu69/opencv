@@ -60,6 +60,9 @@ internal enum MorphologyBorder { Constant = 0, Replicate = 1, Reflect = 2, Refle
 /// <summary>對應 cv::resize 可使用的七種插值方法。</summary>
 internal enum ResizeInterpolation { Nearest, Linear, Cubic, Area, Lanczos4, LinearExact, NearestExact }
 
+/// <summary>對應 OpenCV 的三個直角旋轉代碼。</summary>
+internal enum RotateMode { Clockwise90, Rotate180, Counterclockwise90 }
+
 /// <summary>描述原生矩陣的尺寸、OpenCV 深度代碼、通道數及每通道樣本的位元組數。</summary>
 internal readonly record struct ImageSampleLayout(int Width, int Height, int Depth, int Channels, int SampleBytes);
 
@@ -218,6 +221,22 @@ internal static class NativeVision
     /// <summary>以受控陣列的實際長度限制原生樣本複製。</summary>
     internal static void CopySamples(NativeImage image, byte[] samples) =>
         Check(CopySampleBuffer(image, samples, samples.Length));
+
+    /// <summary>旋轉原始樣本。90 度會交換影像寬高，結果保留通道順序及深度。</summary>
+    internal static NativeImage RotateRaw(NativeImage input, RotateMode mode) =>
+        Orient(input, (int)mode, flip: false);
+
+    /// <summary>翻轉原始樣本。零值上下翻轉，正值左右翻轉，負值同時翻轉兩軸。</summary>
+    internal static NativeImage FlipRaw(NativeImage input, int flipCode) =>
+        Orient(input, flipCode, flip: true);
+
+    /// <summary>保留來源的 RGB 標記，並接管旋轉或翻轉產生的新矩陣。</summary>
+    private static NativeImage Orient(NativeImage input, int value, bool flip)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        Check(OrientImage(input, flip ? 1 : 0, value, out var pointer));
+        return NativeImage.Adopt(pointer, input.IsRgb);
+    }
 
     /// <summary>依指定輸出尺寸調整原生影像，保留來源的深度及通道順序。</summary>
     internal static NativeImage ResizeRaw(NativeImage input, Size size, ResizeInterpolation interpolation = ResizeInterpolation.Linear)
@@ -458,6 +477,10 @@ internal static class NativeVision
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_resize_raw")]
     private static extern int ResizeImage(NativeImage input, int width, int height, double scaleX, double scaleY,
         ResizeInterpolation interpolation, out IntPtr output);
+
+    /// <summary>依旗標解讀旋轉代碼或翻轉方向，結果由呼叫端接管。</summary>
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_orient_raw")]
+    private static extern int OrientImage(NativeImage input, int flip, int value, out IntPtr output);
 
     /// <summary>取得編碼向量及其連續位元組，直到釋放擁有者前皆有效。</summary>
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_image_encode")]
