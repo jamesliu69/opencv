@@ -14,9 +14,9 @@
 
 - **T** = `.build/evidence/test-20261129-191039-793-c75ff8ed/`（test.ps1 -Cycles 100：test-report.txt，TOTAL 37/0）
 - **U2** = `.build/evidence/ui-20261129-191724-721-e9babdf5/`（verify-ui.ps1：ui-report.txt 183 PASS、截圖 `ui-c3a605997af246198bc3d32473b4a633`）
-- **A1** = `.build/evidence/integrate-A/`（多 ROI 與對話框放大上限整合：build.log 0 warning/0 error、self-test.txt 38/0、ui-test.txt 206 PASS、截圖 `ui-f3d8c6c5b8684d989bcba78e828ec326` 含 `ToolEditor-multi-roi-selected-2.png`）
-- **T2** = `.build/evidence/test-20261129-202735-737-360bda57/`（多 ROI 後 test.ps1 -Cycles 100：test-report.txt，TOTAL 38/0）
-- **U3** = `.build/evidence/ui-20261129-202808-149-a397d023/`（多 ROI 後 verify-ui.ps1：ui-report.txt 206 PASS、截圖 `ui-536602c1a8af475e8a405823daaacefb`）
+- **A1** = `.build/evidence/integrate-A/`（多 ROI 與對話框放大上限首次整合：build.log 0 warning/0 error、self-test.txt 38/0、ui-test.txt 206 PASS、截圖 `ui-f3d8c6c5b8684d989bcba78e828ec326` 含 `ToolEditor-multi-roi-selected-2.png`）；UI 追修（ROI 操作列可視、切換類型收斂）後的最終重跑見 T2、U3
+- **T2** = `.build/evidence/test-20261129-205844-358-bb0352ec/`（多 ROI 與 UI 追修後 test.ps1 -Cycles 100：test-report.txt，TOTAL 38/0）
+- **U3** = `.build/evidence/ui-20261129-205917-170-bcef8ac8/`（多 ROI 與 UI 追修後 verify-ui.ps1：ui-report.txt 218 PASS、截圖 `ui-154d16a20f3c469093a8ce1a8e9c7fbc`，含 `1366x768-_enginePage-multi-roi.png` 與單一 ROI 的 `ToolEditor.png`）
 - **N** = `.build/evidence/integrate-G/native-build.log`（原生增量建置、CTest 3/3、新增 2 個僅附加匯出）
 - **S** = `.build/evidence/scale-test-20261129-170419-219-6a94ca44/scale-report.txt`（scale-test.ps1 百萬筆；於 K1M 隔離副本執行後複製回主樹）
 - **B2** = `dist/build-20261129-191254-438-539e043d/`（build.ps1 -Cycles 100：build.log、ctest.log/xml、verification.txt）
@@ -34,7 +34,7 @@
 | 稽核雜湊鏈、僅附加 DACL、v1→v2 遷移、10 萬筆增長 | SecurityScaleVerification | **PASS**（T）；以標準使用者實測僅附加 NOT_RUN |
 | 歷史分頁、匯出取消與範圍篩選 | HistoryPagingVerification | **PASS**（T） |
 | 幾何量測原語（放射/線帶次像素邊緣取樣、圓/線擬合、離群值拒絕） | GeometryPrimitiveVerification、Native CTest | **PASS**（N、T）；合成抗鋸齒影像，不等同實機量測精度 |
-| 每工具多 ROI（AND 語意、schemaVersion 2 `<Regions>`、單一 ROI XML 位元組不變、全影像座標疊圖） | MultiRoiVerification、verify-ui.ps1（ToolEditor 多 ROI 截圖） | **PASS**（A1、T2、U3）；Caliper 與模板定位不支援多 ROI（驗證拒絕） |
+| 每工具多 ROI（AND 語意、schemaVersion 2 `<Regions>`、單一 ROI XML 位元組不變、全影像座標疊圖、ROI 操作列於 1366×768 不必捲動、切換為 Caliper／模板定位時詢問是否只保留選取 ROI） | MultiRoiVerification、verify-ui.ps1（ToolEditor 多 ROI 截圖） | **PASS**（A1、T2、U3）；Caliper 與模板定位不支援多 ROI（驗證拒絕） |
 | 自我測試看門狗與每檢查同步內容重置 | Verification.cs | 機制已加入（T 執行未觸發）；逾時 20 分鐘＋5 ms×cycles 即記 FAIL 並 exit 2 |
 | Modbus 本機 TCP 封包/序號/ACK/重啟、pause boundary | ModbusVerification、Verification | **PASS**（B、K）；實機 BLOCKED |
 | 原生工具、Recipe XML、Runtime、持久化及追溯、TCP journal | B、K verification.txt | **PASS**（ABI2）；含間歇失敗修正，見 BENCHMARK |

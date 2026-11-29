@@ -14,7 +14,7 @@ Recipe XML/XSD、不可變發布、檔案交易/日 CSV、原圖與疊圖、SHA-
 - `.\scripts\verify-ui.ps1` → `.build/evidence/ui-20261129-191724-721-e9babdf5`：183 PASS、DPI=96、27 張截圖
 - `.\scripts\benchmark.ps1 -Cycles 10000` → `.build/evidence/benchmark-20261129-191330-438-74f1356a`：37/0、10000 persisted、0 mismatch、168.8 s
 - `.\scripts\scale-test.ps1 -Rows 1000000` → `.build/evidence/scale-test-20261129-170419-219-6a94ca44/scale-report.txt`：功能 18/0（隔離副本；無預算）
-- 每工具多 ROI 與對話框放大上限加入後：`.\scripts\test.ps1 -Cycles 100` → `.build/evidence/test-20261129-202735-737-360bda57`：38/0；`.\scripts\verify-ui.ps1` → `.build/evidence/ui-20261129-202808-149-a397d023`：206 PASS、DPI=96
+- 每工具多 ROI 與對話框放大上限加入後：`.\scripts\test.ps1 -Cycles 100` → `.build/evidence/test-20261129-205844-358-bb0352ec`：38/0；`.\scripts\verify-ui.ps1` → `.build/evidence/ui-20261129-205917-170-bcef8ac8`：218 PASS、DPI=96（UI 追修後重跑：ROI 操作列於 1366×768 不必捲動、切換為 Caliper／模板定位時收斂為單一 ROI）
 - publish、installer：續作後未重跑（NOT_RUN）
 
 `scripts/build.ps1` 為本輪新建（之前文件引用的腳本從未存在）；上層 `.gitignore` 的 `build*` 會忽略它，提交須 `git add -f scripts/build.ps1`。

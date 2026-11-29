@@ -134,15 +134,18 @@ internal sealed partial class MainForm
             var workArea = new Rectangle(0, 0, 1366, 728);
             DialogSizing.WorkingAreaOverride = workArea;
             using var wizard = new QuickSetupWizard();
-            using var editor = new ToolEditor(tool);
             var firstRegion = new Roi(5, 6, 18, 20);
             var secondRegion = new Roi(27, 29, 16, 17);
-            using var singleRegionEditor = new ToolEditor(tool with { Region = firstRegion });
+            int singleRegionPrompts = 0;
+            using var editor = new ToolEditor(tool with { Region = firstRegion },
+                confirmSingleRegion: () => { singleRegionPrompts++; return true; });
             form._engineImage.InspectionRegions = [firstRegion, secondRegion];
             form._engineImage.SelectedRegionIndex = 1;
             using var multiRoiEditor = new ToolEditor(tool with
                 { Region = firstRegion, Regions = [firstRegion, secondRegion] },
                 form._engineImage.SelectedRegionIndex);
+            using var caliperEditor = new ToolEditor(tool with
+                { Kind = ToolKind.Caliper, Region = firstRegion });
             using var credentials = new VisionPro.UI.CredentialDialog("UI test", "isolated", true, true);
             using var users = new VisionPro.UI.UserManagementDialog(security, session);
             using var logs = new VisionPro.UI.LogViewer(root, _ => true);
@@ -183,6 +186,7 @@ internal sealed partial class MainForm
             Button? moveRegionUp = null;
             Button? moveRegionDown = null;
             FlowLayoutPanel? regionActions = null;
+            TableLayoutPanel? regionTable = null;
             ComboBox? kindList = null;
             while (pendingControls.TryDequeue(out var control))
             {
@@ -196,6 +200,7 @@ internal sealed partial class MainForm
                 if (control.Name == "_moveRegionUpButton") moveRegionUp = control as Button;
                 if (control.Name == "_moveRegionDownButton") moveRegionDown = control as Button;
                 if (control.Name == "_regionActions") regionActions = control as FlowLayoutPanel;
+                if (control.Name == "_table") regionTable = control as TableLayoutPanel;
                 if (control.Name == "_kind") kindList = control as ComboBox;
                 foreach (Control child in control.Controls) pendingControls.Enqueue(child);
             }
@@ -212,33 +217,106 @@ internal sealed partial class MainForm
                 addRegion.TabIndex < removeRegion.TabIndex && removeRegion.TabIndex < moveRegionUp.TabIndex &&
                 moveRegionUp.TabIndex < moveRegionDown.TabIndex,
                 "ToolEditor 多 ROI 清單、像素單位、無障礙名稱及 Tab 順序");
-            var singleControls = new Queue<Control>(singleRegionEditor.Controls.Cast<Control>());
-            ListBox? singleRegionList = null;
-            Button? singleAddRegion = null;
-            ComboBox? singleKindList = null;
-            while (singleControls.TryDequeue(out var control))
+            DialogSizing.Fit(multiRoiEditor, workArea);
+            multiRoiEditor.StartPosition = FormStartPosition.Manual;
+            multiRoiEditor.Location = new Point(SystemInformation.VirtualScreen.Right + 64,
+                SystemInformation.VirtualScreen.Top);
+            multiRoiEditor.Show();
+            Application.DoEvents();
+            multiRoiEditor.PerformLayout();
+            Control[] multiRegionControls =
+                [regionList!, regionX!, regionY!, regionWidth!, regionHeight!,
+                    addRegion!, removeRegion!, moveRegionUp!, moveRegionDown!];
+            RequireCheck(TableContainsControls(regionTable!, multiRegionControls),
+                "1366x728 Bright 多 ROI 清單、座標及操作按鈕不需捲動即可看到");
+            var caliperControls = new Queue<Control>(caliperEditor.Controls.Cast<Control>());
+            var caliperRegionControls = new List<Control>();
+            TableLayoutPanel? caliperTable = null;
+            while (caliperControls.TryDequeue(out var control))
             {
-                if (control.Name == "_regionList") singleRegionList = control as ListBox;
-                if (control.Name == "_addRegionButton") singleAddRegion = control as Button;
-                if (control.Name == "_kind") singleKindList = control as ComboBox;
-                foreach (Control child in control.Controls) singleControls.Enqueue(child);
+                if (control.Name is "_regionList" or "_x" or "_y" or "_width" or "_height" or
+                    "_addRegionButton" or "_removeRegionButton" or "_moveRegionUpButton" or
+                    "_moveRegionDownButton")
+                    caliperRegionControls.Add(control);
+                if (control.Name == "_table") caliperTable = control as TableLayoutPanel;
+                foreach (Control child in control.Controls) caliperControls.Enqueue(child);
             }
+            DialogSizing.Fit(caliperEditor, workArea);
+            caliperEditor.StartPosition = FormStartPosition.Manual;
+            caliperEditor.Location = new Point(SystemInformation.VirtualScreen.Right + 64,
+                SystemInformation.VirtualScreen.Top);
+            caliperEditor.Show();
+            Application.DoEvents();
+            caliperEditor.PerformLayout();
+            RequireCheck(caliperRegionControls.Count == 9 &&
+                TableContainsControls(caliperTable!, caliperRegionControls.ToArray()),
+                "1366x728 Caliper ROI 清單、座標及操作按鈕不需捲動即可看到");
+            caliperEditor.Hide();
+            var singleRegionList = FindControl<ListBox>(editor, "_regionList");
+            var singleAddRegion = FindControl<Button>(editor, "_addRegionButton");
+            var singleKindList = FindControl<ComboBox>(editor, "_kind");
             RequireCheck(singleRegionList is { Items.Count: 1 } && singleAddRegion?.Enabled == true &&
                 singleKindList is not null, "ToolEditor Bright 單 ROI 可新增");
             var verifiedSingleRegionList = singleRegionList!;
             var verifiedSingleAddRegion = singleAddRegion!;
             var verifiedSingleKindList = singleKindList!;
             verifiedSingleKindList.SelectedItem = ToolKind.Caliper;
-            RequireCheck(!verifiedSingleAddRegion.Enabled && verifiedSingleRegionList.Items.Count == 1,
-                "ToolEditor Caliper 停用新增並保留單一 ROI");
+            RequireCheck(!verifiedSingleAddRegion.Enabled && verifiedSingleRegionList.Items.Count == 1 &&
+                singleRegionPrompts == 0, "ToolEditor Caliper 單 ROI 不詢問且停用新增");
             verifiedSingleKindList.SelectedItem = ToolKind.Bright;
-            RequireCheck(verifiedSingleAddRegion.Enabled && verifiedSingleRegionList.Items.Count == 1,
-                "ToolEditor 切回 Bright 復原新增狀態");
-            multiRoiEditor.StartPosition = FormStartPosition.Manual;
-            multiRoiEditor.Location = new Point(SystemInformation.VirtualScreen.Right + 64,
-                SystemInformation.VirtualScreen.Top);
-            multiRoiEditor.Show();
-            Application.DoEvents();
+            verifiedSingleKindList.SelectedItem = ToolKind.TemplateLocation;
+            RequireCheck(!verifiedSingleAddRegion.Enabled && verifiedSingleRegionList.Items.Count == 1 &&
+                singleRegionPrompts == 0, "ToolEditor TemplateLocation 單 ROI 不詢問且停用新增");
+            verifiedSingleKindList.SelectedItem = ToolKind.Bright;
+            RequireCheck(verifiedSingleAddRegion.Enabled && verifiedSingleRegionList.Items.Count == 1 &&
+                singleRegionPrompts == 0, "ToolEditor 切回 Bright 復原新增狀態");
+            int wholeImagePrompts = 0;
+            using var wholeImageEditor = new ToolEditor(tool,
+                confirmSingleRegion: () => { wholeImagePrompts++; return true; });
+            var wholeKindList = FindControl<ComboBox>(wholeImageEditor, "_kind");
+            var wholeRegionList = FindControl<ListBox>(wholeImageEditor, "_regionList");
+            var wholeImageCheck = FindControl<CheckBox>(wholeImageEditor, "_wholeImage");
+            wholeKindList.SelectedItem = ToolKind.Caliper;
+            wholeKindList.SelectedItem = ToolKind.TemplateLocation;
+            RequireCheck(wholeImagePrompts == 0 && wholeImageCheck.Checked && wholeRegionList.Items.Count == 0,
+                "ToolEditor 全圖切換至 Caliper／TemplateLocation 不詢問且保留全圖");
+
+            foreach (ToolKind restrictedKind in new[] { ToolKind.Caliper, ToolKind.TemplateLocation })
+            {
+                int yesPrompts = 0;
+                using var yesEditor = new ToolEditor(tool with
+                    { Region = firstRegion, Regions = [firstRegion, secondRegion] }, 1,
+                    () => { yesPrompts++; return true; });
+                var yesKind = FindControl<ComboBox>(yesEditor, "_kind");
+                var yesList = FindControl<ListBox>(yesEditor, "_regionList");
+                var yesX = FindControl<NumericUpDown>(yesEditor, "_x");
+                yesKind.SelectedItem = restrictedKind;
+                RequireCheck(yesPrompts == 1 && Equals(yesKind.SelectedItem, restrictedKind) &&
+                    yesList.Items.Count == 1 && yesList.SelectedIndex == 0 && yesX.Value == secondRegion.X,
+                    $"ToolEditor {restrictedKind} Yes 保留選取 ROI 並同步清單座標");
+                yesEditor.StartPosition = FormStartPosition.Manual;
+                yesEditor.Location = new Point(SystemInformation.VirtualScreen.Right + 64,
+                    SystemInformation.VirtualScreen.Top);
+                yesEditor.Show();
+                Application.DoEvents();
+                FindControl<Button>(yesEditor, "_ok").PerformClick();
+                RequireCheck(yesEditor.DialogResult == DialogResult.OK &&
+                    yesEditor.Value.Region == secondRegion && yesEditor.Value.Regions is null,
+                    $"ToolEditor {restrictedKind} Yes Accept 僅輸出保留 ROI 且 Regions 為 null");
+                yesEditor.Hide();
+
+                int noPrompts = 0;
+                using var noEditor = new ToolEditor(tool with
+                    { Region = firstRegion, Regions = [firstRegion, secondRegion] }, 1,
+                    () => { noPrompts++; return false; });
+                var noKind = FindControl<ComboBox>(noEditor, "_kind");
+                var noList = FindControl<ListBox>(noEditor, "_regionList");
+                var noX = FindControl<NumericUpDown>(noEditor, "_x");
+                noKind.SelectedItem = restrictedKind;
+                RequireCheck(noPrompts == 1 && Equals(noKind.SelectedItem, ToolKind.Bright) &&
+                    noList.Items.Count == 2 && noList.SelectedIndex == 1 && noX.Value == secondRegion.X,
+                    $"ToolEditor {restrictedKind} No 還原原類型並保留多 ROI");
+            }
             regionList!.SelectedIndex = 1;
             RequireCheck(regionX!.Value == secondRegion.X, "ToolEditor 選取 ROI 時座標欄位同步");
             regionList.SelectedIndex = 0;
@@ -253,6 +331,32 @@ internal sealed partial class MainForm
                 "ToolEditor 刪除 ROI 並選取相鄰項目");
             Snapshot(multiRoiEditor, "ToolEditor-multi-roi-selected-2");
             multiRoiEditor.Hide();
+            form._tools.Clear();
+            var engineMultiRoiTool = tool with
+            {
+                Name = "UI multi ROI",
+                Region = firstRegion,
+                Regions = [firstRegion, secondRegion]
+            };
+            form._tools.Add(engineMultiRoiTool);
+            form.RefreshToolGrid(0);
+            form._engineImage.SelectedRegionIndex = 1;
+            var engineImage = new Bitmap(240, 180, PixelFormat.Format24bppRgb);
+            using (var graphics = Graphics.FromImage(engineImage))
+            {
+                graphics.Clear(Color.FromArgb(44, 55, 67));
+                graphics.FillRectangle(Brushes.SteelBlue, 100, 40, 45, 55);
+            }
+            form._engineImage.SetImage(engineImage);
+            form._tabs.SelectedTab = form._enginePage;
+            form.WindowState = FormWindowState.Normal;
+            form.Size = new Size(1366, 768);
+            Application.DoEvents();
+            RequireCheck(form._engineImage.InspectionRegions.Count == 2 &&
+                form._engineImage.SelectedRegionIndex == 1 &&
+                Equals(form._toolGrid.Rows[0].Cells[4].Value, "2 個 ROI"),
+                "工程頁顯示第 2 個高亮 ROI 與 2 個 ROI 工具摘要");
+            Snapshot(form, "1366x768-_enginePage-multi-roi");
             var (columnsWidth, visibleWidth) = maintenance.SelectRetentionTabForVerification();
             RequireCheck(columnsWidth <= visibleWidth, "MaintenanceDialog 清理清單欄寬不超出可視寬度");
             Snapshot(maintenance, "MaintenanceDialog-cleanup");
@@ -279,5 +383,28 @@ internal sealed partial class MainForm
             report.WriteLine("FAIL " + ex);
             return 1;
         }
+    }
+
+    /// <summary>以螢幕座標轉換檢查所有 ROI 控件完整位於 TableLayoutPanel 可視客戶區。</summary>
+    private static bool TableContainsControls(TableLayoutPanel table, IReadOnlyList<Control> controls)
+    {
+        Rectangle viewport = table.ClientRectangle;
+        return controls.All(control =>
+        {
+            Point location = table.PointToClient(control.PointToScreen(Point.Empty));
+            return control.Visible && viewport.Contains(new Rectangle(location, control.Size));
+        });
+    }
+
+    /// <summary>依固定 Designer 控件名稱遞迴取得 UI 驗證所需的實際控件。</summary>
+    private static T FindControl<T>(Control parent, string name) where T : Control
+    {
+        var pending = new Queue<Control>(parent.Controls.Cast<Control>());
+        while (pending.TryDequeue(out var control))
+        {
+            if (control.Name == name && control is T match) return match;
+            foreach (Control child in control.Controls) pending.Enqueue(child);
+        }
+        throw new InvalidDataException($"找不到 UI 驗證控件：{name}");
     }
 }

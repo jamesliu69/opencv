@@ -17,8 +17,8 @@
 | verify-ui.ps1 | `.build/evidence/ui-20261129-191724-721-e9babdf5`（183 PASS、DPI=96） |
 | benchmark.ps1 -Cycles 10000 | `.build/evidence/benchmark-20261129-191330-438-74f1356a`（37/0、0 mismatch、168.8 s） |
 | scale-test.ps1 -Rows 1000000 | `.build/evidence/scale-test-20261129-170419-219-6a94ca44/scale-report.txt`（功能 18/0；隔離副本；無預算） |
-| 多 ROI 與對話框放大上限後：test.ps1 -Cycles 100 | `.build/evidence/test-20261129-202735-737-360bda57`（38/0） |
-| 多 ROI 與對話框放大上限後：verify-ui.ps1 | `.build/evidence/ui-20261129-202808-149-a397d023`（206 PASS、DPI=96） |
+| 多 ROI 與對話框放大上限後：test.ps1 -Cycles 100 | `.build/evidence/test-20261129-205844-358-bb0352ec`（38/0；UI 追修後重跑） |
+| 多 ROI 與對話框放大上限後：verify-ui.ps1 | `.build/evidence/ui-20261129-205917-170-bcef8ac8`（218 PASS、DPI=96；UI 追修後重跑） |
 | publish.ps1、installer.ps1 | 續作後未重跑（NOT_RUN） |
 
 續作期間的失敗證據保留於 `.build/evidence/`（如 `integrate-K08-K07` 的稽核檔首次建立被拒、各 lane 的 `*-first-fail.txt`、K13 的 `self-test-metric-hang.txt`），不改標、不刪除。

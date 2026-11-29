@@ -15,15 +15,23 @@ internal sealed partial class ToolEditor : Form
     private int _activeRegionIndex = -1;
     /// <summary>載入或重建清單時抑制事件對編輯資料的回寫。</summary>
     private bool _updatingRegions;
+    /// <summary>保存編輯期間最近一次接受的工具類型，以便使用者拒絕單 ROI 限制時還原選項。</summary>
+    private ToolKind _previousKind;
+    /// <summary>提供多 ROI 切換至單 ROI 工具類型時的確認回應；未注入時使用 Warning Yes/No 對話框。</summary>
+    private readonly Func<bool>? _confirmSingleRegion;
+    /// <summary>避免拒絕切換時還原 ComboBox 觸發第二次確認。</summary>
+    private bool _restoringKind;
 
     public InspectionTool Value { get; private set; }
     /// <summary>回傳目前選取 ROI 的索引；尚無 ROI 時為 -1。</summary>
     internal int SelectedRegionIndex => _activeRegionIndex;
 
-    /// <summary>載入工具 ROI 清單及選取索引，並依工具種類顯示適用欄位。</summary>
-    public ToolEditor(InspectionTool tool, int selectedRegionIndex = 0)
+    /// <summary>載入工具 ROI 清單及選取索引，並依工具種類顯示欄位與處理單 ROI 類型轉換。</summary>
+    public ToolEditor(InspectionTool tool, int selectedRegionIndex = 0, Func<bool>? confirmSingleRegion = null)
     {
         Value = tool;
+        _previousKind = tool.Kind;
+        _confirmSingleRegion = confirmSingleRegion;
         InitializeComponent();
         _regionList.AccessibleName = _regionsLabel.Text;
         _x.AccessibleName = _xLabel.Text;
@@ -78,11 +86,7 @@ internal sealed partial class ToolEditor : Form
         FillChoice<EdgePolarity>(_edgePolarity);
         _ok.Click += (_, _) => Accept();
         _wholeImage.CheckedChanged += (_, _) => WholeImageChanged();
-        _kind.SelectedIndexChanged += (_, _) =>
-        {
-            UpdateKind();
-            UpdateRegion();
-        };
+        _kind.SelectedIndexChanged += (_, _) => KindSelectionChanged();
         _morphology.SelectedIndexChanged += (_, _) => _kernel.Enabled = _morphology.SelectedItem is not Morphology.None;
         _regionList.SelectedIndexChanged += (_, _) => RegionSelectionChanged();
         _addRegionButton.Click += (_, _) => AddRegion();
@@ -152,6 +156,50 @@ internal sealed partial class ToolEditor : Form
         UpdateKind();
     }
 
+    /// <summary>切換工具種類時，對不支援多 ROI 的類型確認是否只保留目前選取項。</summary>
+    private void KindSelectionChanged()
+    {
+        if (_kind.SelectedItem is not ToolKind kind) return;
+        if (_restoringKind)
+        {
+            UpdateKind();
+            UpdateRegion();
+            return;
+        }
+        if ((kind is ToolKind.Caliper or ToolKind.TemplateLocation) && _regions.Count > 1)
+        {
+            bool keepSelectedRegion = _confirmSingleRegion?.Invoke() ??
+                MessageBox.Show(this,
+                    "此工具類型僅支援單一 ROI。要保留目前選取的 ROI 並移除其餘 ROI 嗎？",
+                    Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1)
+                == DialogResult.Yes;
+            if (!keepSelectedRegion)
+            {
+                _restoringKind = true;
+                try { _kind.SelectedItem = _previousKind; }
+                finally { _restoringKind = false; }
+                UpdateKind();
+                UpdateRegion();
+                return;
+            }
+
+            CommitActiveRegion();
+            int selectedIndex = _activeRegionIndex >= 0 && _activeRegionIndex < _regions.Count
+                ? _activeRegionIndex : 0;
+            Roi selectedRegion = _regions[selectedIndex];
+            _regions.Clear();
+            _regions.Add(selectedRegion);
+            _updatingRegions = true;
+            try { _wholeImage.Checked = false; }
+            finally { _updatingRegions = false; }
+            RefreshRegionList(0);
+            LoadRegionFields(selectedRegion);
+        }
+        _previousKind = kind;
+        UpdateKind();
+        UpdateRegion();
+    }
+
     private static void FillChoice<T>(ComboBox box) where T : struct, Enum
     {
         foreach (var item in Enum.GetValues<T>()) box.Items.Add(item);
@@ -190,7 +238,7 @@ internal sealed partial class ToolEditor : Form
         {
             var row = _rows[control];
             row.Label.Visible = control.Visible = visible;
-            _table.RowStyles[row.Row].Height = visible ? 34 : 0;
+            _table.RowStyles[row.Row].Height = visible ? 30 : 0;
         }
     }
 
