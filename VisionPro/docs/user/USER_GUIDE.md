@@ -2,7 +2,7 @@
 
 ## 啟動與帳號
 
-解壓已驗證的 VisionPro-DEVELOPMENT-Windows-x64.zip 至可執行的本機目錄，保留 DLL、examples、recipe-schema.xsd；執行 VisionPro.exe。預設資料根為 %ProgramData%\VisionPro，須有必要讀寫權限。首次使用建立管理員（無預設密碼，至少 12 字元），再登入。正式授權版須由授權方提供已簽章 License.xml，置於資料根 Licenses；Alpha 不代表正式商業授權。F11 全螢幕、Esc 返回，主窗預設最大化。若登入失敗/權限到期，重新登入並由管理員核對帳號狀態，不刪除 Users.xml 以繞過驗證。
+解壓已驗證的 VisionPro-DEVELOPMENT-Windows-x64.zip 至可執行的本機目錄，保留 DLL、examples、recipe-schema.xsd；執行 VisionPro.exe。預設資料根為 %ProgramData%\VisionPro，須有必要讀寫權限。首次啟動使用預設管理員帳號 `admin`，密碼留空即可登入；可在「帳號管理」選取自己的帳號並重設密碼（至少 12 字元），不強制立即修改。既有帳號資料會保留。正式授權版須由授權方提供已簽章 License.xml，置於資料根 Licenses；Alpha 不代表正式商業授權。F11 全螢幕、Esc 返回，主窗預設最大化。若登入失敗/權限到期，重新登入並由管理員核對帳號狀態，不刪除 Users.xml 以繞過驗證。
 
 ## 工程設定
 
