@@ -2,7 +2,7 @@
 
 工作樹為 `D:\Github\opencv-workbench-csharp`，分支為 `codex/vision-workbench-csharp`。v2 基線是 `9ad5df34b8766edea41d95119c58999d7fc50ef1`。OpenCV 來源提交及逐項狀態見 [OPEN_CV_COVERAGE.md](OPEN_CV_COVERAGE.md)。
 
-從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 提交為 `7c09c0a0edd90ed9442b45a799200951cc9badf0`，批次 02 為 `950f93c154dce27d334d578742a7d286fba3c0b1`，批次 03 為 `654537f87a8c3accdf3cfc1ac73a322e98726d91`。批次 04 提交主旨為 `feat(vision-workbench): 保留來源 PNG 的原始位元深度與 alpha`。
+從本目錄執行 `git log -1 --format='%h %s' -- .` 可讀出最新工作台提交。批次 01 提交為 `7c09c0a0edd90ed9442b45a799200951cc9badf0`，批次 02 為 `950f93c154dce27d334d578742a7d286fba3c0b1`，批次 03 為 `654537f87a8c3accdf3cfc1ac73a322e98726d91`，批次 04 為 `30f7cf83966c7d1c73252b7df4512193de20847c`。批次 05 提交主旨為 `feat(vision-workbench): 接入單張 PNG 進階編碼旗標`。
 
 ## 批次 01　門檻與形態學
 
@@ -38,6 +38,15 @@
 - **免安裝包**　`dist/20261129-080324-074/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `2642B3F7CAD6420143485BB77EA8DA4E02F12EAA2D1AA53E8830791923EE8B4D`。
 - **盤點**　矩陣 51 列，含 16 列已離線驗證、4 列已實作待驗證、10 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
 
+## 批次 05　單張 PNG 進階編碼旗標
+
+- **基線**　同一 OpenCV 靜態庫直接呼叫 `imencode`。33 × 16 黑白樣本輸出 1 位元 PNG，逐樣本相符。七種濾波值、五種壓縮策略皆輸出 PNG，6 位元組緩衝形成七個 IDAT 區塊。原生探針及 CMake 來源在 `.build/evidence/png-options`。[對照報告](.build/evidence/png-options/probe.txt)
+- **入口**　C# `NativeVision.EncodePng` 的 `PngEncodingOptions` 支援壓縮、策略、濾波、zlib 緩衝及 1 位元。可選值留空採用 OpenCV 預設。「來源另存 PNG」提供 1 位元黑白勾選，來源須為 8 位元灰階且每個像素為 0 或 255。
+- **Release 與離線驗收**　13 項成品自測通過。檢查全部濾波值和逐列類型、五種策略與固定 Huffman 碼、IDAT 兩端、黑白標頭、逐樣本、參數及輸入拒絕。明確指定相同壓縮級別時，新舊入口輸出的 PNG 位元組一致。[Release 驗收](dist/20261129-080915-775/verification.txt)
+- **桌面驗收**　ZIP 乾淨解壓後，從影像處理的來源匯出對話框勾選 1 位元黑白。標頭是 1 位元灰階，GDI+ 讀回 9 × 2 的全部 18 個像素，來源雜湊一致。同次跑完 Gray16、BGRA、取消、JPEG 及既有桌面流程。[桌面報告](.build/evidence/processing-ui-20261129-080919-881/report.txt)
+- **免安裝包**　`dist/20261129-080915-775/OpenCV-Vision-Workbench-CSharp-Windows-x64.zip`，SHA-256 為 `5D58EF9B056AEDD614DEAA36E6BA3017096B6C4FA16A9012B479224E7E70AD03`。
+- **盤點**　矩陣 52 列，含 17 列已離線驗證、4 列已實作待驗證、10 列待實作、18 列待盤點、1 列待實機驗證及 2 列平台不適用。
+
 ## 重跑
 
 ```powershell
@@ -45,13 +54,13 @@
 ./build-windows.ps1 -OpenCvBuild ./.build/opencv
 $zip = Get-ChildItem ./dist -Recurse -Filter OpenCV-Vision-Workbench-CSharp-Windows-x64.zip |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
-./verify-processing-ui.ps1 -ZipPath $zip.FullName -CheckOpenCvEncoding -CheckOriginalPng
+./verify-processing-ui.ps1 -ZipPath $zip.FullName -CheckOpenCvEncoding -CheckOriginalPng -CheckBilevelPng
 ```
 
 沒有靜態庫快取時執行 `./build-windows.ps1`。桌面驗收需同一個 Windows 使用者工作階段。相同成品自測可重跑，不需遠端存取、相機或其他設備。`dist` 及 `.build` 內的驗收檔是產物，每個 checkout 以本節命令重新生成。
 
-## 下一批　PNG 進階編碼旗標
+## 下一批　門檻數值、遮罩與原生深度
 
-- 已以同一 OpenCV 靜態庫直接呼叫 `imencode`。33 × 16 黑白樣本能輸出 1 位元 PNG，讀回每樣本相符。七種濾波旗標、五種壓縮策略都可產生 PNG，6 位元組 zlib 緩衝實際形成七個 IDAT 區塊。對照輸出、原生探針及 CMake 來源在 `.build/evidence/png-options`。[對照報告](.build/evidence/png-options/probe.txt)
-- 第一個實作步驟是從 IO-006 細分上述旗標，接到同一原生編碼流程並留下預設輸出的回歸驗證。指定壓縮級別會重設策略，參數順序須符合 `grfmt_png.cpp` 的實作。1 位元輸出須限制為已知黑白的 8 位元灰階樣本，避免捨棄其他值。
+- 已用同一 OpenCV 靜態庫重跑 PROC-007 的已知答案。8U 遮罩 Otsu 回傳 20，遮罩外保留原樣本。加上 `THRESH_DRYRUN` 回傳同一數值。16U Otsu 回傳 1,000，白色樣本保留 65,535。32FC2 固定門檻保留型別與兩通道。8U 的不可表示門檻在底層整數轉換後回傳與輸入差異很大的數字，橋接須檢查範圍。探針及建置來源在 `.build/evidence/threshold-options`。[對照報告](.build/evidence/threshold-options/probe.txt)
+- 第一個實作步驟是新增保留原生型別的門檻入口。結果回傳實際門檻，無輸出運算使用 `THRESH_DRYRUN`。提供可選的同尺寸 8UC1 遮罩，遮罩外從來源複製。驗收使用已知樣本、空遮罩與全零遮罩、已知值及超界參數，再接上桌面可查閱的門檻數值。
 - 待細分項包含未接的多深度、alpha、遮罩及門檻數值、非中心的形態學核心、各媒體後端、模型與硬體依賴。完整待辦以覆蓋矩陣為準。

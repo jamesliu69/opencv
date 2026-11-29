@@ -128,7 +128,8 @@ internal static class ImageReadVerification
         var inputPath = Path.Combine(fixtures, "來源 16 位元.png");
         var outputPath = Path.Combine(fixtures, "來源另存.png");
         File.WriteAllBytes(inputPath, rgba16);
-        ImageFiles.SaveOriginalPng(inputPath, outputPath, 9);
+        var options = new PngEncodingOptions(9);
+        ImageFiles.SaveOriginalPng(inputPath, outputPath, options);
         byte[] saved = File.ReadAllBytes(outputPath);
         using var fileResult = NativeVision.DecodeRaw(saved, ImageReadMode.Unchanged);
         Require(fileResult.Layout == new ImageSampleLayout(2, 1, 2, 4, 2)
@@ -138,14 +139,14 @@ internal static class ImageReadVerification
         {
             try
             {
-                ImageFiles.SaveOriginalPng(inputPath, protectedPath, 9, outputPath);
+                ImageFiles.SaveOriginalPng(inputPath, protectedPath, options, outputPath);
                 throw new InvalidOperationException("原始 PNG 匯出應保護來源與已開啟的文件。");
             }
             catch (IOException exception) when (exception.Message == "請選擇其他輸出路徑，以免覆寫來源。") { }
         }
         var damaged = Path.Combine(fixtures, "損壞來源.png");
         File.WriteAllBytes(damaged, [1, 2, 3]);
-        Reject(() => ImageFiles.SaveOriginalPng(damaged, outputPath, 9), "損壞的來源不能取代已存在的輸出。");
+        Reject(() => ImageFiles.SaveOriginalPng(damaged, outputPath, options), "損壞的來源不能取代已存在的輸出。");
         Require(File.ReadAllBytes(inputPath).AsSpan().SequenceEqual(rgba16)
             && File.ReadAllBytes(outputPath).AsSpan().SequenceEqual(saved)
             && !Directory.EnumerateFiles(fixtures, ".workbench-*.tmp").Any(),

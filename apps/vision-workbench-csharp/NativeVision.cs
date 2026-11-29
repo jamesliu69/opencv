@@ -24,6 +24,16 @@ internal enum ImageReadMode
     ReducedHalf = 16, ReducedQuarter = 32, ReducedEighth = 64, IgnoreOrientation = 128, Rgb = 256
 }
 
+/// <summary>對應 libpng 可接受的 OpenCV 壓縮策略。</summary>
+internal enum PngStrategy { Default, Filtered, HuffmanOnly, Rle, Fixed }
+
+/// <summary>對應 OpenCV 可選的 PNG 單列濾波或預設濾波組合。</summary>
+internal enum PngFilter { None = 8, Sub = 16, Up = 32, Average = 64, Paeth = 128, Fast = 56, All = 248 }
+
+/// <summary>指定單張 PNG 的編碼參數；空值沿用 OpenCV 的預設。</summary>
+internal readonly record struct PngEncodingOptions(int? Compression = null,
+    PngStrategy? Strategy = null, PngFilter? Filter = null, int? ZlibBufferSize = null, bool Bilevel = false);
+
 /// <summary>描述原生矩陣的尺寸、OpenCV 深度代碼、通道數及每通道樣本的位元組數。</summary>
 internal readonly record struct ImageSampleLayout(int Width, int Height, int Depth, int Channels, int SampleBytes);
 
@@ -189,6 +199,26 @@ internal static class NativeVision
         if (input.IsRgb)
             throw new InvalidOperationException("RGB 原始樣本須先轉成 BGR 才能編碼。");
         Check(EncodeImage(input, jpeg ? 1 : 0, level, progressive ? 1 : 0, out var owner, out var bytes, out int length));
+        return CopyEncoded(owner, bytes, length);
+    }
+
+    /// <summary>以指定 PNG 參數編碼原生矩陣；明確選用的值由橋接檢查範圍。</summary>
+    internal static byte[] EncodePng(NativeImage input, PngEncodingOptions options = default)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        if (input.IsRgb)
+            throw new InvalidOperationException("RGB 原始樣本須先轉成 BGR 才能編碼。");
+        if (options.Compression < 0 || (int?)options.Strategy < 0 || (int?)options.Filter < 0 || options.ZlibBufferSize < 0)
+            throw new ArgumentOutOfRangeException(nameof(options), "PNG 參數若指定須為非負值。");
+        Check(EncodePngImage(input, options.Compression ?? -1, (int?)options.Strategy ?? -1,
+            (int?)options.Filter ?? -1, options.ZlibBufferSize ?? -1, options.Bilevel ? 1 : 0,
+            out var owner, out var bytes, out int length));
+        return CopyEncoded(owner, bytes, length);
+    }
+
+    /// <summary>複製編碼內容並釋放原生向量，即使受控配置或複製失敗。</summary>
+    private static byte[] CopyEncoded(IntPtr owner, IntPtr bytes, int length)
+    {
         try
         {
             var result = new byte[length];
@@ -248,6 +278,11 @@ internal static class NativeVision
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_image_encode")]
     private static extern int EncodeImage(NativeImage image, int jpeg, int level, int progressive,
         out IntPtr owner, out IntPtr bytes, out int length);
+
+    /// <summary>傳遞 libpng 專用選項；-1 表示未指定的可選數值。</summary>
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_image_encode_png")]
+    private static extern int EncodePngImage(NativeImage image, int compression, int strategy, int filter,
+        int zlibBufferSize, int bilevel, out IntPtr owner, out IntPtr bytes, out int length);
 
     /// <summary>由配置向量的原生 DLL 釋放編碼記憶體。</summary>
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vw_encoded_release")]

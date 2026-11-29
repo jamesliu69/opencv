@@ -51,9 +51,10 @@
 | IO-003 | `imread`（值回傳及指定輸出）、`imdecode(..., Mat*)`、`IMREAD_LOAD_GDAL`；檔案與預配置用途 | 已有預設檔案開啟及 IO-007 的原始位元組入口，仍待接其他用途 | 預配置重用、原始像素 UI 與 GDAL 特殊格式 | 待實作 | 先將 IO-007 接入正常檔案操作及明確的預覽轉換。另驗證 Windows GDAL 建置與相依。 |
 | IO-004 | `imreadmulti`、`imdecodemulti`、`imencodemulti`、`imcount`、`ImageCollection` | 待接 | 全部或範圍取頁、逐頁迭代、格式相容性 | 待實作 | `imgcodecs.hpp`。確認 TIFF 建置、記憶體限制和取消。 |
 | IO-005 | `*WithMetadata`、`*animation`、`haveImageReader`／`haveImageWriter` | 待接 | EXIF、ICC 等中繼資料，動畫影格、時間與重複，讀寫能力探測 | 待實作 | 按每個 codec 的 CMake 開關實測及補可分發授權。 |
-| IO-006 | `imencode` 其他寫入旗標及格式、`imwrite`、`imwritemulti` | 待接或待對照等效檔案入口 | PNG 二值化／策略／濾波／zlib 緩衝，JPEG 重啟間隔、亮度／色度、取樣等與其他格式 | 待盤點 | 對照 `ImwriteFlags` 與實際建置的 libpng、libjpeg-turbo，另驗證各旗標行為。原始型別 PNG 見 IO-008。 |
+| IO-006 | `imencode` 其他寫入旗標及格式、`imwrite`、`imwritemulti` | 待接或待對照等效檔案入口 | JPEG 重啟間隔、亮度／色度、取樣等與其他格式 | 待盤點 | 對照 `ImwriteFlags` 與各編碼後端。原始型別及 libpng 單張旗標見 IO-008／009。 |
 | IO-007 | `imdecode(buf, flags)` 原生型別讀取 | C# `NativeVision.DecodeRaw`／`vw_image_decode_mode` | `UNCHANGED`、灰階、BGR、RGB、`ANYDEPTH`、`ANYCOLOR`、縮減 2／4／8、忽略 EXIF。回傳 `NativeImage`，支援旗標組合由解碼器解讀 | 已離線驗證 | `ImageReadVerification.Run` 核對已知 PNG 逐樣本、色序、深度、縮減尺寸與 JPEG EXIF 尺寸。拒絕衝突旗標、GDAL 與損壞資料。更廣格式、縮減像素容差及 UI 見 IO-003 等列。 |
 | IO-008 | `imencode(".png", Mat, ...)` 原始樣本 | `NativeVision.Encode(NativeImage, ...)`、`ImageFiles.SaveOriginalPng`，影像處理頁「來源另存 PNG」 | 灰階、BGR、BGRA 各支援 8U／16U，壓縮 0～9。RGBA 檔的 alpha 與透明區色彩保留。原檔中繼資料見 IO-005 | 已離線驗證 | `RunOriginalPng` 驗證六種型別、壓縮兩端、逐樣本、Unicode、拒絕浮點與誤用色序及失敗保護。桌面由 WIC 讀回 Gray16、Bgra32 及處理結果。 |
+| IO-009 | `IMWRITE_PNG_STRATEGY`、`IMWRITE_PNG_FILTER`、`IMWRITE_PNG_ZLIBBUFFER_SIZE`、`IMWRITE_PNG_BILEVEL` | C# `NativeVision.EncodePng`／`vw_image_encode_png`；影像處理頁「來源另存 PNG」的 1 位元選項 | libpng 單張 PNG。五種策略、七種濾波值、6～1,048,576 位元組，未指定時採原生預設。1 位元匯出要求 8UC1 黑白像素 | 已離線驗證 | `PngEncodingVerification.Run` 解析 PNG 標頭、zlib 濾波型別、IDAT 分割與 Huffman 編碼，核對全像素與非法值。桌面以 GDI+ 獨立讀回 1 位元輸出。APNG 依 IO-005 另查。 |
 | PROC-001 | `resize` | `vw_process(1)`，指定尺寸縮放 | 兩軸皆縮小用 `INTER_AREA`，其餘 `INTER_LINEAR`；邊長 1～16384、總像素至 4,000 萬 | 已實作待驗證 | 既有驗收拒絕面積超限。補像素、單軸、`fx/fy` 和插值變體。 |
 | PROC-002 | `cvtColor` 的 BGR↔GRAY | `vw::gray`、`vw::bgr`、`vw_process(7)`，處理與各檢測流程 | 8UC1／3，灰階預覽還原 BGR | 已離線驗證 | `RunProcessing` 的標準 RGB 色塊分箱；其餘色彩空間見 PROC-003。 |
 | PROC-003 | `cvtColor`、`cvtColorTwoPlane`、`demosaicing` | 待接 | HSV／Lab／YUV、RGB／RGBA、Bayer 等轉換碼及深度 | 待盤點 | `imgproc.hpp` 的 `ColorConversionCodes` 逐值對照。 |

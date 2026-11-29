@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <memory>
 
@@ -214,34 +215,106 @@ VW_API const char* vw_last_error() noexcept
     return vw::last_error.c_str();
 }
 
-/// 編碼單張 JPEG 或保留原生深度及通道的 PNG；位元組借自回傳的向量。
-VW_API int vw_image_encode(const void* input, int jpeg, int level, int progressive,
-    void** owner, const unsigned char** bytes, int* length) noexcept
+namespace
 {
-    return vw::guard([&]
+    /// 在處理任何輸入前清除輸出，讓失敗路徑沒有可取得的原生擁有權。
+    void clear_encoded(void** owner, const unsigned char** bytes, int* length)
     {
         if (!owner || !bytes || !length)
             throw std::invalid_argument("編碼輸出參數不可為空。");
         *owner = nullptr;
         *bytes = nullptr;
         *length = 0;
-        if ((jpeg != 0 && jpeg != 1) || level < 0 || level > (jpeg ? 100 : 9)
-            || progressive < 0 || progressive > jpeg)
-            throw std::invalid_argument("影像編碼選項超出範圍。");
-        const auto& source = jpeg ? vw::image(input) : vw::matrix(input);
-        if (!jpeg && ((source.depth() != CV_8U && source.depth() != CV_16U)
-            || (source.channels() != 1 && source.channels() != 3 && source.channels() != 4)))
+    }
+
+    /// 限定 PNG 使用可無損保存的原始矩陣型別。
+    const cv::Mat& png_image(const void* input)
+    {
+        const auto& source = vw::matrix(input);
+        if ((source.depth() != CV_8U && source.depth() != CV_16U)
+            || (source.channels() != 1 && source.channels() != 3 && source.channels() != 4))
             throw std::invalid_argument("PNG 須使用 8 或 16 位元灰階、BGR 或 BGRA 影像。");
-        const std::vector<int> options = jpeg
-            ? std::vector<int>{cv::IMWRITE_JPEG_QUALITY, level, cv::IMWRITE_JPEG_PROGRESSIVE, progressive}
-            : std::vector<int>{cv::IMWRITE_PNG_COMPRESSION, level};
+        return source;
+    }
+
+    /// 完整編碼後才交出向量擁有權及其連續位元組。
+    void encode_bytes(const char* extension, const cv::Mat& source, const std::vector<int>& options,
+        void** owner, const unsigned char** bytes, int* length)
+    {
         auto output = std::make_unique<std::vector<unsigned char>>();
-        if (!cv::imencode(jpeg ? ".jpg" : ".png", source, *output, options)
+        if (!cv::imencode(extension, source, *output, options)
             || output->empty() || output->size() > static_cast<size_t>(std::numeric_limits<int>::max()))
             throw std::runtime_error("OpenCV 影像編碼失敗或結果超出大小限制。");
         *bytes = output->data();
         *length = static_cast<int>(output->size());
         *owner = output.release();
+    }
+}
+
+/// 編碼單張 JPEG 或保留原生深度及通道的 PNG；位元組借自回傳的向量。
+VW_API int vw_image_encode(const void* input, int jpeg, int level, int progressive,
+    void** owner, const unsigned char** bytes, int* length) noexcept
+{
+    return vw::guard([&]
+    {
+        clear_encoded(owner, bytes, length);
+        if ((jpeg != 0 && jpeg != 1) || level < 0 || level > (jpeg ? 100 : 9)
+            || progressive < 0 || progressive > jpeg)
+            throw std::invalid_argument("影像編碼選項超出範圍。");
+        const auto& source = jpeg ? vw::image(input) : png_image(input);
+        const std::vector<int> options = jpeg
+            ? std::vector<int>{cv::IMWRITE_JPEG_QUALITY, level, cv::IMWRITE_JPEG_PROGRESSIVE, progressive}
+            : std::vector<int>{cv::IMWRITE_PNG_COMPRESSION, level};
+        encode_bytes(jpeg ? ".jpg" : ".png", source, options, owner, bytes, length);
+    });
+}
+
+/// 套用單張 PNG 的 libpng 進階選項；選用數值為 -1 時由 OpenCV 採預設。
+VW_API int vw_image_encode_png(const void* input, int compression, int strategy, int filter, int zlib_buffer,
+    int bilevel, void** owner, const unsigned char** bytes, int* length) noexcept
+{
+    return vw::guard([&]
+    {
+        clear_encoded(owner, bytes, length);
+        constexpr int filters[] = { -1, cv::IMWRITE_PNG_FILTER_NONE, cv::IMWRITE_PNG_FILTER_SUB,
+            cv::IMWRITE_PNG_FILTER_UP, cv::IMWRITE_PNG_FILTER_AVG, cv::IMWRITE_PNG_FILTER_PAETH,
+            cv::IMWRITE_PNG_FAST_FILTERS, cv::IMWRITE_PNG_ALL_FILTERS };
+        if (compression < -1 || compression > 9 || strategy < -1 || strategy > cv::IMWRITE_PNG_STRATEGY_FIXED
+            || std::find(std::begin(filters), std::end(filters), filter) == std::end(filters)
+            || (zlib_buffer != -1 && (zlib_buffer < 6 || zlib_buffer > 1048576)) || (bilevel != 0 && bilevel != 1))
+            throw std::invalid_argument("PNG 編碼選項超出範圍。");
+
+        const auto& source = png_image(input);
+        if (bilevel)
+        {
+            if (source.type() != CV_8UC1)
+                throw std::invalid_argument("1 位元 PNG 需要 8 位元灰階影像。");
+            for (int row = 0; row < source.rows; ++row)
+            {
+                const auto* pixels = source.ptr<unsigned char>(row);
+                if (std::any_of(pixels, pixels + source.cols, [](unsigned char value) { return value != 0 && value != 255; }))
+                    throw std::invalid_argument("1 位元 PNG 僅接受數值為 0 或 255 的像素。");
+            }
+        }
+
+        std::vector<int> options;
+        // libpng 橋接會在處理壓縮級別時重設策略，故明確指定的策略須排在後面。
+        const std::pair<int, int> optional[] = {
+            {cv::IMWRITE_PNG_COMPRESSION, compression}, {cv::IMWRITE_PNG_STRATEGY, strategy},
+            {cv::IMWRITE_PNG_FILTER, filter}, {cv::IMWRITE_PNG_ZLIBBUFFER_SIZE, zlib_buffer}
+        };
+        for (const auto& [key, value] : optional)
+            if (value != -1)
+            {
+                options.push_back(key);
+                options.push_back(value);
+            }
+        if (bilevel)
+        {
+            options.push_back(cv::IMWRITE_PNG_BILEVEL);
+            options.push_back(1);
+        }
+        encode_bytes(".png", source, options, owner, bytes, length);
     });
 }
 

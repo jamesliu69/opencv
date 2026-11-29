@@ -43,7 +43,7 @@ internal static class ImageFiles
     }
 
     /// <summary>以原始樣本重新編碼來源，並保護所選來源與已開啟的文件。</summary>
-    internal static void SaveOriginalPng(string source, string path, int level, params string[] protectedPaths)
+    internal static void SaveOriginalPng(string source, string path, PngEncodingOptions options, params string[] protectedPaths)
     {
         _ = Format(source);
         if (!Format(path).Equals(ImageFormat.Png))
@@ -51,7 +51,7 @@ internal static class ImageFiles
         OutputFile.Write(path, stream =>
         {
             using var image = NativeVision.DecodeRaw(File.ReadAllBytes(source), ImageReadMode.Unchanged);
-            stream.Write(NativeVision.Encode(image, jpeg: false, level, progressive: false));
+            stream.Write(NativeVision.EncodePng(image, options));
         }, [source, .. protectedPaths]);
     }
 

@@ -4,7 +4,8 @@ param(
     [string]$EvidenceRoot = (Join-Path $PSScriptRoot '.build/evidence'),
     [string]$VerificationReport,
     [switch]$CheckOpenCvEncoding,
-    [switch]$CheckOriginalPng
+    [switch]$CheckOriginalPng,
+    [switch]$CheckBilevelPng
 )
 
 $ErrorActionPreference = 'Stop'
@@ -142,15 +143,15 @@ function Export-WithOpenCv($Path, [int]$Level, [switch]$Jpeg, [switch]$Cancel) {
 }
 
 # 選擇獨立來源並操作重新編碼流程，來源頁面可以保留原有的處理結果。
-function Export-OriginalPng($Raw, [switch]$Cancel) {
+function Export-OriginalPng($Raw, [switch]$Cancel, [switch]$Bilevel) {
     Start-Click '來源另存 PNG' -PostSpace
     Submit-FileDialog $Raw.Input '選擇原始影像'
     Submit-FileDialog $Raw.Output '來源另存 PNG'
-    Set-EncodingOptions -Path $Raw.Output -Level 9 -Cancel:$Cancel
+    Set-EncodingOptions -Path $Raw.Output -Level 9 -Cancel:$Cancel -Bilevel:$Bilevel
 }
 
 # 操作兩個另存入口共用的編碼參數對話框。
-function Set-EncodingOptions($Path, [int]$Level, [switch]$Jpeg, [switch]$Cancel) {
+function Set-EncodingOptions($Path, [int]$Level, [switch]$Jpeg, [switch]$Cancel, [switch]$Bilevel) {
     $title = if ($Jpeg) { 'OpenCV JPEG 編碼' } else { 'OpenCV PNG 編碼' }
     $handle = Wait-For $title { [WorkbenchUiMessages]::Dialog($process.Id, $title).ToInt64() }
     $options = [Windows.Automation.AutomationElement]::FromHandle($handle)
@@ -165,6 +166,12 @@ function Set-EncodingOptions($Path, [int]$Level, [switch]$Jpeg, [switch]$Cancel)
     $entry.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue([string]$Level)
     if ($Jpeg) {
         $toggle = Wait-For '漸進式 JPEG' { Find-Control $options '漸進式 JPEG' ([Windows.Automation.ControlType]::CheckBox) }
+        $toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+    }
+    if ($Bilevel) {
+        $toggle = Wait-For '1 位元黑白 PNG' {
+            Find-Control $options '1 位元黑白 PNG（來源限 0 或 255 灰階）' ([Windows.Automation.ControlType]::CheckBox)
+        }
         $toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
     }
     (Start-Click '編碼並儲存' $options).GetAwaiter().GetResult()
@@ -194,6 +201,12 @@ $output = Join-Path $evidence '形態學梯度結果.png'
 $nativePng = Join-Path $evidence 'OpenCV 梯度.png'
 $nativeJpeg = Join-Path $evidence 'OpenCV 梯度.jpg'
 $afterOriginal = Join-Path $evidence '來源另存後的處理結果.png'
+if ($CheckBilevelPng) {
+    $blackWhite = @{ Input = (Join-Path $evidence '灰階棋盤.png'); Output = (Join-Path $evidence '1 位元棋盤.png') }
+    [IO.File]::WriteAllBytes($blackWhite.Input, [Convert]::FromBase64String(
+        'iVBORw0KGgoAAAANSUhEUgAAAAkAAAACCAAAAACvPakPAAAAD0lEQVR4nGNg+A+FcMZ/AFS/CPhFlnbXAAAAAElFTkSuQmCC'))
+    $blackWhite.Hash = (Get-FileHash -LiteralPath $blackWhite.Input).Hash
+}
 $rawFixtures = @()
 if ($CheckOriginalPng) {
     $rawFixtures = @(
@@ -277,6 +290,9 @@ try {
         $click.GetAwaiter().GetResult()
         $null = Wait-For '來源另存後仍可另存目前結果' { Test-Path -LiteralPath $afterOriginal }
     }
+    if ($CheckBilevelPng) {
+        Export-OriginalPng $blackWhite -Bilevel
+    }
 } finally {
     if (-not $process.HasExited) {
         $dialog = [WorkbenchUiMessages]::Dialog($process.Id)
@@ -359,5 +375,22 @@ if ($CheckOriginalPng) {
         $checks += "$($raw.Format) 來源 SHA256=$($raw.Hash) 輸出 SHA256=$((Get-FileHash -LiteralPath $raw.Output).Hash)"
     }
     $checks += 'PASS 來源另存 PNG、取消、WIC 驗證 16 位元及透明色彩原值，來源檔及目前處理結果保留'
+}
+if ($CheckBilevelPng) {
+    $bytes = [IO.File]::ReadAllBytes($blackWhite.Output)
+    if ($bytes[24] -ne 1 -or $bytes[25] -ne 0) { throw 'UI 輸出不是 1 位元灰階 PNG。' }
+    $result = [Drawing.Bitmap]::new($blackWhite.Output)
+    try {
+        if ($result.Width -ne 9 -or $result.Height -ne 2) { throw '1 位元 PNG 尺寸錯誤。' }
+        for ($y = 0; $y -lt 2; $y++) {
+            for ($x = 0; $x -lt 9; $x++) {
+                $expected = if (($x + $y) % 2) { [Drawing.Color]::White } else { [Drawing.Color]::Black }
+                if ($result.GetPixel($x, $y).ToArgb() -ne $expected.ToArgb()) { throw "1 位元 PNG 像素 ($x, $y) 錯誤。" }
+            }
+        }
+    } finally { $result.Dispose() }
+    if ((Get-FileHash -LiteralPath $blackWhite.Input).Hash -ne $blackWhite.Hash) { throw '黑白來源已改變。' }
+    $checks += "Gray1 來源 SHA256=$($blackWhite.Hash) 輸出 SHA256=$((Get-FileHash -LiteralPath $blackWhite.Output).Hash)"
+    $checks += 'PASS 桌面勾選 1 位元黑白 PNG，標頭及 GDI+ 獨立讀回 18 個像素'
 }
 $checks | Tee-Object -FilePath (Join-Path $evidence 'report.txt')

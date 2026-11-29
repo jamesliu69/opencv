@@ -259,15 +259,16 @@ internal sealed class ProcessingPane : UserControl, IWorkbenchActivity
             InitialDirectory = Path.GetDirectoryName(source)!,
             FileName = Path.GetFileNameWithoutExtension(source) + "-原始樣本.png"
         };
-        if (save.ShowDialog(this) != DialogResult.OK || ChooseEncoding(jpeg: false) is not { } settings) return;
+        if (save.ShowDialog(this) != DialogResult.OK || ChooseEncoding(jpeg: false, allowBilevel: true) is not { } settings) return;
         string path = save.FileName;
         string[] sources = _document.SourcePath is string current ? [current] : [];
-        await ChangeAsync(() => ImageFiles.SaveOriginalPng(source, path, settings.Level, sources),
+        var options = new PngEncodingOptions(settings.Level, Bilevel: settings.Bilevel);
+        await ChangeAsync(() => ImageFiles.SaveOriginalPng(source, path, options, sources),
             "正在編碼原始樣本…", $"已儲存原始樣本 {Path.GetFileName(path)}。", replacePixels: false);
     }
 
     /// <summary>只顯示目標格式可用的參數，取消對話框時尚未寫入檔案。</summary>
-    private (int Level, bool Progressive)? ChooseEncoding(bool jpeg)
+    private (int Level, bool Progressive, bool Bilevel)? ChooseEncoding(bool jpeg, bool allowBilevel = false)
     {
         using var dialog = new Form
         {
@@ -292,6 +293,12 @@ internal sealed class ProcessingPane : UserControl, IWorkbenchActivity
             progressive = new CheckBox { Text = "漸進式 JPEG", AutoSize = true };
             fields.Controls.Add(progressive);
         }
+        CheckBox? bilevel = null;
+        if (allowBilevel)
+        {
+            bilevel = new CheckBox { Text = "1 位元黑白 PNG（來源限 0 或 255 灰階）", AutoSize = true };
+            fields.Controls.Add(bilevel);
+        }
         var buttons = AddRow(fields);
         var accept = new Button { Text = "編碼並儲存", AutoSize = true, DialogResult = DialogResult.OK };
         var cancel = new Button { Text = "取消", AutoSize = true, DialogResult = DialogResult.Cancel };
@@ -299,7 +306,9 @@ internal sealed class ProcessingPane : UserControl, IWorkbenchActivity
         buttons.Controls.Add(cancel);
         dialog.AcceptButton = accept;
         dialog.CancelButton = cancel;
-        return dialog.ShowDialog(this) == DialogResult.OK ? (decimal.ToInt32(level.Value), progressive?.Checked == true) : null;
+        return dialog.ShowDialog(this) == DialogResult.OK
+            ? (decimal.ToInt32(level.Value), progressive?.Checked == true, bilevel?.Checked == true)
+            : null;
     }
 
     /// <summary>將全部 256 個亮度與通道整數分箱另存 CSV，保護來源檔案。</summary>
