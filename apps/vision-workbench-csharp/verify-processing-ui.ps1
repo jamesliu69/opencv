@@ -129,6 +129,7 @@ public static class WorkbenchUiMessages {
 function Wait-For([string]$Description, [scriptblock]$Probe) {
     $limit = [Diagnostics.Stopwatch]::StartNew()
     do {
+        if ($process.HasExited) { throw "工作台在等候 $Description 時結束，退出碼 $($process.ExitCode)。" }
         $value = & $Probe
         if ($value) { return $value }
         Start-Sleep -Milliseconds 80
@@ -161,6 +162,7 @@ function Select-Option($Name, $Option) {
             }
         }
     } catch {
+        if ($process.HasExited) { throw }
         $dialog = [WorkbenchUiMessages]::Dialog($process.Id)
         $combos = $window.FindAll([Windows.Automation.TreeScope]::Descendants,
             [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ComboBox))
@@ -184,6 +186,7 @@ function Start-Click($Name, $Root = $window, [switch]$PostSpace) {
             if ($element -and $element.Current.IsEnabled) { $element }
         }
     } catch {
+        if ($process.HasExited) { throw }
         $element = Find-Control $Root $Name ([Windows.Automation.ControlType]::Button)
         $dialog = [WorkbenchUiMessages]::Dialog($process.Id)
         $status = $Root.FindAll([Windows.Automation.TreeScope]::Descendants,
