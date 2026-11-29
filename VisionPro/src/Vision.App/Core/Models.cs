@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace VisionPro;
 
-internal enum ToolKind { Bright, Dark, GoldenDifference }
+internal enum ToolKind { Bright, Dark, GoldenDifference, ImageQuality, QrCode, TemplateLocation, Caliper }
 internal enum AlignmentMode { Fixed, Translation }
 internal enum Morphology { None, Open, Close }
 internal enum InspectionStatus { OK, NG, ERROR, TIMEOUT, NOT_INSPECTED }
@@ -18,23 +18,71 @@ internal sealed record Roi(int X, int Y, int Width, int Height)
 
 internal sealed record InspectionTool(Guid Id, string Name, ToolKind Kind, bool Enabled,
     Roi? Region, int Threshold, int MinArea, int MinCount, int MaxCount, int MaxItemArea,
-    AlignmentMode Alignment, Morphology Morphology, int KernelSize);
+    AlignmentMode Alignment, Morphology Morphology, int KernelSize)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public QualityLimits? Quality { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public QrLimits? Qr { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TemplateLimits? Template { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CaliperLimits? Caliper { get; init; }
+}
 
-internal sealed record Recipe(Guid Id, int Version, string Product, string PartNumber, InspectionTool[] Tools);
+internal sealed record QualityLimits(int BitDepth, double MinMean, double MaxMean,
+    double MinStdDev, double MinLaplacianVariance);
+internal sealed record QrLimits(int MinDecoded, int MaxDecoded, string ExpectedText);
+internal sealed record TemplateLimits(Roi ReferenceRegion, double MinimumScore, double MinimumPeakGap);
+internal sealed record CaliperLimits(CaliperAxis Axis, EdgePolarity FirstPolarity, double MinimumGradient,
+    bool MeasurePair, double MinimumPx, double MaximumPx);
+internal sealed record ImageMeasurement(string Name, double Value, string Unit);
+internal sealed record CodeCorner(float X, float Y);
+internal sealed record CodeObservation(string? Text, CodeCorner[] Corners);
+
+internal sealed record Recipe(Guid Id, int Version, string Product, string PartNumber, InspectionTool[] Tools)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CreatedBy { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? CreatedAt { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ModifiedBy { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? ModifiedAt { get; init; }
+}
 
 internal sealed record PublishedRecipe(Recipe Recipe, string Hash, byte[]? GoldenSample)
 {
     internal bool IsPublished { get; init; }
 }
+internal sealed record RecipeSummary(Guid Id, int Version, string Product, string PartNumber);
 
 internal sealed record Finding(int X, int Y, int Width, int Height, int Area);
-internal sealed record NativeToolResult(bool Passed, string Note, Finding[] Findings, Bitmap? Overlay);
+internal sealed record NativeToolResult(bool Passed, string Note, Finding[] Findings, Bitmap? Overlay)
+{
+    public ImageMeasurement[]? Measurements { get; init; }
+    public CodeObservation[]? Codes { get; init; }
+}
 internal sealed record ToolResult(Guid ToolId, string Name, InspectionStatus Status,
-    double ElapsedMs, string Detail, Finding[] Findings);
+    double ElapsedMs, string Detail, Finding[] Findings)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImageMeasurement[]? Measurements { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CodeObservation[]? Codes { get; init; }
+}
 
 internal sealed record InspectionRecord(Guid RequestId, string Serial, string Lot, DateTimeOffset Timestamp,
     Guid RecipeId, int RecipeVersion, string RecipeHash, string Source, string SourceHash,
-    InspectionStatus Status, double ElapsedMs, string Detail, ToolResult[] Tools);
+    InspectionStatus Status, double ElapsedMs, string Detail, ToolResult[] Tools)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Actor { get; init; }
+    public string? CameraId { get; init; }
+    public Guid? TriggerId { get; init; }
+    public FrameMetadata? Frame { get; init; }
+}
 
 internal sealed record InspectionOutput(InspectionRecord Record, Bitmap? Overlay) : IDisposable
 {

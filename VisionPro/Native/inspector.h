@@ -23,7 +23,7 @@ VP_API int vp_open(const unsigned char* bytes, int length, void** output);
 VP_API int vp_samples(const unsigned char* bytes, int length, int width, int height,
     int stride, int format, void** output);
 VP_API void vp_image_release(void* image);
-VP_API int vp_image_info(const void* image, int* width, int* height, int* depth);
+VP_API int vp_image_info(const void* image, int* width, int* height, int* depth, int* channels, int* stride);
 VP_API int vp_preview(const void* image, unsigned char* output, int length, int stride);
 VP_API int vp_inspect(const void* candidate, const void* reference, const VpOptions* options,
     const VpRect* roi, int render, void** output);

@@ -43,7 +43,7 @@ internal sealed class LoopbackInspectionServer : IAsyncDisposable
         return async (request, path, token) =>
         {
             using var output = await runtime.InspectAsync(snapshot, path, request.Serial, request.Lot,
-                timeout, token, persist: true, render: false).ConfigureAwait(false);
+                timeout, token, persist: true, render: false, actor: "loopback", requestId: request.RequestId).ConfigureAwait(false);
             return new(output.Record.RequestId, output.Record.Status, output.Record.Detail);
         };
     }
@@ -152,7 +152,26 @@ internal sealed class LoopbackInspectionServer : IAsyncDisposable
             }
             using var writeDeadline = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
             writeDeadline.CancelAfter(IoTimeout);
-            try { await InspectionProtocol.WriteAsync(stream, reply, writeDeadline.Token).ConfigureAwait(false); }
+            try
+            {
+                await InspectionProtocol.WriteAsync(stream, reply, writeDeadline.Token).ConfigureAwait(false);
+                if (reply.Error == "InvalidMessage")
+                {
+                    // On Windows, closing with unread oversized input can reset the socket
+                    // before the peer receives the error. Send FIN, then boundedly drain.
+                    client.Client.Shutdown(SocketShutdown.Send);
+                    using var drainDeadline = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                    drainDeadline.CancelAfter(TimeSpan.FromMilliseconds(250));
+                    byte[] discard = new byte[1024];
+                    for (int remaining = InspectionProtocol.MaxMessageBytes; remaining > 0;)
+                    {
+                        int read = await stream.ReadAsync(discard.AsMemory(0, Math.Min(remaining, discard.Length)),
+                            drainDeadline.Token).ConfigureAwait(false);
+                        if (read == 0) break;
+                        remaining -= read;
+                    }
+                }
+            }
             catch (Exception error) when (error is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
             {
                 // The durable result remains available if the peer disconnects before receiving it.
@@ -179,6 +198,7 @@ internal sealed class LoopbackInspectionServer : IAsyncDisposable
                 if (entry is null) return Error(id, "UnknownRequestId");
                 if (entry.Reply is null) return Reply(id, "Busy");
                 if (!_journal.Acknowledge(id)) throw new InvalidDataException("ACK 持久化失敗。");
+                AppLog.For("Communication", "TCP", "RESULT_ACK").ForContext("RequestId", id).Information("結果已確認");
                 return entry.Reply with { Acknowledged = true };
             }
             if (request.Command != "Inspect" || string.IsNullOrWhiteSpace(request.Serial) ||
@@ -201,6 +221,7 @@ internal sealed class LoopbackInspectionServer : IAsyncDisposable
                     return state == RuntimeState.Faulted ? Error(id, "RuntimeFault") : Reply(id, "Busy");
                 if (_stop.IsCancellationRequested) return Error(id, "Stopping");
                 _journal.Claim(id, canonical);
+                AppLog.For("Communication", "TCP", "TRIGGER").ForContext("RequestId", id).Information("接受離線檢測請求");
                 InspectionProtocolReply terminal;
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
                 deadline.CancelAfter(_inspectionTimeout);
@@ -231,6 +252,8 @@ internal sealed class LoopbackInspectionServer : IAsyncDisposable
                         InspectionProtocol.LimitDetail(error.Message));
                 }
                 _journal.Complete(id, terminal);
+                AppLog.For("Communication", "TCP", "RESULT").ForContext("RequestId", id)
+                    .Information("檢測回覆 {State} {Status} {Error}", terminal.State, terminal.Result?.Status, terminal.Error);
                 return terminal;
             }
             finally { Volatile.Write(ref _busy, 0); }
@@ -238,6 +261,7 @@ internal sealed class LoopbackInspectionServer : IAsyncDisposable
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             Volatile.Write(ref _faulted, 1);
+            AppLog.For("Alarm", "TCP", "JOURNAL_FAULT").ForContext("RequestId", id).Error(error, "通訊日誌故障，停止接受請求");
             return Error(id, "JournalFault: " + InspectionProtocol.LimitDetail(error.Message));
         }
     }
@@ -275,7 +299,7 @@ internal sealed class LoopbackInspectionServer : IAsyncDisposable
             (stem.Length == 4 && (stem.StartsWith("COM", StringComparison.Ordinal) ||
                 stem.StartsWith("LPT", StringComparison.Ordinal)) && "123456789¹²³".Contains(stem[3])))
             throw new InvalidDataException("InvalidSourceFilename");
-        if (Path.GetExtension(filename).ToLowerInvariant() is not (".png" or ".bmp" or ".jpg" or ".jpeg" or ".tif" or ".tiff"))
+        if (Path.GetExtension(filename).ToLowerInvariant() is not (".png" or ".bmp" or ".jpg" or ".jpeg" or ".pgm" or ".ppm"))
             throw new InvalidDataException("UnsupportedSourceExtension");
         CheckDirectory(_sourceDirectory);
         string path = Path.Combine(_sourceDirectory, filename);
@@ -307,17 +331,7 @@ internal sealed class LoopbackInspectionServer : IAsyncDisposable
     private static string PrepareJournalPath(string path)
     {
         string full = LocalPath(path);
-        CheckDirectory(Path.GetDirectoryName(full)!, create: true);
-        foreach (string suffix in new[] { "", ".lock", "-journal", "-wal", "-shm" })
-        {
-            try
-            {
-                var attributes = File.GetAttributes(full + suffix);
-                if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
-                    throw new InvalidDataException("請求紀錄檔不得使用重新解析點或裝置。");
-            }
-            catch (FileNotFoundException) { }
-        }
+        CheckDirectory(full, create: true);
         return full;
     }
 

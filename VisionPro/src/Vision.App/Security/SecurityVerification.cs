@@ -1,8 +1,8 @@
-using Microsoft.Data.Sqlite;
+using System.Xml.Linq;
 
 namespace VisionPro.Security;
 
-/// <summary>真實 SQLite 隔離驗證，不接觸產品資料庫。</summary>
+/// <summary>真實 XML/CSV 隔離驗證，不接觸產品資料。</summary>
 internal static class SecurityVerification
 {
     internal static int Run()
@@ -11,7 +11,7 @@ internal static class SecurityVerification
         Directory.CreateDirectory(root);
         try
         {
-            string path = Path.Combine(root, "security.sqlite");
+            string path = Path.Combine(root, "security.xml");
             var clock = new TestClock();
             var store = new SecurityStore(path, TimeSpan.FromMinutes(2), clock);
             const string password = "test-only-A123456!";
@@ -45,15 +45,11 @@ internal static class SecurityVerification
             store.Audit(admin, "publish-recipe", "fixture", "success");
 
             // Each account has an independent random salt and a 32-byte derived hash.
-            using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
-            db.Open();
-            using var cmd = db.CreateCommand();
-            cmd.CommandText = "SELECT count(DISTINCT hex(salt)),count(DISTINCT hex(password_hash)),min(length(password_hash)) FROM security_users";
-            using (var reader = cmd.ExecuteReader())
-            {
-                Check(reader.Read() && reader.GetInt32(0) == 4 && reader.GetInt32(1) == 4 &&
-                    reader.GetInt32(2) == 32, "salt and hash uniqueness");
-            }
+            var users = XDocument.Load(path).Root!.Element("users")!.Elements("user").ToArray();
+            Check(users.Length == 4 && users.Select(u => (string)u.Attribute("salt")!).Distinct().Count() == 4 &&
+                users.Select(u => (string)u.Attribute("hash")!).Distinct().Count() == 4 &&
+                users.All(u => Convert.FromBase64String((string)u.Attribute("hash")!).Length == 32),
+                "salt and hash uniqueness");
 
             for (int i = 0; i < 5; i++) Check(store.Login("viewer", "incorrect") is null, "wrong password");
             var reopened = new SecurityStore(path, TimeSpan.FromMinutes(2), clock);
@@ -91,28 +87,49 @@ internal static class SecurityVerification
             clock.Advance(TimeSpan.FromSeconds(31));
             Check(!reopened.IsAuthorized(second, SecurityPermission.View), "polling does not renew");
 
-            cmd.CommandText = "SELECT count(*) FROM security_audit WHERE action='publish-recipe' AND actor='admin' AND target='fixture' AND outcome='success'";
-            Check(Convert.ToInt64(cmd.ExecuteScalar()) == 1, "durable operation audit");
-            cmd.CommandText = "SELECT count(*) FROM security_audit WHERE outcome='denied'";
-            Check(Convert.ToInt64(cmd.ExecuteScalar()) >= 10, "durable denied audit");
-            cmd.CommandText = "SELECT count(*) FROM security_audit WHERE instr(actor||action||target||outcome,$secret)>0";
-            cmd.Parameters.AddWithValue("$secret", password);
-            Check(Convert.ToInt64(cmd.ExecuteScalar()) == 0, "no password in audit");
-            cmd.Parameters.Clear();
+            var entries = XDocument.Load(path).Root!.Element("audit")!.Elements("entry").ToArray();
+            Check(entries.Count(e => (string?)e.Attribute("action") == "publish-recipe" &&
+                (string?)e.Attribute("actor") == "admin" && (string?)e.Attribute("target") == "fixture" &&
+                (string?)e.Attribute("outcome") == "success") == 1, "durable operation audit");
+            Check(entries.Count(e => (string?)e.Attribute("outcome") == "denied") >= 10, "durable denied audit");
+            Check(!File.ReadAllText(path).Contains(password, StringComparison.Ordinal), "no password in XML");
 
-            // An audit write failure must roll back the accompanying privileged account change.
             second = reopened.Login("admin2", password)!;
-            cmd.CommandText = "CREATE TRIGGER reject_audit BEFORE INSERT ON security_audit BEGIN SELECT RAISE(ABORT,'fixture failure'); END";
-            cmd.ExecuteNonQuery();
-            Throws<SqliteException>(() => reopened.CreateUser(second, "rollback", password, SecurityRole.Operator));
-            cmd.CommandText = "SELECT count(*) FROM security_users WHERE username='rollback'";
-            Check(Convert.ToInt64(cmd.ExecuteScalar()) == 0, "audit failure rolls back user creation");
-            cmd.CommandText = "DROP TRIGGER reject_audit";
-            cmd.ExecuteNonQuery();
-            cmd.CommandText = "DROP TABLE security_users";
-            cmd.ExecuteNonQuery();
-            Check(!reopened.IsAuthorized(second, SecurityPermission.View), "database failure denies authorization");
-            Console.WriteLine("PASS SecurityVerification: isolated SQLite, setup, roles, lockout, expiration, revocation, audit atomicity");
+            string csv = reopened.ExportAuditCsv(second);
+            Check(File.ReadAllText(csv).Contains("\"publish-recipe\",\"fixture\",\"success\"", StringComparison.Ordinal),
+                "CSV audit export");
+            reopened.Audit(second, "test", "=1+1,\"quoted\"", "success");
+            Check(File.ReadAllText(reopened.ExportAuditCsv(second)).Contains("\"'=1+1,\"\"quoted\"\"\"", StringComparison.Ordinal),
+                "CSV quoting and formula protection");
+
+            // Keep the destination open without FileShare.Delete to force the atomic replacement to fail.
+            using (var blocked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                Throws<IOException>(() => reopened.CreateUser(second, "rollback", password, SecurityRole.Operator));
+            Check(!reopened.ListUsers(second).Any(u => u.Username == "rollback"),
+                "atomic replacement failure rolls back user creation and audit");
+            Check(!XDocument.Load(path).Root!.Element("audit")!.Elements("entry")
+                .Any(e => (string?)e.Attribute("target") == "rollback"), "failed replacement has no audit");
+
+            // Competing stores must serialize the entire read/modify/write operation.
+            var competing = new SecurityStore(path, TimeSpan.FromMinutes(2), clock);
+            var competingAdmin = competing.Login("admin2", password)!;
+            Parallel.Invoke(
+                () => reopened.CreateUser(second, "parallel1", password, SecurityRole.Operator),
+                () => competing.CreateUser(competingAdmin, "parallel2", password, SecurityRole.Viewer));
+            Check(reopened.ListUsers(second).Count(u => u.Username.StartsWith("parallel", StringComparison.Ordinal)) == 2,
+                "concurrent stores retain both writes");
+            var concurrentEntries = XDocument.Load(path).Root!.Element("audit")!.Elements("entry");
+            Check(concurrentEntries.Count(e => ((string?)e.Attribute("target"))?.StartsWith("parallel",
+                StringComparison.Ordinal) == true) == 2, "concurrent audit retains both writes");
+
+            // A malformed or missing store must not authorize or reopen as a first run.
+            File.WriteAllText(path, "<security version=\"1\" initialized=\"true\"><users/></security>");
+            Check(!reopened.IsAuthorized(second, SecurityPermission.View), "corrupt XML denies authorization");
+            Throws<InvalidDataException>(() => new SecurityStore(path));
+            File.Delete(path);
+            Check(!competing.IsAuthorized(competingAdmin, SecurityPermission.View), "missing XML denies authorization");
+            Throws<InvalidDataException>(() => new SecurityStore(path));
+            Console.WriteLine("PASS SecurityVerification: XML/CSV, setup, roles, lockout, expiration, revocation, concurrent writes, audit atomicity, fail-closed");
             return 0;
         }
         finally { Directory.Delete(root, recursive: true); }

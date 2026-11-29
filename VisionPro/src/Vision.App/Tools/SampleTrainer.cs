@@ -8,7 +8,7 @@ internal static class SampleTrainer
     internal const int MaxPerLabel = 200;
     private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".png", ".bmp", ".jpg", ".jpeg", ".tif", ".tiff"
+        ".png", ".bmp", ".jpg", ".jpeg", ".pgm", ".ppm"
     };
 
     internal sealed record Sample(string Path, string Hash, bool IsGood);
@@ -129,6 +129,8 @@ internal static class SampleTrainer
         int[] thresholds, CancellationToken token, IProgress<string>? progress)
     {
         ArgumentNullException.ThrowIfNull(golden);
+        if (template.Kind is not (ToolKind.Bright or ToolKind.Dark or ToolKind.GoldenDifference))
+            throw new ArgumentException("參數建議僅適用於亮區、暗區及基準差異工具。");
         token.ThrowIfCancellationRequested();
         using var reference = NativeInspector.Open(golden);
         var counters = thresholds.Select(x => new Counter(x)).ToArray();

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="_enabled.Text" xml:space="preserve"><value>啟用</value></data>
+  <data name="_wholeImage.Text" xml:space="preserve"><value>整張影像</value></data>
+  <data name="_measurePair.Text" xml:space="preserve"><value>量測兩邊緣間距（否：單一邊緣位置）</value></data>
+  <data name="_nameLabel.Text" xml:space="preserve"><value>工具名稱</value></data>
+  <data name="_kindLabel.Text" xml:space="preserve"><value>類型</value></data>
+  <data name="_enabledLabel.Text" xml:space="preserve"><value>狀態</value></data>
+  <data name="_alignmentLabel.Text" xml:space="preserve"><value>定位方式</value></data>
+  <data name="_thresholdLabel.Text" xml:space="preserve"><value>亮度／差異門檻 (8/16-bit)</value></data>
+  <data name="_minAreaLabel.Text" xml:space="preserve"><value>最小有效面積 (px²)</value></data>
+  <data name="_minCountLabel.Text" xml:space="preserve"><value>最少物件數</value></data>
+  <data name="_maxCountLabel.Text" xml:space="preserve"><value>最多物件數（-1 不限）</value></data>
+  <data name="_maxAreaLabel.Text" xml:space="preserve"><value>最大面積（-1 不限）</value></data>
+  <data name="_morphologyLabel.Text" xml:space="preserve"><value>雜點／孔洞處理</value></data>
+  <data name="_kernelLabel.Text" xml:space="preserve"><value>處理尺寸 (px)</value></data>
+  <data name="_qualityDepthLabel.Text" xml:space="preserve"><value>品質影像位元深度</value></data>
+  <data name="_minMeanLabel.Text" xml:space="preserve"><value>最低平均亮度 (DN)</value></data>
+  <data name="_maxMeanLabel.Text" xml:space="preserve"><value>最高平均亮度 (DN)</value></data>
+  <data name="_minContrastLabel.Text" xml:space="preserve"><value>最低灰階標準差 (DN)</value></data>
+  <data name="_minFocusLabel.Text" xml:space="preserve"><value>最低清晰度 (DN²)</value></data>
+  <data name="_minDecodedLabel.Text" xml:space="preserve"><value>最少已解碼 QR</value></data>
+  <data name="_maxDecodedLabel.Text" xml:space="preserve"><value>最多 QR（-1 不限）</value></data>
+  <data name="_expectedTextLabel.Text" xml:space="preserve"><value>QR 精確文字（空白不限）</value></data>
+  <data name="_referenceXLabel.Text" xml:space="preserve"><value>標準圖模板 X (px)</value></data>
+  <data name="_referenceYLabel.Text" xml:space="preserve"><value>標準圖模板 Y (px)</value></data>
+  <data name="_referenceWidthLabel.Text" xml:space="preserve"><value>模板寬 (px)</value></data>
+  <data name="_referenceHeightLabel.Text" xml:space="preserve"><value>模板高 (px)</value></data>
+  <data name="_matchScoreLabel.Text" xml:space="preserve"><value>最低匹配相似度</value></data>
+  <data name="_peakGapLabel.Text" xml:space="preserve"><value>最低次佳分差</value></data>
+  <data name="_caliperAxisLabel.Text" xml:space="preserve"><value>邊緣掃描方向</value></data>
+  <data name="_edgePolarityLabel.Text" xml:space="preserve"><value>第一邊緣明暗方向</value></data>
+  <data name="_minimumGradientLabel.Text" xml:space="preserve"><value>最低邊緣梯度 (DN/px)</value></data>
+  <data name="_measurePairLabel.Text" xml:space="preserve"><value>量測模式</value></data>
+  <data name="_minimumPxLabel.Text" xml:space="preserve"><value>允收下限 (px)</value></data>
+  <data name="_maximumPxLabel.Text" xml:space="preserve"><value>允收上限 (px)</value></data>
+  <data name="_wholeImageLabel.Text" xml:space="preserve"><value>範圍</value></data>
+  <data name="_xLabel.Text" xml:space="preserve"><value>ROI X</value></data>
+  <data name="_yLabel.Text" xml:space="preserve"><value>ROI Y</value></data>
+  <data name="_widthLabel.Text" xml:space="preserve"><value>ROI 寬</value></data>
+  <data name="_heightLabel.Text" xml:space="preserve"><value>ROI 高</value></data>
+  <data name="_ok.Text" xml:space="preserve"><value>確定</value></data>
+  <data name="_cancel.Text" xml:space="preserve"><value>取消</value></data>
+  <data name="$this.Text" xml:space="preserve"><value>檢測工具設定</value></data>
+</root>

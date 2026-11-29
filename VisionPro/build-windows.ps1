@@ -1,19 +1,26 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$OpenCvBuild,
     [string]$OutputRoot = (Join-Path $PSScriptRoot 'dist'),
     [ValidateRange(1,32)][int]$Jobs = 6,
-    [ValidateRange(1,1000000)][int]$Cycles = 10000
+    [ValidateRange(1,1000000)][int]$Cycles = 10000,
+    [ValidateSet('Build','Publish')][string]$Mode = 'Publish'
 )
 
 $ErrorActionPreference = 'Stop'
 $env:VSLANG = '1033'
 $root = $PSScriptRoot
+. (Join-Path $root 'scripts/common.ps1')
 $repo = (Resolve-Path (Join-Path $root '..')).Path
 $lock = Get-Content -LiteralPath (Join-Path $root 'build-lock.json') -Raw | ConvertFrom-Json
 function Run([string]$program, [string[]]$arguments) {
-    & $program @arguments | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw "$program failed ($LASTEXITCODE)" }
+    $command = Get-Command $program -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    Write-Host "RUN $program $($arguments -join ' ')"
+    $ErrorActionPreference = 'Continue'
+    $PSNativeCommandUseErrorActionPreference = $false
+    & $command.Source @arguments 2>&1 | ForEach-Object { Write-Host $_ }
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) { throw "$program failed ($exitCode)" }
 }
 function Assert-Equal($actual, $expected, [string]$name) {
     if ($actual -ne $expected) { throw "$name mismatch: '$actual' expected '$expected'" }
@@ -23,9 +30,13 @@ function Cache-Value([string]$path, [string]$key) {
     if (-not $line) { throw "CMake cache missing $key" }
     return ($line -split '=',2)[1]
 }
+$stage = New-VisionEvidenceDirectory $OutputRoot ($Mode.ToLowerInvariant())
+$statusFile = Join-Path $stage 'build-status.txt'
+'IN_PROGRESS - DEVELOPMENT ONLY' | Set-Content -LiteralPath $statusFile -Encoding utf8
+Start-Transcript -Path (Join-Path $stage 'build.log') -ErrorAction Stop | Out-Null
 Push-Location $root
 try {
-    $sourcePaths = @('CMakeLists.txt','cmake','modules','3rdparty','include','hal','platforms','apps/vision-workbench-csharp/native/bridge_support.h')
+    $sourcePaths = @('CMakeLists.txt','cmake','modules','3rdparty','include','hal','platforms','apps/vision-workbench-csharp/native/bridge_support.h','apps/vision-workbench-csharp/native/calibration_bridge.cpp')
     & git -C $repo diff --quiet $lock.openCvCommit -- @sourcePaths
     if ($LASTEXITCODE -ne 0) { throw "OpenCV source differs from pinned commit $($lock.openCvCommit)." }
     $untracked = & git -C $repo ls-files --others --exclude-standard -- @sourcePaths
@@ -44,6 +55,21 @@ try {
     $build = Join-Path $root '.build'
     if (-not $OpenCvBuild) {
         $OpenCvBuild = Join-Path $build 'opencv'
+        $existingNativeCache = Join-Path $build 'native/CMakeCache.txt'
+        if (-not (Test-Path -LiteralPath (Join-Path $OpenCvBuild 'CMakeCache.txt')) -and
+            (Test-Path -LiteralPath $existingNativeCache -PathType Leaf)) {
+            $cachedOpenCv = Cache-Value $existingNativeCache 'OpenCV_DIR'
+            if ($cachedOpenCv -and $cachedOpenCv -notmatch '-NOTFOUND$') { $OpenCvBuild = $cachedOpenCv }
+        }
+    }
+    $OpenCvBuild = [IO.Path]::GetFullPath($OpenCvBuild)
+    if (-not (Test-Path -LiteralPath (Join-Path $OpenCvBuild 'CMakeCache.txt') -PathType Leaf)) {
+        if ($PSBoundParameters.ContainsKey('OpenCvBuild') -and $PSBoundParameters['OpenCvBuild']) {
+            throw "Specified OpenCV cache is missing: $OpenCvBuild/CMakeCache.txt"
+        }
+        if ($OpenCvBuild -ne (Join-Path $build 'opencv') -or (Test-Path -LiteralPath $OpenCvBuild)) {
+            throw "Existing OpenCV cache is missing or incomplete: $OpenCvBuild. No cache was reconfigured."
+        }
         $args = @('-S',$repo,'-B',$OpenCvBuild,'-DCMAKE_ASM_COMPILER=cl.exe',
             '-DCMAKE_CXX_FLAGS_RELEASE=/O1 /Ob1 /DNDEBUG',
             '-DBUILD_LIST=core,imgproc,imgcodecs,objdetect,calib,video',
@@ -65,7 +91,10 @@ try {
     Assert-Equal (Cache-Value $cache 'CMAKE_GENERATOR') 'Ninja' 'OpenCV generator'
     Assert-Equal (Cache-Value $cache 'BUILD_SHARED_LIBS') 'OFF' 'OpenCV link mode'
     Assert-Equal (Cache-Value $cache 'BUILD_WITH_STATIC_CRT') 'ON' 'OpenCV CRT'
-    Assert-Equal (Cache-Value $cache 'BUILD_LIST') 'core,imgproc,imgcodecs,objdetect,calib,video' 'OpenCV modules'
+    $actualModules = Cache-Value $cache 'BUILD_LIST'
+    if ($actualModules -ne 'core,imgproc,imgcodecs,objdetect,calib,video') {
+        throw "OpenCV cache '$cache' BUILD_LIST='$actualModules'; expected 'core,imgproc,imgcodecs,objdetect,calib,video'. Existing cache was not reconfigured; use an independently prepared pinned cache."
+    }
     Assert-Equal (Cache-Value $cache 'CMAKE_CXX_FLAGS_RELEASE') '/O1 /Ob1 /DNDEBUG' 'OpenCV compiler flags'
     foreach ($key in @('WITH_IPP','WITH_ITT','WITH_OPENCL','WITH_FFMPEG','WITH_MSMF','WITH_DSHOW','WITH_WIN32UI','WITH_OPENEXR','WITH_TIFF','WITH_WEBP','WITH_JASPER','WITH_OPENJPEG','WITH_AVIF','WITH_GDAL','WITH_LAPACK','WITH_FREETYPE','WITH_HARFBUZZ')) {
         Assert-Equal (Cache-Value $cache $key) 'OFF' $key
@@ -77,24 +106,57 @@ try {
     $compiler = [regex]::Match((Get-Content $compilerConfig.FullName -Raw),'set\(CMAKE_CXX_COMPILER_VERSION "([^"]+)"\)').Groups[1].Value
     Assert-Equal $compiler $lock.msvcCompiler 'MSVC compiler'
     Run cmake @('--build',$nativeBuild,'--parallel',"$Jobs")
-    Run ctest @('--test-dir',$nativeBuild,'--output-on-failure')
-    $bridge = Join-Path $nativeBuild 'WorkbenchVision.dll'
+    Run ctest @('--test-dir',$nativeBuild,'--output-on-failure','--no-tests=error',
+        '--output-log',(Join-Path $stage 'ctest.log'),'--output-junit',(Join-Path $stage 'ctest.xml'))
+    $bridge = Join-Path $nativeBuild 'VisionPro.Native.dll'
     $project = Join-Path $root 'src/Vision.App/Vision.App.csproj'
-    $stage = Join-Path ([IO.Path]::GetFullPath($OutputRoot)) (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
+    $solution = Join-Path $root 'VisionPro.sln'
+    $issuer = Join-Path $root 'tools/LicenseIssuer/LicenseIssuer.csproj'
+    Run dotnet @('restore',$project,'-r','win-x64','--locked-mode','-p:SelfContained=false',
+        '-p:WarningsAsErrors=NU1903%3BNU1904','--nologo')
+    Run dotnet @('restore',$issuer,'--nologo')
+    Run dotnet @('build',$solution,'-c','Release','--no-restore',"-p:NativeBridgePath=$bridge",
+        '-p:WarningsAsErrors=NU1903%3BNU1904','--nologo')
+    if ($Mode -eq 'Build') {
+        $exe = Get-VisionExecutable $root ''
+        $fixtures = Get-VisionFixtures $root $exe $nativeBuild
+        $null = Invoke-VisionVerification -ExePath $exe -Report (Join-Path $stage 'verification.txt') -Kind Test -Cycles $Cycles -Fixtures $fixtures
+        'PASS - DEVELOPMENT BUILD; OFFLINE VERIFICATION ONLY; NOT A COMMERCIAL RELEASE' | Set-Content -LiteralPath $statusFile -Encoding utf8
+        Write-Output $stage
+        return
+    }
     $publish = Join-Path $stage 'VisionPro'
     New-Item -ItemType Directory -Path $publish | Out-Null
-    Run dotnet @('restore',$project,'-r','win-x64','--locked-mode','-p:SelfContained=true',"-p:RuntimeFrameworkVersion=$($lock.runtime)",'--nologo')
+    Run dotnet @('restore',$project,'-r','win-x64','--locked-mode','-p:SelfContained=true',"-p:RuntimeFrameworkVersion=$($lock.runtime)",
+        '-p:WarningsAsErrors=NU1903%3BNU1904','--nologo')
     # 將已知高危漏洞視為建置錯誤，不靜默抑制 NuGet audit。
     Run dotnet @('publish',$project,'-c','Release','-r','win-x64','--self-contained','true','--no-restore',
         '-o',$publish,"-p:RuntimeFrameworkVersion=$($lock.runtime)","-p:NativeBridgePath=$bridge",
         '-p:WarningsAsErrors=NU1903%3BNU1904','--nologo')
+    $examples = Join-Path $publish 'examples'
+    New-Item -ItemType Directory -Path $examples | Out-Null
+    foreach ($fixture in @('quality_codes_fixture.png','quality_codes_undecoded.png')) {
+        Copy-Item -LiteralPath (Join-Path $nativeBuild $fixture) -Destination $examples
+    }
     $report = Join-Path $stage 'verification.txt'
-    $process = Start-Process -FilePath (Join-Path $publish 'VisionPro.exe') -ArgumentList @('--self-test',('"{0}"' -f $report),"$Cycles") -WindowStyle Hidden -Wait -PassThru
-    if (Test-Path $report) { Get-Content $report | Out-Host }
-    if ($process.ExitCode -ne 0 -or -not (Test-Path $report)) { throw "Verification failed ($($process.ExitCode))." }
+    $exe = Get-VisionExecutable $root (Join-Path $publish 'VisionPro.exe')
+    $fixtures = Get-VisionFixtures $root $exe $examples
+    $null = Invoke-VisionVerification -ExePath $exe -Report $report -Kind Benchmark -Cycles $Cycles -Fixtures $fixtures
     Copy-Item (Join-Path $root 'README.md') $publish
     Copy-Item (Join-Path $root 'build-lock.json') $publish
-    Copy-Item (Join-Path $root 'recipe-schema.json') $publish
+    Copy-Item (Join-Path $root 'recipe-schema.xsd') $publish
+    if (Test-Path -LiteralPath (Join-Path $root 'docs') -PathType Container) {
+        Copy-Item -LiteralPath (Join-Path $root 'docs') -Destination $publish -Recurse
+    }
+    @(
+        'VisionPro - DEVELOPMENT BUILD / UNSIGNED'
+        'Verified locally: pinned native build, CTest, Release solution, self-contained offline AOI verification.'
+        "Offline verification cycles: $Cycles"
+        'NOT_RUN: Visual Studio Designer, clean Windows installation, physical equipment, customer acceptance, 8h/24h soak.'
+        'Not approved for commercial release. No installer or digital signature is included.'
+    ) | Set-Content -LiteralPath (Join-Path $publish 'RELEASE-NOTES.txt') -Encoding utf8
+    Copy-Item -LiteralPath $report -Destination (Join-Path $publish 'verification.txt')
+    Copy-Item -LiteralPath (Join-Path $stage 'ctest.xml') -Destination (Join-Path $publish 'ctest.xml')
     $licenses = Join-Path $publish 'licenses'
     New-Item -ItemType Directory $licenses | Out-Null
     $notices = @{ 'OpenCV.txt'='LICENSE'; 'libjpeg-turbo.md'='3rdparty\libjpeg-turbo\LICENSE.md'; 'libpng.txt'='3rdparty\libpng\LICENSE'; 'zlib.txt'='3rdparty\zlib\README' }
@@ -104,12 +166,16 @@ try {
     $lockFile = Join-Path $root 'src/Vision.App/packages.lock.json'
     Copy-Item $lockFile $publish
     $packages = (Get-Content $lockFile -Raw | ConvertFrom-Json).dependencies.'net10.0-windows7.0'
-    $packageFolder = ((& dotnet nuget locals global-packages --list) -replace '^.*?:\s*','').Trim()
+    $packageFolder = ((& dotnet nuget locals global-packages --list) -replace '^global-packages:\s*','').Trim()
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $packageFolder -PathType Container)) {
+        throw 'NuGet global packages directory could not be determined.'
+    }
     # Include package license text when embedded. NuGet license expressions are recorded separately.
     $components = @(foreach ($p in $packages.PSObject.Properties) {
         $folder = Join-Path (Join-Path $packageFolder $p.Name.ToLowerInvariant()) $p.Value.resolved
         $nuspec = Get-ChildItem $folder -Filter '*.nuspec' | Select-Object -First 1
-        [xml]$meta = Get-Content $nuspec.FullName
+        if (-not $nuspec) { throw "Missing NuGet package metadata: $($p.Name)" }
+        [xml]$meta = Get-Content -LiteralPath $nuspec.FullName
         $license = [string]$meta.package.metadata.license.'#text'
         Get-ChildItem $folder -File | Where-Object { $_.Name -match '^(license|notice|thirdparty)' } | ForEach-Object {
             Copy-Item $_.FullName (Join-Path $licenses ($p.Name + '-' + $_.Name))
@@ -125,13 +191,26 @@ try {
     )
     [ordered]@{ bomFormat='CycloneDX'; specVersion='1.5'; version=1; components=$components } |
         ConvertTo-Json -Depth 10 | Set-Content (Join-Path $publish 'bom.json') -Encoding utf8
-    [ordered]@{ openCvCommit=$lock.openCvCommit; abi=1; sdk=$lock.dotnetSdk; runtime=$lock.runtime;
-        compiler=$compiler; cycles=$Cycles;
-        files=@(Get-ChildItem $publish -File | ForEach-Object {
-            @{ name=$_.Name; sha256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash }
+    [ordered]@{ releaseStatus='DEVELOPMENT_ONLY'; openCvCommit=$lock.openCvCommit; abi=$lock.nativeAbi; sdk=$lock.dotnetSdk; runtime=$lock.runtime;
+        compiler=$compiler; cycles=$Cycles; applicationVersion=(Get-Item -LiteralPath $exe).VersionInfo.ProductVersion;
+        files=@(Get-ChildItem $publish -File -Recurse | ForEach-Object {
+            @{ name=$_.FullName.Substring($publish.Length + 1).Replace('\','/'); sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
         }) } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $publish 'build-manifest.json') -Encoding utf8
-    $zip = Join-Path $stage 'VisionPro-Windows-x64.zip'
-    [IO.Compression.ZipFile]::CreateFromDirectory($publish,$zip)
+    $zip = Join-Path $stage 'VisionPro-DEVELOPMENT-Windows-x64.zip'
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::CreateFromDirectory($publish,($zip + '.tmp'))
+    $hash = (Get-FileHash -LiteralPath ($zip + '.tmp') -Algorithm SHA256).Hash
+    "$hash *$([IO.Path]::GetFileName($zip))" | Set-Content -LiteralPath ($zip + '.sha256') -Encoding ascii
+    Move-Item -LiteralPath ($zip + '.tmp') -Destination $zip
+    Copy-Item -LiteralPath (Join-Path $publish 'bom.json') -Destination (Join-Path $stage 'bom.json')
+    'PASS - DEVELOPMENT PACKAGE; OFFLINE VERIFICATION ONLY; NOT A COMMERCIAL RELEASE' | Set-Content -LiteralPath $statusFile -Encoding utf8
     Write-Output $zip
 }
-finally { Pop-Location }
+catch {
+    "FAIL - DEVELOPMENT ONLY: $($_.Exception.Message)" | Set-Content -LiteralPath $statusFile -Encoding utf8
+    throw
+}
+finally {
+    Pop-Location
+    Stop-Transcript | Out-Null
+}

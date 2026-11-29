@@ -1,11 +1,10 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
-using Microsoft.Data.Sqlite;
 
 namespace VisionPro;
 
-/// <summary>Real localhost sockets and SQLite, with a deterministic test-only inspection callback.</summary>
+/// <summary>實際本機 TCP 與 XML 持久化請求日誌，使用可預測的測試回呼。</summary>
 internal static class CommunicationVerification
 {
     internal static async Task RunAsync(string root)
@@ -15,7 +14,7 @@ internal static class CommunicationVerification
         Directory.CreateDirectory(sources);
         foreach (string file in new[] { "good.png", "bad.png", "slow.png", "timeout.png", "disconnect.png" })
             File.WriteAllText(Path.Combine(sources, file), file);
-        string journal = Path.Combine(directory, "requests.sqlite");
+        string journal = Path.Combine(directory, "Requests");
         Guid recipeId = Guid.NewGuid();
         int executions = 0;
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -119,8 +118,9 @@ internal static class CommunicationVerification
 
             foreach (string file in new[] { "../good.png", "..\\good.png", "C:\\good.png", "good.png:stream", "NUL.png", "missing.png" })
                 Require((await Send(Request(file)).ConfigureAwait(false)).State == "Error", "unsafe/missing source accepted: " + file);
-            Require((await Send(Request("good.png") with { RecipeVersion = 2 }).ConfigureAwait(false)).Error == "SelectedRecipeMismatch",
-                "wrong recipe accepted");
+            var wrongRecipe = await Send(Request("good.png") with { RecipeVersion = 2 }).ConfigureAwait(false);
+            Require(wrongRecipe is { State: "Error", Error: "SelectedRecipeMismatch", Result: null },
+                $"wrong recipe reply: {wrongRecipe.State}/{wrongRecipe.Error}");
             Require((await Send(request with { Version = 2 }).ConfigureAwait(false)).Error == "UnsupportedVersion", "version accepted");
             Require(executions == 5, "invalid requests executed");
 
@@ -131,6 +131,7 @@ internal static class CommunicationVerification
                 await socket.ConnectAsync(IPAddress.Loopback, server.Port, total.Token).ConfigureAwait(false);
                 using var stream = socket.GetStream();
                 await stream.WriteAsync(Encoding.UTF8.GetBytes(malformed), total.Token).ConfigureAwait(false);
+                socket.Client.Shutdown(SocketShutdown.Send);
                 var error = await InspectionProtocol.ReadAsync<InspectionProtocolReply>(stream, total.Token).ConfigureAwait(false);
                 Require(error is { State: "Error", Error: "InvalidMessage" }, "malformed input accepted");
             }
@@ -154,13 +155,56 @@ internal static class CommunicationVerification
             Require(interruptedReply.State == "Error" && interruptedReply.Error!.StartsWith("Interrupted", StringComparison.Ordinal),
                 "pending crash claim reexecuted");
             Require(await Send(interrupted).ConfigureAwait(false) == interruptedReply && executions == 5, "crash replay executed");
-            using var database = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = journal, Pooling = false }.ToString());
-            database.Open();
-            using var check = database.CreateCommand();
-            check.CommandText = "SELECT acknowledged FROM protocol_requests WHERE id=$id";
-            check.Parameters.AddWithValue("$id", request.RequestId.ToString("N"));
-            Require(Convert.ToInt32(check.ExecuteScalar()) == 1, "ACK not persisted");
         }
+        using (var persisted = new InspectionRequestJournal(journal))
+        {
+            Require(persisted.Find(request.RequestId) is { Acknowledged: true }, "ACK not persisted");
+            Require(persisted.Find(interrupted.RequestId)?.Reply is { State: "Error" }, "interruption not persisted");
+        }
+        string corrupted = Path.Combine(journal, request.RequestId.ToString("N") + ".xml");
+        File.WriteAllText(corrupted, "<Journal version=\"1\" sha256=\"invalid\">YWJj</Journal>");
+        try
+        {
+            using var invalid = new InspectionRequestJournal(journal);
+            throw new InvalidOperationException("Corrupted journal accepted");
+        }
+        catch (InvalidDataException) { }
+        if (OperatingSystem.IsWindows()) await VerifyJournalLocksAsync(directory).ConfigureAwait(false);
+    }
+
+    private static async Task VerifyJournalLocksAsync(string root)
+    {
+        string directory = Path.Combine(root, "locked-journal");
+        Guid temporaryId = Guid.NewGuid(), permanentId = Guid.NewGuid();
+        var reply = new InspectionProtocolReply(1, temporaryId, "Done", new(temporaryId, InspectionStatus.OK, "lock test"), null, false);
+        string EntryPath(Guid id) => Path.Combine(directory, id.ToString("N") + ".xml");
+        using (var journal = new InspectionRequestJournal(directory))
+        {
+            journal.Claim(temporaryId, "temporary-lock");
+            using (var held = new FileStream(EntryPath(temporaryId), FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                var release = Task.Run(async () => { await Task.Delay(300).ConfigureAwait(false); held.Dispose(); });
+                try { journal.Complete(temporaryId, reply); }
+                finally { await release.ConfigureAwait(false); }
+            }
+            Require(journal.Find(temporaryId)?.Reply == reply && journal.Acknowledge(temporaryId),
+                "temporary sharing lock did not recover");
+            journal.Claim(permanentId, "persistent-lock");
+            using (var held = new FileStream(EntryPath(permanentId), FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                bool blocked = false;
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                try { journal.Complete(permanentId, reply with { RequestId = permanentId, Result = new(permanentId, InspectionStatus.OK, "blocked") }); }
+                catch (Exception error) when (AtomicFileMutation.IsTransientWindowsLock(error)) { blocked = true; }
+                Require(blocked && clock.Elapsed < TimeSpan.FromSeconds(8) && journal.Find(permanentId)?.Reply is null,
+                    "persistent sharing lock must fail closed and preserve the claim");
+            }
+        }
+        using var recovered = new InspectionRequestJournal(directory);
+        Require(recovered.Find(temporaryId) is { Acknowledged: true, Reply: not null } &&
+            recovered.Find(permanentId)?.Reply is { State: "Error", Result: null } failed &&
+            failed.Error!.StartsWith("Interrupted", StringComparison.Ordinal), "journal lock recovery replay mismatch");
+        Require(Directory.EnumerateFiles(directory, "*.interrupted").Any(), "failed terminal evidence was not retained");
     }
 
     private static void Require(bool condition, string detail)

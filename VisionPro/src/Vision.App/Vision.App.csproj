@@ -13,13 +13,24 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
-    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
+    <PackageReference Include="Serilog" Version="4.4.0" />
+    <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
+    <PackageReference Include="Serilog.Sinks.Async" Version="2.1.0" />
+    <Content Include="../../recipe-schema.xsd" Link="recipe-schema.xsd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup Condition="'$(NativeBridgePath)' != ''">
-    <Content Include="$(NativeBridgePath)" Link="WorkbenchVision.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(NativeBridgePath)" Link="VisionPro.Native.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(VisionProIssuerPublicKey)' != ''">
+    <DefineConstants>$(DefineConstants);VISIONPRO_LICENSED</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(VisionProIssuerPublicKey)' != ''">
+    <EmbeddedResource Include="$(VisionProIssuerPublicKey)" LogicalName="VisionPro.IssuerPublicKey.der" />
+  </ItemGroup>
+  <Target Name="ValidateIssuerPublicKey" BeforeTargets="PrepareForBuild" Condition="'$(VisionProIssuerPublicKey)' != '' And !Exists('$(VisionProIssuerPublicKey)')">
+    <Error Text="Issuer public key not found: $(VisionProIssuerPublicKey)" />
+  </Target>
   <Target Name="ValidateNativeBridgePath" BeforeTargets="PrepareForBuild" Condition="'$(NativeBridgePath)' != '' And !Exists('$(NativeBridgePath)')">
-    <Error Text="WorkbenchVision.dll not found: $(NativeBridgePath)" />
+    <Error Text="VisionPro.Native.dll not found: $(NativeBridgePath)" />
   </Target>
 </Project>

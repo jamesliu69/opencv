@@ -1,6 +1,7 @@
 {
   "openCvCommit": "b38a5ae71e482a33c288d66edd2a41945cb4ece4",
   "openCvVersion": "5.2.0",
+  "nativeAbi": 2,
   "dotnetSdk": "11.0.100",
   "runtime": "10.0.15",
   "msvcToolset": "14.52.37025",

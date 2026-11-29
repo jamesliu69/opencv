@@ -1,7 +1,8 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
+using System.Xml;
+using System.Xml.Linq;
 
 namespace VisionPro.Security;
 
@@ -44,11 +45,19 @@ internal static class OfflineLicense
             return new(LicenseStatus.Invalid);
         try
         {
-            using var json = JsonDocument.Parse(document.ToArray(), new JsonDocumentOptions { MaxDepth = 8 });
-            var root = json.RootElement;
-            RequireFields(root, "payload", "signature");
-            LicenseClaims claims = ParsePayload(root.GetProperty("payload"));
-            string signatureText = RequiredString(root.GetProperty("signature"));
+            using var input = new MemoryStream(document.ToArray(), writable: false);
+            using var reader = XmlReader.Create(input, new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null,
+                MaxCharactersInDocument = MaximumDocumentBytes
+            });
+            var root = XDocument.Load(reader, LoadOptions.PreserveWhitespace).Root
+                ?? throw new FormatException("Missing XML root.");
+            if (root.Name != "license") throw new FormatException("Invalid XML root.");
+            var fields = RequireFields(root, "payload", "signature");
+            LicenseClaims claims = ParsePayload(fields[0]);
+            string signatureText = RequiredString(fields[1]);
             byte[] signature = Convert.FromBase64String(signatureText);
             if (signature.Length != SignatureSize || !document.SequenceEqual(EncodeDocument(claims, signature)))
                 return new(LicenseStatus.Invalid);
@@ -68,7 +77,7 @@ internal static class OfflineLicense
                 return new(LicenseStatus.MachineMismatch, claims);
             return new(LicenseStatus.Valid, claims);
         }
-        catch (Exception ex) when (ex is JsonException or ArgumentException or FormatException or
+        catch (Exception ex) when (ex is XmlException or ArgumentException or FormatException or
             InvalidOperationException or CryptographicException or NotSupportedException)
         {
             return new(LicenseStatus.Invalid);
@@ -87,25 +96,36 @@ internal static class OfflineLicense
     internal static byte[] EncodePayload(LicenseClaims claims)
     {
         var features = ValidateClaims(claims);
-        using var output = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(output))
-            WritePayload(writer, claims, features);
-        return output.ToArray();
+        return Encode(writer => WritePayload(writer, claims, features));
     }
 
     internal static byte[] EncodeDocument(LicenseClaims claims, ReadOnlySpan<byte> signature)
     {
         if (signature.Length != SignatureSize) throw new ArgumentException("Expected a 64-byte P-256 signature.");
         var features = ValidateClaims(claims);
-        using var output = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(output))
+        string signatureText = Convert.ToBase64String(signature);
+        return Encode(writer =>
         {
-            writer.WriteStartObject();
-            writer.WritePropertyName("payload");
+            writer.WriteStartElement("license");
             WritePayload(writer, claims, features);
-            writer.WriteBase64String("signature", signature);
-            writer.WriteEndObject();
-        }
+            WriteField(writer, "signature", signatureText);
+            writer.WriteFullEndElement();
+        });
+    }
+
+    // Protocol canonical XML: UTF-8, no BOM/declaration, fixed element order,
+    // no formatting whitespace, and explicit closing tags even for empty fields.
+    private static byte[] Encode(Action<XmlWriter> write)
+    {
+        using var output = new MemoryStream();
+        using (var writer = XmlWriter.Create(output, new XmlWriterSettings
+        {
+            Encoding = new UTF8Encoding(false, true),
+            OmitXmlDeclaration = true,
+            Indent = false,
+            NewLineHandling = NewLineHandling.None
+        }))
+            write(writer);
         return output.ToArray();
     }
 
@@ -127,42 +147,51 @@ internal static class OfflineLicense
         throw new FormatException("Unsupported enum name.");
     }
 
-    private static LicenseClaims ParsePayload(JsonElement payload)
+    private static LicenseClaims ParsePayload(XElement payload)
     {
-        RequireFields(payload, "schema", "version", "licenseId", "edition",
+        var fields = RequireFields(payload, "schema", "version", "licenseId", "edition",
             "validFromUtc", "validUntilUtc", "features", "machineFingerprint");
-        if (RequiredString(payload.GetProperty("schema")) != Schema ||
-            payload.GetProperty("version").GetInt32() != Version)
+        if (RequiredString(fields[0]) != Schema ||
+            RequiredString(fields[1]) != Version.ToString(CultureInfo.InvariantCulture))
             throw new FormatException("Unsupported license schema or version.");
-        string idText = RequiredString(payload.GetProperty("licenseId"));
-        if (!Guid.TryParseExact(idText, "D", out var id)) throw new FormatException("Invalid license ID.");
-        var edition = ParseName<LicenseEdition>(RequiredString(payload.GetProperty("edition")));
-        var from = ParseUtc(RequiredString(payload.GetProperty("validFromUtc")));
-        var until = ParseUtc(RequiredString(payload.GetProperty("validUntilUtc")));
-        var featureNode = payload.GetProperty("features");
-        if (featureNode.ValueKind != JsonValueKind.Array ||
-            featureNode.GetArrayLength() > Enum.GetValues<LicenseFeature>().Length)
+        if (!Guid.TryParseExact(RequiredString(fields[2]), "D", out var id))
+            throw new FormatException("Invalid license ID.");
+        var edition = ParseName<LicenseEdition>(RequiredString(fields[3]));
+        var from = ParseUtc(RequiredString(fields[4]));
+        var until = ParseUtc(RequiredString(fields[5]));
+        var featureNodes = ChildElements(fields[6]);
+        if (featureNodes.Length > Enum.GetValues<LicenseFeature>().Length ||
+            featureNodes.Any(x => x.Name != "feature"))
             throw new FormatException("Invalid feature list.");
-        var features = featureNode.EnumerateArray().Select(x => ParseName<LicenseFeature>(RequiredString(x))).ToArray();
-        var binding = payload.GetProperty("machineFingerprint");
-        string? fingerprint = binding.ValueKind == JsonValueKind.Null ? null : RequiredString(binding);
-        var claims = new LicenseClaims(id, edition, from, until, Array.AsReadOnly(features), fingerprint);
+        var features = featureNodes.Select(x => ParseName<LicenseFeature>(RequiredString(x))).ToArray();
+        string binding = RequiredString(fields[7]);
+        var claims = new LicenseClaims(id, edition, from, until, Array.AsReadOnly(features),
+            binding.Length == 0 ? null : binding);
         ValidateClaims(claims);
         return claims;
     }
 
-    private static void RequireFields(JsonElement element, params string[] names)
+    private static XElement[] ChildElements(XElement element)
     {
-        if (element.ValueKind != JsonValueKind.Object) throw new FormatException("Expected JSON object.");
-        var remaining = new HashSet<string>(names, StringComparer.Ordinal);
-        foreach (var property in element.EnumerateObject())
-            if (!remaining.Remove(property.Name)) throw new FormatException("Unknown or duplicate JSON field.");
-        if (remaining.Count != 0) throw new FormatException("Required JSON field missing.");
+        if (element.HasAttributes || element.Nodes().Any(node => node is not XElement))
+            throw new FormatException("Expected XML elements without attributes or other content.");
+        return element.Elements().ToArray();
     }
 
-    private static string RequiredString(JsonElement element) =>
-        element.ValueKind == JsonValueKind.String && element.GetString() is { } value
-            ? value : throw new FormatException("Expected JSON string.");
+    private static XElement[] RequireFields(XElement element, params string[] names)
+    {
+        var fields = ChildElements(element);
+        if (fields.Length != names.Length || fields.Where((field, index) => field.Name != names[index]).Any())
+            throw new FormatException("Missing, unknown, duplicate or out-of-order XML field.");
+        return fields;
+    }
+
+    private static string RequiredString(XElement element)
+    {
+        if (element.HasAttributes || element.Nodes().Any(node => node.GetType() != typeof(XText)))
+            throw new FormatException("Expected XML text without attributes or other content.");
+        return element.Value;
+    }
 
     private static LicenseFeature[] ValidateClaims(LicenseClaims claims)
     {
@@ -184,20 +213,26 @@ internal static class OfflineLicense
     private static bool ValidFingerprint(string? fingerprint) => fingerprint is { Length: 64 } &&
         fingerprint.All(c => c is >= '0' and <= '9' or >= 'A' and <= 'F');
 
-    private static void WritePayload(Utf8JsonWriter writer, LicenseClaims claims, LicenseFeature[] features)
+    private static void WritePayload(XmlWriter writer, LicenseClaims claims, LicenseFeature[] features)
     {
-        writer.WriteStartObject();
-        writer.WriteString("schema", Schema);
-        writer.WriteNumber("version", Version);
-        writer.WriteString("licenseId", claims.LicenseId.ToString("D"));
-        writer.WriteString("edition", claims.Edition.ToString());
-        writer.WriteString("validFromUtc", claims.ValidFromUtc.ToString(UtcFormat, CultureInfo.InvariantCulture));
-        writer.WriteString("validUntilUtc", claims.ValidUntilUtc.ToString(UtcFormat, CultureInfo.InvariantCulture));
-        writer.WriteStartArray("features");
-        foreach (var feature in features) writer.WriteStringValue(feature.ToString());
-        writer.WriteEndArray();
-        if (claims.MachineFingerprint is null) writer.WriteNull("machineFingerprint");
-        else writer.WriteString("machineFingerprint", claims.MachineFingerprint);
-        writer.WriteEndObject();
+        writer.WriteStartElement("payload");
+        WriteField(writer, "schema", Schema);
+        WriteField(writer, "version", Version.ToString(CultureInfo.InvariantCulture));
+        WriteField(writer, "licenseId", claims.LicenseId.ToString("D"));
+        WriteField(writer, "edition", claims.Edition.ToString());
+        WriteField(writer, "validFromUtc", claims.ValidFromUtc.ToString(UtcFormat, CultureInfo.InvariantCulture));
+        WriteField(writer, "validUntilUtc", claims.ValidUntilUtc.ToString(UtcFormat, CultureInfo.InvariantCulture));
+        writer.WriteStartElement("features");
+        foreach (var feature in features) WriteField(writer, "feature", feature.ToString());
+        writer.WriteFullEndElement();
+        WriteField(writer, "machineFingerprint", claims.MachineFingerprint ?? "");
+        writer.WriteFullEndElement();
+    }
+
+    private static void WriteField(XmlWriter writer, string name, string value)
+    {
+        writer.WriteStartElement(name);
+        writer.WriteString(value);
+        writer.WriteFullEndElement();
     }
 }

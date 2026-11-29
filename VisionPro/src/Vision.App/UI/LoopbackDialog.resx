@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="_endpoint.Text" xml:space="preserve"><value>尚未啟動</value></data>
+  <data name="_lastId.Text" xml:space="preserve"><value>尚無可重試的 Inspect 請求</value></data>
+  <data name="_browse.Text" xml:space="preserve"><value>選擇資料夾</value></data>
+  <data name="_chooseFile.Text" xml:space="preserve"><value>選擇影像</value></data>
+  <data name="_start.Text" xml:space="preserve"><value>啟動服務</value></data>
+  <data name="_stop.Text" xml:space="preserve"><value>停止服務</value></data>
+  <data name="_newId.Text" xml:space="preserve"><value>產生新 ID</value></data>
+  <data name="_status.Text" xml:space="preserve"><value>Status</value></data>
+  <data name="_inspect.Text" xml:space="preserve"><value>Inspect</value></data>
+  <data name="_retry.Text" xml:space="preserve"><value>原樣重試</value></data>
+  <data name="_ack.Text" xml:space="preserve"><value>ResultAck</value></data>
+  <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
+  <data name="_portHint.Text" xml:space="preserve"><value>0 = 自動配置（僅 127.0.0.1）</value></data>
+  <data name="_actorLabelTitle.Text" xml:space="preserve"><value>操作者</value></data>
+  <data name="_recipeLabelTitle.Text" xml:space="preserve"><value>已發布配方</value></data>
+  <data name="_folderRowTitle.Text" xml:space="preserve"><value>來源資料夾</value></data>
+  <data name="_portRowTitle.Text" xml:space="preserve"><value>監聽埠</value></data>
+  <data name="_serviceRowTitle.Text" xml:space="preserve"><value>服務</value></data>
+  <data name="_filenameRowTitle.Text" xml:space="preserve"><value>影像檔名</value></data>
+  <data name="_serialTitle.Text" xml:space="preserve"><value>Serial</value></data>
+  <data name="_lotTitle.Text" xml:space="preserve"><value>Lot</value></data>
+  <data name="_idRowTitle.Text" xml:space="preserve"><value>Request ID</value></data>
+  <data name="_lastIdTitle.Text" xml:space="preserve"><value>上次 Inspect</value></data>
+  <data name="_simulatorRowTitle.Text" xml:space="preserve"><value>模擬器</value></data>
+  <data name="_outputTitle.Text" xml:space="preserve"><value>實際 TCP 回覆</value></data>
+  <data name="_closeRowTitle.Text" xml:space="preserve"><value></value></data>
+  <data name="$this.Text" xml:space="preserve"><value>離線 TCP 檢測模擬器</value></data>
+</root>

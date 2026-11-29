@@ -1,0 +1,279 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:annotation>
+    <xs:documentation>VisionPro recipe XML v1. SHA-256 covers the canonical UTF-8 Payload element, without an XML declaration, with fixed element order and no indentation. GoldenSample contains the original encoded image bytes as Base64. Application validation additionally enforces per-kind parameters, relationships, finite values, unique IDs and production readiness.</xs:documentation>
+  </xs:annotation>
+  <xs:simpleType name="Guid">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="Sha256">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[0-9A-F]{64}"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="ToolKind">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Bright"/>
+      <xs:enumeration value="Dark"/>
+      <xs:enumeration value="GoldenDifference"/>
+      <xs:enumeration value="ImageQuality"/>
+      <xs:enumeration value="QrCode"/>
+      <xs:enumeration value="TemplateLocation"/>
+      <xs:enumeration value="Caliper"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="AlignmentMode">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Fixed"/>
+      <xs:enumeration value="Translation"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="Morphology">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="None"/>
+      <xs:enumeration value="Open"/>
+      <xs:enumeration value="Close"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="CaliperAxis">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Horizontal"/>
+      <xs:enumeration value="Vertical"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="EdgePolarity">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Rising"/>
+      <xs:enumeration value="Falling"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="KernelSize">
+    <xs:restriction base="xs:int">
+      <xs:enumeration value="3"/>
+      <xs:enumeration value="5"/>
+      <xs:enumeration value="7"/>
+      <xs:enumeration value="9"/>
+      <xs:enumeration value="11"/>
+      <xs:enumeration value="13"/>
+      <xs:enumeration value="15"/>
+      <xs:enumeration value="17"/>
+      <xs:enumeration value="19"/>
+      <xs:enumeration value="21"/>
+      <xs:enumeration value="23"/>
+      <xs:enumeration value="25"/>
+      <xs:enumeration value="27"/>
+      <xs:enumeration value="29"/>
+      <xs:enumeration value="31"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="BitDepth">
+    <xs:restriction base="xs:int">
+      <xs:enumeration value="8"/>
+      <xs:enumeration value="16"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="ProductName">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1"/>
+      <xs:maxLength value="200"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="PartNumber">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="0"/>
+      <xs:maxLength value="100"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="Actor">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="0"/>
+      <xs:maxLength value="64"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="ToolName">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1"/>
+      <xs:maxLength value="100"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="QrText">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="0"/>
+      <xs:maxLength value="4096"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="PositiveInt">
+    <xs:restriction base="xs:int">
+      <xs:minInclusive value="1"/>
+      <xs:maxInclusive value="2147483647"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="NonNegativeInt">
+    <xs:restriction base="xs:int">
+      <xs:minInclusive value="0"/>
+      <xs:maxInclusive value="2147483647"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="Threshold">
+    <xs:restriction base="xs:int">
+      <xs:minInclusive value="0"/>
+      <xs:maxInclusive value="65535"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="LimitInt">
+    <xs:restriction base="xs:int">
+      <xs:minInclusive value="-1"/>
+      <xs:maxInclusive value="2147483647"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="QrMinimum">
+    <xs:restriction base="xs:int">
+      <xs:minInclusive value="1"/>
+      <xs:maxInclusive value="1024"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="QrMaximum">
+    <xs:restriction base="xs:int">
+      <xs:minInclusive value="-1"/>
+      <xs:maxInclusive value="1024"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="Intensity">
+    <xs:restriction base="xs:double">
+      <xs:minInclusive value="0"/>
+      <xs:maxInclusive value="65535"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="LaplacianVariance">
+    <xs:restriction base="xs:double">
+      <xs:minInclusive value="0"/>
+      <xs:maxInclusive value="70000000000"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="Score">
+    <xs:restriction base="xs:double">
+      <xs:minInclusive value="0"/>
+      <xs:maxInclusive value="1"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="PeakGap">
+    <xs:restriction base="xs:double">
+      <xs:minExclusive value="0"/>
+      <xs:maxInclusive value="2"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="Gradient">
+    <xs:restriction base="xs:double">
+      <xs:minExclusive value="0"/>
+      <xs:maxInclusive value="65535"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="PixelDistance">
+    <xs:restriction base="xs:double">
+      <xs:minInclusive value="0"/>
+      <xs:maxInclusive value="16384"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="GoldenSample">
+    <xs:restriction base="xs:base64Binary">
+      <xs:minLength value="1"/>
+      <xs:maxLength value="134217728"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:complexType name="Roi">
+    <xs:sequence>
+      <xs:element name="X" type="NonNegativeInt"/>
+      <xs:element name="Y" type="NonNegativeInt"/>
+      <xs:element name="Width" type="PositiveInt"/>
+      <xs:element name="Height" type="PositiveInt"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="Quality">
+    <xs:sequence>
+      <xs:element name="BitDepth" type="BitDepth"/>
+      <xs:element name="MinMean" type="Intensity"/>
+      <xs:element name="MaxMean" type="Intensity"/>
+      <xs:element name="MinStdDev" type="Intensity"/>
+      <xs:element name="MinLaplacianVariance" type="LaplacianVariance"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="Qr">
+    <xs:sequence>
+      <xs:element name="MinDecoded" type="QrMinimum"/>
+      <xs:element name="MaxDecoded" type="QrMaximum"/>
+      <xs:element name="ExpectedText" type="QrText"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="Template">
+    <xs:sequence>
+      <xs:element name="ReferenceRegion" type="Roi"/>
+      <xs:element name="MinimumScore" type="Score"/>
+      <xs:element name="MinimumPeakGap" type="PeakGap"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="Caliper">
+    <xs:sequence>
+      <xs:element name="Axis" type="CaliperAxis"/>
+      <xs:element name="FirstPolarity" type="EdgePolarity"/>
+      <xs:element name="MinimumGradient" type="Gradient"/>
+      <xs:element name="MeasurePair" type="xs:boolean"/>
+      <xs:element name="MinimumPx" type="PixelDistance"/>
+      <xs:element name="MaximumPx" type="PixelDistance"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="Tool">
+    <xs:sequence>
+      <xs:element name="Id" type="Guid"/>
+      <xs:element name="Name" type="ToolName"/>
+      <xs:element name="Kind" type="ToolKind"/>
+      <xs:element name="Enabled" type="xs:boolean"/>
+      <xs:element name="Region" type="Roi" minOccurs="0"/>
+      <xs:element name="Threshold" type="Threshold"/>
+      <xs:element name="MinArea" type="PositiveInt"/>
+      <xs:element name="MinCount" type="NonNegativeInt"/>
+      <xs:element name="MaxCount" type="LimitInt"/>
+      <xs:element name="MaxItemArea" type="LimitInt"/>
+      <xs:element name="Alignment" type="AlignmentMode"/>
+      <xs:element name="Morphology" type="Morphology"/>
+      <xs:element name="KernelSize" type="KernelSize"/>
+      <xs:element name="Quality" type="Quality" minOccurs="0"/>
+      <xs:element name="Qr" type="Qr" minOccurs="0"/>
+      <xs:element name="Template" type="Template" minOccurs="0"/>
+      <xs:element name="Caliper" type="Caliper" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="Tools">
+    <xs:sequence>
+      <xs:element name="Tool" type="Tool" minOccurs="0" maxOccurs="256"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="Recipe">
+    <xs:sequence>
+      <xs:element name="Id" type="Guid"/>
+      <xs:element name="Version" type="PositiveInt"/>
+      <xs:element name="Product" type="ProductName"/>
+      <xs:element name="PartNumber" type="PartNumber"/>
+      <xs:element name="CreatedBy" type="Actor" minOccurs="0"/>
+      <xs:element name="CreatedAt" type="xs:dateTime" minOccurs="0"/>
+      <xs:element name="ModifiedBy" type="Actor" minOccurs="0"/>
+      <xs:element name="ModifiedAt" type="xs:dateTime" minOccurs="0"/>
+      <xs:element name="Tools" type="Tools"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="Payload">
+    <xs:sequence>
+      <xs:element name="Recipe" type="Recipe"/>
+      <xs:element name="GoldenSample" type="GoldenSample" minOccurs="0"/>
+    </xs:sequence>
+    <xs:attribute name="schemaVersion" type="xs:int" use="required" fixed="1"/>
+  </xs:complexType>
+  <xs:complexType name="Envelope">
+    <xs:sequence>
+      <xs:element name="Payload" type="Payload"/>
+    </xs:sequence>
+    <xs:attribute name="sha256" type="Sha256" use="required"/>
+  </xs:complexType>
+  <xs:element name="RecipeEnvelope" type="Envelope"/>
+</xs:schema>

@@ -9,7 +9,7 @@ dotnet build VisionPro/tools/LicenseIssuer/LicenseIssuer.csproj -c Release
 Run the built console application with these positional arguments:
 
 1. Private-key PEM **file path**.
-2. New output license file path (existing files are refused).
+2. New output license file path with the `.xml` extension (existing files are refused).
 3. Unique nonempty GUID in D format.
 4. Edition: Trial, Standard, Professional, Enterprise.
 5. Validity start UTC, format `yyyy-MM-ddTHH:mm:ss.fffffffZ`.
@@ -19,4 +19,8 @@ Run the built console application with these positional arguments:
 
 The edition is descriptive; only explicitly signed features are enabled. A verifier must pin the issuer's DER SubjectPublicKeyInfo public key through a trusted distribution channel, obtain the UTC time and explicit local identity independently, and fail closed on missing or invalid licenses. The fingerprint is SHA-256 over the exact UTF-8 identity; it is not hardware attestation. The validity interval is inclusive at start and exclusive at end. Offline checks do not provide trusted time or revocation.
 
-The version 1 UTF-8 JSON document has an ordered `payload` object and a Base64 `signature` field; no BOM, extra fields, whitespace or duplicate names are permitted. The signature is ECDSA P-256 with SHA-256 over the canonical UTF-8 payload bytes, in 64-byte IEEE P1363 format. The canonical payload order is schema, version, licenseId, edition, validFromUtc, validUntilUtc, features, machineFingerprint. Features are sorted by their declared enum order; an unbound license uses JSON null. The app and issuer share the canonical encoder to avoid divergence.
+The version 1 license is canonical protocol XML (not general-purpose W3C XML canonicalization). The document is UTF-8 without BOM, XML declaration, formatting whitespace, attributes, namespaces, comments, processing instructions, DTDs or extra/duplicate fields. Its root `license` contains exactly `payload` followed by `signature`. The signature is ECDSA P-256 with SHA-256 over the complete canonical UTF-8 `payload` element (including opening and closing tags), in 64-byte IEEE P1363 format, encoded as Base64 in `signature`.
+
+The payload elements appear in this order: `schema` (visionpro.offline-license), `version` (1), `licenseId`, `edition`, `validFromUtc`, `validUntilUtc`, `features`, `machineFingerprint`. Each feature is a `feature` child, ordered by its declared enum value. Empty elements always use explicit closing tags (`<features></features>` and, for an unbound license, `<machineFingerprint></machineFingerprint>`). The app and issuer share the canonical encoder; the verifier compares the full document byte-for-byte with its canonical representation before verifying the signature.
+
+Install the issued file as `%ProgramData%\VisionPro\Licenses\License.xml` for the licensed product build. Do not edit, indent, or re-encode the issued file. Legacy JSON licenses are rejected and must be reissued by the authorized issuer.

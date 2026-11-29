@@ -1,25 +1,14 @@
 # 開發計畫與商用驗收
 
-## A. 離線 AOI 基線
-- [x] C ABI 版本、SafeHandle、原生 8/16 位元、stride、原生亮暗區/差異檢測、連通元件與形態學。
-- [x] Golden 固定/平移完整覆蓋驗證，錯誤不轉 OK。
-- [x] 線性多工具、獨立 Runtime、取消／逾時、單工件請求、SQLite 交易及追溯。
-- [x] Recipe 草稿、不可變發布、SHA-256、基準圖內嵌、原子檔案、選擇舊發布版本。
-- [x] 工程與離線批次畫面、矩形 ROI、影像疊圖、歷史與 CSV。
-- [x] 10,000 次端到端基準（64×64 PNG、2 工具、SQLite）；證據見 .build/evidence。
-- [ ] 8h/24h、高解析度、磁碟滿、掉電、乾淨 Windows 及真實新手十分钟驗收。
+現行開發基線為 ABI 2；階段尚未整體 PASS。參見 [分階段計畫](docs/product/ROADMAP.md) 與 [TASKS](docs/development/TASKS.md)。
 
-## B. 檢測功能擴展
-獨立工具註冊及工具參數描述；圖形 ROI、旋轉／多 ROI、Undo/Redo、定位模板、光度與色差、QR/工業碼、尺寸與校正。針對每個工具建立帶真值的獨立影像資料與邊界測試；以客戶目標缺陷尺寸和光學條件設定 FAR、FRR、重複性，不使用任意通用門檻。
+| 階段 | 已具備原始碼 | 退出條件／剩餘工作 |
+|---|---|---|
+| 0 基線 | 原生 ABI 2、Solution、Designer、XML/TXT/CSV、建置腳本 | 最新完整可重現建置、私有 Git 隔離、VS Designer |
+| 1 離線 MVP | 七工具、ROI、Recipe、快速精靈、History | 最新 ABI2 回歸、獨立真值、實際操作及新手驗收 |
+| 2 生產 | 單工件、offline file/folder metadata、pause boundary、TCP/Modbus localhost、journal | ABI2 10k、8h、實際相機 Adapter/PLC/MES、節拍/錯配驗收 |
+| 3 進階視覺 | 模板、Caliper、QR、棋盤校正/去畸變預覽 | 校正與 Recipe/量測綁定、標準件/世界座標、完整進階幾何/OCR |
+| 4 商業交付 | 權限、授權、備份還原、品質 CSV、Log、開發版包裝腳本 | 完整 SPC UI、資料保留/百萬筆/24h、乾淨 Windows、Inno 商業授權、簽章/SBOM/商標、客戶驗收 |
+| 5 AI | 核心 AOI 不依賴 AI | 合法模型及資料、ONNX、多相機、並行流程及 MES |
 
-## C. 產線
-先以影像重播及 loopback 測試 Request ID、重複觸發、Ack、取消、背壓、復原、追溯與逾時；再接可取得的工業相機 SDK 與 PLC/MES。實體設備測試需要授權，未經授權不觸發設備。需補正式狀態機與設備生命週期，並區分離線失敗及工件尚未檢測。
-
-## D. 品質與維護
-NG 回顧、時間範圍/批號查詢、Pareto/趨勢、SPC（規格及樣本前提）、儲存配額、自動備份/還原、權限/稽核、Recipe 匯入匯出與撤回、離線簽章授權、安裝更新、SBOM/商業散布審核、操作手冊與診斷資料。
-
-## E. AI 模組
-離線 ONNX 模型推論；按模型的輸入輸出規格、資料與商業權利逐一驗收。訓練及模型管理非核心 AOI 的執行必要條件。
-
-## Release gate
-只有實際客戶樣本、相機/PLC、壓力與安裝測試完成，且 P0/P1 全數排除，才可以宣稱商業正式版。未執行驗收標記 NOT RUN；開發版不得宣稱通過實體產線。
+ABI1 檔案儲存修正版曾通過 10k；不替代 ABI2 驗收。8h、24h、百萬筆、乾淨 Windows、實際 Designer/新手操作均 NOT_RUN；硬體與客戶驗收 BLOCKED。任何階段未完成必要 gate 不得稱商業正式版。

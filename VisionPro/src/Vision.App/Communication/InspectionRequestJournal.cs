@@ -1,51 +1,39 @@
-using System.Text.Json;
-using Microsoft.Data.Sqlite;
+using System.Security.Cryptography;
+using System.Text;
+using System.Xml;
+using System.Xml.Linq;
+using static VisionPro.AtomicFileMutation;
 
 namespace VisionPro;
 
-/// <summary>Durable claim before execution. Unfinished claims after restart are never executed again.</summary>
+/// <summary>先持久化請求，再執行檢測；未完成的請求重啟後不得重新執行。</summary>
 internal sealed class InspectionRequestJournal : IDisposable
 {
     private readonly FileStream _ownership;
-    private readonly SqliteConnection _database;
+    private readonly string _directory;
     private readonly object _gate = new();
+    private bool _disposed;
 
     internal InspectionRequestJournal(string path)
     {
-        path = Path.GetFullPath(path);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        _ownership = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        _database = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = path, Pooling = false, DefaultTimeout = 5
-        }.ToString());
+        _directory = Path.GetFullPath(path);
+        Directory.CreateDirectory(_directory);
+        _ownership = new FileStream(Path.Combine(_directory, "ownership.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         try
         {
-            _database.Open();
-            using var command = _database.CreateCommand();
-            command.CommandText = """
-                PRAGMA synchronous=FULL;
-                CREATE TABLE IF NOT EXISTS protocol_requests(
-                    id TEXT PRIMARY KEY,
-                    request_json TEXT NOT NULL,
-                    reply_json TEXT,
-                    acknowledged INTEGER NOT NULL DEFAULT 0
-                );
-                """;
-            command.ExecuteNonQuery();
-            // An interrupted execution might already have persisted its inspection record.
-            // Fail closed instead of executing it a second time.
-            using var read = _database.CreateCommand();
-            read.CommandText = "SELECT id FROM protocol_requests WHERE reply_json IS NULL";
-            var ids = new List<Guid>();
-            using (var reader = read.ExecuteReader())
-                while (reader.Read()) ids.Add(Guid.Parse(reader.GetString(0)));
-            foreach (Guid id in ids)
-                Complete(id, new(1, id, "Error", null, "Interrupted: 上次執行未確認完成，請人工核對檢測紀錄。", false));
+            foreach (string file in Directory.EnumerateFiles(_directory, "*.tmp"))
+                RetryFileMutation(() => File.Move(file, file + ".interrupted"));
+            foreach (string file in Directory.EnumerateFiles(_directory, "*.xml"))
+            {
+                if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out Guid id))
+                    throw new InvalidDataException("通訊紀錄檔名無效：" + file);
+                Entry entry = Read(file, id);
+                if (entry.Reply is null)
+                    Complete(id, new(1, id, "Error", null, "Interrupted: 上次執行未確認完成，請人工核對檢測紀錄。", false));
+            }
         }
         catch
         {
-            _database.Dispose();
             _ownership.Dispose();
             throw;
         }
@@ -57,12 +45,11 @@ internal sealed class InspectionRequestJournal : IDisposable
     {
         lock (_gate)
         {
-            using var command = Command("SELECT request_json, reply_json, acknowledged FROM protocol_requests WHERE id=$id", id);
-            using var reader = command.ExecuteReader();
-            if (!reader.Read()) return null;
-            return new(reader.GetString(0), reader.IsDBNull(1) ? null :
-                JsonSerializer.Deserialize<InspectionProtocolReply>(reader.GetString(1), VisionJson.Options)
-                ?? throw new InvalidDataException("持久化回覆無效。"), reader.GetInt32(2) != 0);
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            string file = FilePath(id);
+            // File.Exists 會吞掉權限與 I/O 錯誤，因此直接讀取，只接受確實不存在的情況。
+            try { return Read(file, id); }
+            catch (FileNotFoundException) { return null; }
         }
     }
 
@@ -70,9 +57,10 @@ internal sealed class InspectionRequestJournal : IDisposable
     {
         lock (_gate)
         {
-            using var command = Command("INSERT INTO protocol_requests(id,request_json) VALUES($id,$request)", id);
-            command.Parameters.AddWithValue("$request", requestJson);
-            if (command.ExecuteNonQuery() != 1) throw new InvalidDataException("請求登錄失敗。");
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (id == Guid.Empty || string.IsNullOrWhiteSpace(requestJson))
+                throw new ArgumentException("請求識別與內容不可為空。");
+            Write(id, new(requestJson, null, false), replace: false);
         }
     }
 
@@ -80,9 +68,12 @@ internal sealed class InspectionRequestJournal : IDisposable
     {
         lock (_gate)
         {
-            using var command = Command("UPDATE protocol_requests SET reply_json=$reply WHERE id=$id AND reply_json IS NULL", id);
-            command.Parameters.AddWithValue("$reply", JsonSerializer.Serialize(reply, VisionJson.Options));
-            if (command.ExecuteNonQuery() != 1) throw new InvalidDataException("請求完成紀錄失敗。");
+            Entry entry = Find(id) ?? throw new InvalidDataException("請求尚未登錄。");
+            if (entry.Reply is not null || reply.RequestId != id ||
+                reply.Version != InspectionProtocol.Version || reply.Acknowledged ||
+                reply.State is not ("Done" or "Error"))
+                throw new InvalidDataException("請求完成紀錄無效。");
+            Write(id, entry with { Reply = reply }, replace: true);
         }
     }
 
@@ -90,22 +81,104 @@ internal sealed class InspectionRequestJournal : IDisposable
     {
         lock (_gate)
         {
-            using var command = Command("UPDATE protocol_requests SET acknowledged=1 WHERE id=$id AND reply_json IS NOT NULL", id);
-            return command.ExecuteNonQuery() == 1;
+            Entry? entry = Find(id);
+            if (entry?.Reply is null) return false;
+            if (!entry.Acknowledged) Write(id, entry with { Acknowledged = true }, replace: true);
+            return true;
         }
     }
 
-    private SqliteCommand Command(string sql, Guid id)
+    private string FilePath(Guid id) => Path.Combine(_directory, id.ToString("N") + ".xml");
+
+    private static string Encode(string value) => Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
+    private static string Decode(XElement element) =>
+        new UTF8Encoding(false, true).GetString(Convert.FromBase64String(element.Value));
+
+    private static Entry Read(string path, Guid id)
     {
-        var command = _database.CreateCommand();
-        command.CommandText = sql;
-        command.Parameters.AddWithValue("$id", id.ToString("N"));
-        return command;
+        if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
+            throw new InvalidDataException("通訊紀錄不得使用重新解析點或裝置。");
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var reader = XmlReader.Create(stream, new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 128 * 1024
+        });
+        XElement root = XElement.Load(reader);
+        if (root.Name != "Journal" || (int?)root.Attribute("version") != 1)
+            throw new InvalidDataException("通訊紀錄版本無效。");
+        byte[] payloadBytes = Convert.FromBase64String(root.Value);
+        string expected = (string?)root.Attribute("sha256") ?? "";
+        if (!string.Equals(Convert.ToHexString(SHA256.HashData(payloadBytes)), expected, StringComparison.Ordinal))
+            throw new InvalidDataException("通訊紀錄完整性檢查失敗。");
+        using var payloadStream = new MemoryStream(payloadBytes, writable: false);
+        using var payloadReader = XmlReader.Create(payloadStream, new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 64 * 1024
+        });
+        XElement payload = XElement.Load(payloadReader);
+        if (payload.Name != "Entry" || Guid.ParseExact((string)payload.Attribute("id")!, "N") != id)
+            throw new InvalidDataException("通訊紀錄識別不符。");
+        bool acknowledged = (bool)payload.Attribute("acknowledged")!;
+        string request = Decode(payload.Element("Request") ?? throw new InvalidDataException("缺少原始請求。"));
+        XElement? replyElement = payload.Element("Reply");
+        if (replyElement is null)
+        {
+            if (acknowledged) throw new InvalidDataException("未完成請求不可確認。");
+            return new(request, null, false);
+        }
+        string state = (string?)replyElement.Attribute("state") ?? "";
+        if (state is not ("Done" or "Error")) throw new InvalidDataException("通訊回覆狀態無效。");
+        XElement? resultElement = replyElement.Element("Result");
+        InspectionProtocolResult? result = null;
+        if (resultElement is not null)
+        {
+            if (!Enum.TryParse((string?)resultElement.Attribute("status"), out InspectionStatus status) || !Enum.IsDefined(status))
+                throw new InvalidDataException("檢測結果狀態無效。");
+            result = new(Guid.ParseExact((string)resultElement.Attribute("id")!, "N"), status, Decode(resultElement));
+        }
+        XElement? error = replyElement.Element("Error");
+        if (state == "Done" && (result is null || result.Status is not (InspectionStatus.OK or InspectionStatus.NG)))
+            throw new InvalidDataException("通訊回覆與檢測結果不一致。");
+        return new(request, new(InspectionProtocol.Version, id, state, result, error is null ? null : Decode(error), false), acknowledged);
+    }
+
+    private void Write(Guid id, Entry entry, bool replace)
+    {
+        var payload = new XElement("Entry", new XAttribute("id", id.ToString("N")),
+            new XAttribute("acknowledged", entry.Acknowledged), new XElement("Request", Encode(entry.RequestJson)));
+        if (entry.Reply is { } reply)
+        {
+            var element = new XElement("Reply", new XAttribute("state", reply.State));
+            if (reply.Result is { } result)
+                element.Add(new XElement("Result", new XAttribute("id", result.RecordId.ToString("N")),
+                    new XAttribute("status", result.Status), Encode(result.Detail)));
+            if (reply.Error is not null) element.Add(new XElement("Error", Encode(reply.Error)));
+            payload.Add(element);
+        }
+        byte[] bytes = Encoding.UTF8.GetBytes(payload.ToString(SaveOptions.DisableFormatting));
+        var root = new XElement("Journal", new XAttribute("version", 1),
+            new XAttribute("sha256", Convert.ToHexString(SHA256.HashData(bytes))), Convert.ToBase64String(bytes));
+        string destination = FilePath(id);
+        string temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+        {
+            root.Save(stream, SaveOptions.DisableFormatting);
+            stream.Flush(flushToDisk: true);
+        }
+        // 完整驗證暫存檔後，再以同磁碟 rename 作為提交邊界。
+        if (Read(temporary, id) != entry) throw new InvalidDataException("通訊紀錄回讀驗證失敗。");
+        // Same-directory rename avoids ReplaceFile's multi-step metadata replacement failure modes.
+        // A persistent lock is still a journal fault; the verified temporary file remains for recovery.
+        RetryFileMutation(() => File.Move(temporary, destination, overwrite: replace));
     }
 
     public void Dispose()
     {
-        _database.Dispose();
-        _ownership.Dispose();
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _ownership.Dispose();
+        }
     }
 }

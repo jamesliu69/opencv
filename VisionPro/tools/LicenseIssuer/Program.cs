@@ -3,13 +3,15 @@ using VisionPro.Security;
 
 if (args.Length is not (7 or 8))
 {
-    Console.Error.WriteLine("Usage: LicenseIssuer <private-key-pem-path> <new-output-file> <license-id-guid> <edition> <start-utc> <end-utc> <comma-separated-features-or-dash> [machine-sha256]");
+    Console.Error.WriteLine("Usage: LicenseIssuer <private-key-pem-path> <new-output-xml-file> <license-id-guid> <edition> <start-utc> <end-utc> <comma-separated-features-or-dash> [machine-sha256]");
     Console.Error.WriteLine("UTC format: yyyy-MM-ddTHH:mm:ss.fffffffZ; edition: " + string.Join(", ", Enum.GetNames<LicenseEdition>()));
     Console.Error.WriteLine("Features: " + string.Join(", ", Enum.GetNames<LicenseFeature>()) + "; use '-' for no features.");
     return 2;
 }
 try
 {
+    if (!string.Equals(Path.GetExtension(args[1]), ".xml", StringComparison.OrdinalIgnoreCase))
+        throw new ArgumentException("The output file must have an .xml extension.");
     var claims = new LicenseClaims(Guid.ParseExact(args[2], "D"), OfflineLicense.ParseName<LicenseEdition>(args[3]),
         OfflineLicense.ParseUtc(args[4]), OfflineLicense.ParseUtc(args[5]),
         args[6] == "-" ? [] : args[6].Split(',').Select(OfflineLicense.ParseName<LicenseFeature>).ToArray(),
@@ -34,7 +36,7 @@ try
         output.Write(document);
         output.Flush(flushToDisk: true);
     }
-    Console.WriteLine("Issued license " + claims.LicenseId.ToString("D"));
+    Console.WriteLine("Issued XML license " + claims.LicenseId.ToString("D"));
     return 0;
 }
 catch (Exception ex) when (ex is ArgumentException or FormatException or InvalidOperationException or

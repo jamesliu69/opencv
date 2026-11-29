@@ -1,8 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 project(VisionProNative LANGUAGES CXX)
 
-find_package(OpenCV CONFIG REQUIRED COMPONENTS core imgproc imgcodecs objdetect)
-add_library(WorkbenchVision SHARED inspector.cpp quality_codes.cpp measurement_tools.cpp)
+find_package(OpenCV CONFIG REQUIRED COMPONENTS core imgproc imgcodecs objdetect calib)
+add_library(WorkbenchVision SHARED inspector.cpp quality_codes.cpp measurement_tools.cpp
+    ../../apps/vision-workbench-csharp/native/calibration_bridge.cpp)
+set_target_properties(WorkbenchVision PROPERTIES OUTPUT_NAME "VisionPro.Native")
 target_compile_features(WorkbenchVision PRIVATE cxx_std_17)
 target_include_directories(WorkbenchVision PRIVATE ${OpenCV_INCLUDE_DIRS}
     "${CMAKE_CURRENT_SOURCE_DIR}/../../apps/vision-workbench-csharp/native")

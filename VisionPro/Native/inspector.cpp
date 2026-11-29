@@ -147,7 +147,7 @@ void segment(Result& out, const cv::Mat& values, const cv::Rect& roi, const VpOp
 }
 }
 
-int vp_abi_version() { return 1; }
+int vp_abi_version() { return 2; }
 const char* vp_error() { return vw::last_error.c_str(); }
 
 int vp_open(const unsigned char* bytes, int length, void** output) {
@@ -190,11 +190,14 @@ int vp_samples(const unsigned char* bytes, int length, int width, int height,
 
 void vp_image_release(void* handle) { delete static_cast<cv::Mat*>(handle); }
 
-int vp_image_info(const void* handle, int* width, int* height, int* depth) {
+int vp_image_info(const void* handle, int* width, int* height, int* depth, int* channels, int* stride) {
     return vw::guard([&] {
-        require(width && height && depth, "Missing image info output.");
+        require(width && height && depth && channels && stride, "Missing image info output.");
         const auto& mat = image(handle);
+        require(mat.step[0] >= static_cast<size_t>(mat.cols) * mat.elemSize() &&
+            mat.step[0] <= static_cast<size_t>(std::numeric_limits<int>::max()), "Invalid image stride.");
         *width = mat.cols; *height = mat.rows; *depth = mat.depth() == CV_16U ? 16 : 8;
+        *channels = mat.channels(); *stride = static_cast<int>(mat.step[0]);
     });
 }
 

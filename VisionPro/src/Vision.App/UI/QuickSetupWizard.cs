@@ -1,6 +1,6 @@
 namespace VisionPro;
 
-internal sealed class QuickSetupWizard : Form
+internal sealed partial class QuickSetupWizard : Form
 {
     private static readonly string[] Steps =
     [
@@ -10,35 +10,11 @@ internal sealed class QuickSetupWizard : Form
 
     private readonly Guid _recipeId = Guid.NewGuid();
     private readonly Guid _toolId = Guid.NewGuid();
-    private readonly Label _heading = new() { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
-    private readonly Label _status = new() { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
-    private readonly Panel _body = new() { Dock = DockStyle.Fill };
-    private readonly Button _back = MakeButton("上一步");
-    private readonly Button _next = MakeButton("下一步");
-    private readonly Button _cancel = MakeButton("取消");
-    private readonly Button _stop = MakeButton("停止作業");
+
     private readonly List<Control> _pages = [];
 
-    private readonly TextBox _product = new() { MaxLength = 200, Width = 300 };
-    private readonly TextBox _part = new() { MaxLength = 100, Width = 240 };
-    private readonly Label _goldenInfo = Info("尚未載入標準樣本");
-    private readonly ImageCanvas _goldenCanvas = new() { Dock = DockStyle.Fill };
-    private readonly ImageCanvas _roiCanvas = new() { Dock = DockStyle.Fill, EditRegion = true };
-    private readonly Label _roiInfo = Info("請在影像上拖曳矩形");
-    private readonly ComboBox _kind = Choice<ToolKind>();
-    private readonly ComboBox _alignment = Choice<AlignmentMode>();
-    private readonly Parameters _initial = new();
-    private readonly Parameters _manual = new();
-    private readonly TextBox _trainGood = FolderBox();
-    private readonly TextBox _trainBad = FolderBox();
-    private readonly TextBox _validGood = FolderBox();
-    private readonly TextBox _validBad = FolderBox();
-    private readonly TextBox _trainingReport = ReportBox();
-    private readonly TextBox _validationReport = ReportBox();
-    private readonly TextBox _review = ReportBox();
-    private readonly Label _manualInfo = Info("建議尚未產生");
-    private readonly CheckBox _ack = new() { AutoSize = true, MaximumSize = new Size(850, 0),
-        Text = "我已核對配方參數、訓練及驗證結果；了解樣本結果不代表量產品質保證，並確認建立可編輯草稿。" };
+    private readonly Parameters _initial;
+    private readonly Parameters _manual;
 
     private byte[]? _golden;
     private string? _goldenHash;
@@ -61,39 +37,26 @@ internal sealed class QuickSetupWizard : Form
 
     internal QuickSetupWizard()
     {
-        Text = "VisionPro | 離線快速設定";
-        Font = new Font("Microsoft JhengHei UI", 10);
-        StartPosition = FormStartPosition.CenterParent;
-        AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(1050, 740);
-        MinimumSize = new Size(850, 650);
-        ShowInTaskbar = false;
-        MaximizeBox = false;
-        MinimizeBox = false;
-
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(12) };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 45));
-        _heading.Font = new Font(Font.FontFamily, 16, FontStyle.Bold);
-        _heading.ForeColor = Color.FromArgb(20, 104, 147);
-        _status.ForeColor = Color.DarkSlateGray;
-        var nav = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
-        nav.Controls.AddRange([_cancel, _next, _back, _stop]);
-        layout.Controls.Add(_heading, 0, 0);
-        layout.Controls.Add(_body, 0, 1);
-        layout.Controls.Add(_status, 0, 2);
-        layout.Controls.Add(nav, 0, 3);
-        Controls.Add(layout);
-
-        _pages.AddRange([ProductPage(), ToolPage(), TrainingPage(), ManualPage(), ValidationPage(), ReviewPage()]);
-        foreach (var page in _pages)
-        {
-            page.Dock = DockStyle.Fill;
-            _body.Controls.Add(page);
-            page.Visible = false;
-        }
+        InitializeComponent();
+        _initial = new Parameters(_initialThreshold, _initialMinArea, _initialMinCount, _initialMaxCount);
+        _manual = new Parameters(_manualThreshold, _manualMinArea, _manualMinCount, _manualMaxCount);
+        _pages.AddRange([_productPage, _toolPage, _trainingPage, _manualPage, _validationPage, _reviewPage]);
+        _trainingLimit.Text = $"僅讀取第一層支援影像，每類 1–{SampleTrainer.MaxPerLabel} 張；建議使用多樣且具代表性的樣本。";
+        foreach (var value in Enum.GetValues<AlignmentMode>()) _alignment.Items.Add(value);
+        _loadGolden.Click += async (_, _) => await RunOperation(LoadGoldenAsync);
+        _goldenFit.Click += (_, _) => Safe(_goldenCanvas.FitImage);
+        _goldenActual.Click += (_, _) => Safe(_goldenCanvas.ActualSize);
+        _wholeRoi.Click += (_, _) => Safe(() => SetRoi(new Roi(0, 0, _width, _height)));
+        _roiFit.Click += (_, _) => Safe(_roiCanvas.FitImage);
+        _roiActual.Click += (_, _) => Safe(_roiCanvas.ActualSize);
+        _trainGoodRowBrowse.Click += (_, _) => Safe(() => SelectFolder("訓練良品", _trainGood, InvalidateTraining));
+        _trainBadRowBrowse.Click += (_, _) => Safe(() => SelectFolder("訓練不良品", _trainBad, InvalidateTraining));
+        _train.Click += async (_, _) => await RunOperation(TrainAsync);
+        _restoreSuggestion.Click += (_, _) => Safe(ApplySuggestion);
+        _validGoodRowBrowse.Click += (_, _) => Safe(() => SelectFolder("驗證良品", _validGood, InvalidateValidation));
+        _validBadRowBrowse.Click += (_, _) => Safe(() => SelectFolder("驗證不良品", _validBad, InvalidateValidation));
+        _validate.Click += async (_, _) => await RunOperation(ValidateAsync);
+        _kind.Items.AddRange([ToolKind.Bright, ToolKind.Dark, ToolKind.GoldenDifference]);
         _kind.SelectedItem = ToolKind.GoldenDifference;
         _alignment.SelectedItem = AlignmentMode.Fixed;
         _kind.SelectedIndexChanged += (_, _) =>
@@ -114,74 +77,6 @@ internal sealed class QuickSetupWizard : Form
         _stop.Click += (_, _) => RequestStop();
 
         ShowStep(0);
-    }
-
-    private Control ProductPage()
-    {
-        var page = Page();
-        AddRow(page, Info("輸入產品資料，選擇一張已確認為良品的標準影像。此影像不得放入後續訓練或驗證樣本。"));
-        AddRow(page, Flow(LabelFor("產品名稱（必填）"), _product, LabelFor("料號"), _part));
-        AddRow(page, Flow(AsyncButton("選擇標準影像", LoadGoldenAsync), _goldenInfo));
-        AddRow(page, Flow(Button("適合視窗", _goldenCanvas.FitImage), Button("1:1", _goldenCanvas.ActualSize),
-            Info("滾輪縮放／右鍵平移")));
-        AddFill(page, _goldenCanvas);
-        return page;
-    }
-
-    private Control ToolPage()
-    {
-        var page = Page();
-        AddRow(page, Info("選擇缺陷特徵；左鍵拖曳框選檢測區。亮／暗缺陷使用固定座標；標準差異可選擇平移配準。"));
-        AddRow(page, Flow(LabelFor("缺陷類型"), _kind, LabelFor("定位方式"), _alignment));
-        AddRow(page, _initial.View);
-        AddRow(page, Flow(Button("全圖 ROI", () => SetRoi(new Roi(0, 0, _width, _height))),
-            Button("適合視窗", _roiCanvas.FitImage), Button("1:1", _roiCanvas.ActualSize), _roiInfo));
-        AddFill(page, _roiCanvas);
-        return page;
-    }
-
-    private Control TrainingPage()
-    {
-        var page = Page();
-        AddRow(page, Info("選擇已分好類別的資料夾。以實際 OpenCV 檢測比較候選門檻；其他設定保持固定。這是規則式參數搜尋。"));
-        AddRow(page, Info($"僅讀取第一層支援影像，每類 1–{SampleTrainer.MaxPerLabel} 張；建議使用多樣且具代表性的樣本。"));
-        AddRow(page, FolderRow("訓練良品", _trainGood, InvalidateTraining));
-        AddRow(page, FolderRow("訓練不良品", _trainBad, InvalidateTraining));
-        AddRow(page, Flow(AsyncButton("計算參數建議", TrainAsync), Info("同一影像不可以重複使用（以檔案 SHA-256 比對）")));
-        AddFill(page, _trainingReport);
-        return page;
-    }
-
-    private Control ManualPage()
-    {
-        var page = Page();
-        AddRow(page, Info("保留建議門檻，或依現場缺陷尺寸與允收件數手動調整。這些設定將用於下一步獨立驗證。"));
-        AddRow(page, _manualInfo);
-        AddRow(page, _manual.View);
-        AddRow(page, Flow(Button("恢復訓練建議", ApplySuggestion)));
-        AddFill(page, Info("門檻：像素亮度／差值（原始位元深度）。\n最小面積：納入檢測的連通物件像素數。\n最少／最多件數：允收的有效物件數，最多 -1 代表不限。\n例如最多 0 件，代表找到一個有效缺陷即判 NG。"));
-        return page;
-    }
-
-    private Control ValidationPage()
-    {
-        var page = Page();
-        AddRow(page, Info("使用從未用於參數搜尋或標準樣本的獨立良品、不良品。只評估目前設定，不自動調整。"));
-        AddRow(page, Info("若依已看過的驗證結果修改參數，必須更換全新驗證影像；已使用的驗證內容也不可再拿來訓練。"));
-        AddRow(page, FolderRow("驗證良品", _validGood, InvalidateValidation));
-        AddRow(page, FolderRow("驗證不良品", _validBad, InvalidateValidation));
-        AddRow(page, Flow(AsyncButton("執行獨立驗證", ValidateAsync)));
-        AddFill(page, _validationReport);
-        return page;
-    }
-
-    private Control ReviewPage()
-    {
-        var page = Page();
-        AddRow(page, Info("確認產品、ROI、參數與樣本結果後，建立可編輯草稿。這一步不發布、不啟動設備。"));
-        AddRow(page, _ack);
-        AddFill(page, _review);
-        return page;
     }
 
     private void Next()
@@ -256,7 +151,7 @@ internal sealed class QuickSetupWizard : Form
     {
         using var dialog = new OpenFileDialog
         {
-            Filter = "影像檔案|*.png;*.bmp;*.jpg;*.jpeg;*.tif;*.tiff", CheckFileExists = true
+            Filter = "影像檔案|*.png;*.bmp;*.jpg;*.jpeg;*.pgm;*.ppm", CheckFileExists = true
         };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         string path = dialog.FileName;
@@ -526,90 +421,36 @@ internal sealed class QuickSetupWizard : Form
         MessageBox.Show(this, ex.Message, "快速設定", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
-    private Button AsyncButton(string label, Func<CancellationToken, IProgress<string>, Task> action)
+    private void SelectFolder(string label, TextBox target, Action changed)
     {
-        var button = MakeButton(label);
-        button.Click += async (_, _) => await RunOperation(action);
-        return button;
+        using var dialog = new FolderBrowserDialog { Description = label };
+        if (Directory.Exists(target.Text)) dialog.SelectedPath = target.Text;
+        if (dialog.ShowDialog(this) != DialogResult.OK ||
+            string.Equals(target.Text, dialog.SelectedPath, StringComparison.OrdinalIgnoreCase)) return;
+        target.Text = dialog.SelectedPath;
+        changed();
     }
-
-    private Button Button(string label, Action action)
-    {
-        var button = MakeButton(label);
-        button.Click += (_, _) => Safe(action);
-        return button;
-    }
-
-    private Control FolderRow(string label, TextBox target, Action changed)
-        => Flow(LabelFor(label), target, Button("選擇資料夾", () =>
-        {
-            using var dialog = new FolderBrowserDialog { Description = label };
-            if (Directory.Exists(target.Text)) dialog.SelectedPath = target.Text;
-            if (dialog.ShowDialog(this) != DialogResult.OK ||
-                string.Equals(target.Text, dialog.SelectedPath, StringComparison.OrdinalIgnoreCase)) return;
-            target.Text = dialog.SelectedPath;
-            changed();
-        }));
 
     private static string RequiredFolder(TextBox box) => Directory.Exists(box.Text)
         ? box.Text : throw new InvalidOperationException("請選擇有效的良品與不良品資料夾。");
-    private static TextBox FolderBox() => new() { Width = 520, ReadOnly = true };
-    private static TextBox ReportBox() => new()
-    {
-        Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, WordWrap = false,
-        ScrollBars = ScrollBars.Both, BackColor = Color.White, Font = new Font("Microsoft JhengHei UI", 10)
-    };
-    private static Label Info(string text) => new() { Text = text, AutoSize = true, MaximumSize = new Size(850, 0), Padding = new Padding(2, 4, 2, 4) };
-    private static Label LabelFor(string text) => new() { Text = text, AutoSize = true, Margin = new Padding(4, 9, 4, 3) };
-    private static Button MakeButton(string label) => new() { Text = label, AutoSize = true, MinimumSize = new Size(90, 32) };
-    private static ComboBox Choice<T>() where T : struct, Enum
-    {
-        var combo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170 };
-        foreach (var value in Enum.GetValues<T>()) combo.Items.Add(value);
-        return combo;
-    }
-
-    private static TableLayoutPanel Page() => new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 0 };
-    private static void AddRow(TableLayoutPanel page, Control control)
-    {
-        int row = page.RowCount++;
-        page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        control.Dock = DockStyle.Top;
-        page.Controls.Add(control, 0, row);
-    }
-
-    private static void AddFill(TableLayoutPanel page, Control control)
-    {
-        int row = page.RowCount++;
-        page.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        control.Dock = DockStyle.Fill;
-        page.Controls.Add(control, 0, row);
-    }
-
-    private static FlowLayoutPanel Flow(params Control[] controls)
-    {
-        var flow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
-        flow.Controls.AddRange(controls);
-        return flow;
-    }
-
     private sealed class Parameters
     {
-        private readonly NumericUpDown _threshold = Number(0, 255, 128);
-        private readonly NumericUpDown _minArea = Number(1, 40000000, 5);
-        private readonly NumericUpDown _minCount = Number(0, 40000000, 0);
-        private readonly NumericUpDown _maxCount = Number(-1, 40000000, 0);
-        internal Control View { get; }
+        private readonly NumericUpDown _threshold;
+        private readonly NumericUpDown _minArea;
+        private readonly NumericUpDown _minCount;
+        private readonly NumericUpDown _maxCount;
         internal event Action? Changed;
         internal int Threshold => (int)_threshold.Value;
         internal int MinArea => (int)_minArea.Value;
         internal int MinCount => (int)_minCount.Value;
         internal int MaxCount => (int)_maxCount.Value;
 
-        internal Parameters()
+        internal Parameters(NumericUpDown threshold, NumericUpDown minArea, NumericUpDown minCount, NumericUpDown maxCount)
         {
-            View = Flow(LabelFor("門檻"), _threshold, LabelFor("最小面積 px²"), _minArea,
-                LabelFor("最少件數"), _minCount, LabelFor("最多件數 (-1 不限)"), _maxCount);
+            _threshold = threshold;
+            _minArea = minArea;
+            _minCount = minCount;
+            _maxCount = maxCount;
             foreach (var control in new[] { _threshold, _minArea, _minCount, _maxCount })
                 control.ValueChanged += (_, _) => Changed?.Invoke();
         }
@@ -631,7 +472,5 @@ internal sealed class QuickSetupWizard : Form
             _maxCount.Value = other.MaxCount;
         }
 
-        private static NumericUpDown Number(int minimum, int maximum, int value) =>
-            new() { Minimum = minimum, Maximum = maximum, Value = value, Width = 105, ThousandsSeparator = true };
     }
 }

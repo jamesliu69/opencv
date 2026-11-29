@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="$this.Text" xml:space="preserve"><value>VisionPro 品質報表</value></data>
+  <data name="_header.Text" xml:space="preserve"><value>品質統計與製程能力</value></data>
+  <data name="_dailyTab.Text" xml:space="preserve"><value>每日良率</value></data>
+  <data name="_paretoTab.Text" xml:space="preserve"><value>NG 工具 Pareto</value></data>
+  <data name="_measurementTab.Text" xml:space="preserve"><value>量測統計</value></data>
+  <data name="_capabilityTab.Text" xml:space="preserve"><value>能力指標／SPC</value></data>
+  <data name="_spcTitle.Text" xml:space="preserve"><value>選擇量測項目以查看 X-bar / R 管制圖。</value></data>
+  <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
+  <data name="_export.Text" xml:space="preserve"><value>匯出完整 6 CSV</value></data>
+  <data name="_status.Text" xml:space="preserve"><value>良率 = OK / (OK + NG)</value></data>
+  <data name="_dailyGridCol0.HeaderText" xml:space="preserve"><value>日期</value></data>
+  <data name="_dailyGridCol1.HeaderText" xml:space="preserve"><value>總量</value></data>
+  <data name="_dailyGridCol2.HeaderText" xml:space="preserve"><value>OK</value></data>
+  <data name="_dailyGridCol3.HeaderText" xml:space="preserve"><value>NG</value></data>
+  <data name="_dailyGridCol4.HeaderText" xml:space="preserve"><value>錯誤</value></data>
+  <data name="_dailyGridCol5.HeaderText" xml:space="preserve"><value>逾時</value></data>
+  <data name="_dailyGridCol6.HeaderText" xml:space="preserve"><value>未檢測</value></data>
+  <data name="_dailyGridCol7.HeaderText" xml:space="preserve"><value>良率</value></data>
+  <data name="_dailyGridCol8.HeaderText" xml:space="preserve"><value>平均週期 ms</value></data>
+  <data name="_paretoGridCol0.HeaderText" xml:space="preserve"><value>Recipe ID</value></data>
+  <data name="_paretoGridCol1.HeaderText" xml:space="preserve"><value>版本</value></data>
+  <data name="_paretoGridCol2.HeaderText" xml:space="preserve"><value>工具 ID</value></data>
+  <data name="_paretoGridCol3.HeaderText" xml:space="preserve"><value>工具名稱</value></data>
+  <data name="_paretoGridCol4.HeaderText" xml:space="preserve"><value>NG 次數</value></data>
+  <data name="_paretoGridCol5.HeaderText" xml:space="preserve"><value>缺陷數</value></data>
+  <data name="_paretoGridCol6.HeaderText" xml:space="preserve"><value>比例</value></data>
+  <data name="_paretoGridCol7.HeaderText" xml:space="preserve"><value>累積比例</value></data>
+  <data name="_paretoGridCol8.HeaderText" xml:space="preserve"><value>Recipe SHA-256</value></data>
+  <data name="_measurementGridCol0.HeaderText" xml:space="preserve"><value>Recipe ID</value></data>
+  <data name="_measurementGridCol1.HeaderText" xml:space="preserve"><value>版本</value></data>
+  <data name="_measurementGridCol2.HeaderText" xml:space="preserve"><value>工具 ID</value></data>
+  <data name="_measurementGridCol3.HeaderText" xml:space="preserve"><value>工具名稱</value></data>
+  <data name="_measurementGridCol4.HeaderText" xml:space="preserve"><value>量測項目</value></data>
+  <data name="_measurementGridCol5.HeaderText" xml:space="preserve"><value>單位</value></data>
+  <data name="_measurementGridCol6.HeaderText" xml:space="preserve"><value>有效樣本</value></data>
+  <data name="_measurementGridCol7.HeaderText" xml:space="preserve"><value>平均</value></data>
+  <data name="_measurementGridCol8.HeaderText" xml:space="preserve"><value>最小</value></data>
+  <data name="_measurementGridCol9.HeaderText" xml:space="preserve"><value>最大</value></data>
+  <data name="_measurementGridCol10.HeaderText" xml:space="preserve"><value>樣本 SD</value></data>
+  <data name="_measurementGridCol11.HeaderText" xml:space="preserve"><value>應有工件</value></data>
+  <data name="_measurementGridCol12.HeaderText" xml:space="preserve"><value>無效</value></data>
+  <data name="_measurementGridCol13.HeaderText" xml:space="preserve"><value>缺失</value></data>
+  <data name="_measurementGridCol14.HeaderText" xml:space="preserve"><value>Recipe SHA-256</value></data>
+  <data name="_capabilityGridCol0.HeaderText" xml:space="preserve"><value>Recipe ID</value></data>
+  <data name="_capabilityGridCol1.HeaderText" xml:space="preserve"><value>版本</value></data>
+  <data name="_capabilityGridCol2.HeaderText" xml:space="preserve"><value>工具 ID</value></data>
+  <data name="_capabilityGridCol3.HeaderText" xml:space="preserve"><value>工具名稱</value></data>
+  <data name="_capabilityGridCol4.HeaderText" xml:space="preserve"><value>量測項目</value></data>
+  <data name="_capabilityGridCol5.HeaderText" xml:space="preserve"><value>單位</value></data>
+  <data name="_capabilityGridCol6.HeaderText" xml:space="preserve"><value>LSL</value></data>
+  <data name="_capabilityGridCol7.HeaderText" xml:space="preserve"><value>USL</value></data>
+  <data name="_capabilityGridCol8.HeaderText" xml:space="preserve"><value>樣本</value></data>
+  <data name="_capabilityGridCol9.HeaderText" xml:space="preserve"><value>子組</value></data>
+  <data name="_capabilityGridCol10.HeaderText" xml:space="preserve"><value>組大小</value></data>
+  <data name="_capabilityGridCol11.HeaderText" xml:space="preserve"><value>組內 σ</value></data>
+  <data name="_capabilityGridCol12.HeaderText" xml:space="preserve"><value>整體 σ</value></data>
+  <data name="_capabilityGridCol13.HeaderText" xml:space="preserve"><value>Cp</value></data>
+  <data name="_capabilityGridCol14.HeaderText" xml:space="preserve"><value>Cpk</value></data>
+  <data name="_capabilityGridCol15.HeaderText" xml:space="preserve"><value>Pp</value></data>
+  <data name="_capabilityGridCol16.HeaderText" xml:space="preserve"><value>Ppk</value></data>
+  <data name="_capabilityGridCol17.HeaderText" xml:space="preserve"><value>不可用原因</value></data>
+  <data name="_capabilityGridCol18.HeaderText" xml:space="preserve"><value>量測條件</value></data>
+  <data name="_capabilityGridCol19.HeaderText" xml:space="preserve"><value>Recipe SHA-256</value></data>
+</root>

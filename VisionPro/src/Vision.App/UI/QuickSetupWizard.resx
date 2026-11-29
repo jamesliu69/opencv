@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="_back.Text" xml:space="preserve"><value>上一步</value></data>
+  <data name="_next.Text" xml:space="preserve"><value>下一步</value></data>
+  <data name="_cancel.Text" xml:space="preserve"><value>取消</value></data>
+  <data name="_stop.Text" xml:space="preserve"><value>停止作業</value></data>
+  <data name="_goldenInfo.Text" xml:space="preserve"><value>尚未載入標準樣本</value></data>
+  <data name="_roiInfo.Text" xml:space="preserve"><value>請在影像上拖曳矩形</value></data>
+  <data name="_manualInfo.Text" xml:space="preserve"><value>建議尚未產生</value></data>
+  <data name="_ack.Text" xml:space="preserve"><value>我已核對配方參數、訓練及驗證結果；了解樣本結果不代表量產品質保證，並確認建立可編輯草稿。</value></data>
+  <data name="_productHint.Text" xml:space="preserve"><value>輸入產品資料，選擇一張已確認為良品的標準影像。此影像不得放入後續訓練或驗證樣本。</value></data>
+  <data name="_productLabel.Text" xml:space="preserve"><value>產品名稱（必填）</value></data>
+  <data name="_partLabel.Text" xml:space="preserve"><value>料號</value></data>
+  <data name="_loadGolden.Text" xml:space="preserve"><value>選擇標準影像</value></data>
+  <data name="_goldenFit.Text" xml:space="preserve"><value>適合視窗</value></data>
+  <data name="_goldenActual.Text" xml:space="preserve"><value>1:1</value></data>
+  <data name="_goldenViewHint.Text" xml:space="preserve"><value>滾輪縮放／右鍵平移</value></data>
+  <data name="_toolHint.Text" xml:space="preserve"><value>選擇缺陷特徵；左鍵拖曳框選檢測區。亮／暗缺陷使用固定座標；標準差異可選擇平移配準。</value></data>
+  <data name="_kindLabel.Text" xml:space="preserve"><value>缺陷類型</value></data>
+  <data name="_alignmentLabel.Text" xml:space="preserve"><value>定位方式</value></data>
+  <data name="_initialThresholdLabel.Text" xml:space="preserve"><value>門檻</value></data>
+  <data name="_initialMinAreaLabel.Text" xml:space="preserve"><value>最小面積 px²</value></data>
+  <data name="_initialMinCountLabel.Text" xml:space="preserve"><value>最少件數</value></data>
+  <data name="_initialMaxCountLabel.Text" xml:space="preserve"><value>最多件數 (-1 不限)</value></data>
+  <data name="_wholeRoi.Text" xml:space="preserve"><value>全圖 ROI</value></data>
+  <data name="_roiFit.Text" xml:space="preserve"><value>適合視窗</value></data>
+  <data name="_roiActual.Text" xml:space="preserve"><value>1:1</value></data>
+  <data name="_trainingHint.Text" xml:space="preserve"><value>選擇已分好類別的資料夾。以實際 OpenCV 檢測比較候選門檻；其他設定保持固定。這是規則式參數搜尋。</value></data>
+  <data name="_trainingLimit.Text" xml:space="preserve"><value></value></data>
+  <data name="_trainGoodRowLabel.Text" xml:space="preserve"><value>訓練良品</value></data>
+  <data name="_trainGoodRowBrowse.Text" xml:space="preserve"><value>選擇資料夾</value></data>
+  <data name="_trainBadRowLabel.Text" xml:space="preserve"><value>訓練不良品</value></data>
+  <data name="_trainBadRowBrowse.Text" xml:space="preserve"><value>選擇資料夾</value></data>
+  <data name="_train.Text" xml:space="preserve"><value>計算參數建議</value></data>
+  <data name="_hashHint.Text" xml:space="preserve"><value>同一影像不可以重複使用（以檔案 SHA-256 比對）</value></data>
+  <data name="_manualHint.Text" xml:space="preserve"><value>保留建議門檻，或依現場缺陷尺寸與允收件數手動調整。這些設定將用於下一步獨立驗證。</value></data>
+  <data name="_manualThresholdLabel.Text" xml:space="preserve"><value>門檻</value></data>
+  <data name="_manualMinAreaLabel.Text" xml:space="preserve"><value>最小面積 px²</value></data>
+  <data name="_manualMinCountLabel.Text" xml:space="preserve"><value>最少件數</value></data>
+  <data name="_manualMaxCountLabel.Text" xml:space="preserve"><value>最多件數 (-1 不限)</value></data>
+  <data name="_restoreSuggestion.Text" xml:space="preserve"><value>恢復訓練建議</value></data>
+  <data name="_manualDetails.Text" xml:space="preserve"><value>門檻：像素亮度／差值（原始位元深度）。
+最小面積：納入檢測的連通物件像素數。
+最少／最多件數：允收的有效物件數，最多 -1 代表不限。
+例如最多 0 件，代表找到一個有效缺陷即判 NG。</value></data>
+  <data name="_validationHint.Text" xml:space="preserve"><value>使用從未用於參數搜尋或標準樣本的獨立良品、不良品。只評估目前設定，不自動調整。</value></data>
+  <data name="_validationWarning.Text" xml:space="preserve"><value>若依已看過的驗證結果修改參數，必須更換全新驗證影像；已使用的驗證內容也不可再拿來訓練。</value></data>
+  <data name="_validGoodRowLabel.Text" xml:space="preserve"><value>驗證良品</value></data>
+  <data name="_validGoodRowBrowse.Text" xml:space="preserve"><value>選擇資料夾</value></data>
+  <data name="_validBadRowLabel.Text" xml:space="preserve"><value>驗證不良品</value></data>
+  <data name="_validBadRowBrowse.Text" xml:space="preserve"><value>選擇資料夾</value></data>
+  <data name="_validate.Text" xml:space="preserve"><value>執行獨立驗證</value></data>
+  <data name="_reviewHint.Text" xml:space="preserve"><value>確認產品、ROI、參數與樣本結果後，建立可編輯草稿。這一步不發布、不啟動設備。</value></data>
+  <data name="$this.Text" xml:space="preserve"><value>VisionPro | 離線快速設定</value></data>
+</root>

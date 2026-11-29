@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="$this.Text" xml:space="preserve"><value>VisionPro · Log 歷史查詢</value></data>
+  <data name="_categoryLabel.Text" xml:space="preserve"><value>類型</value></data>
+  <data name="_fromLabel.Text" xml:space="preserve"><value>起日</value></data>
+  <data name="_toLabel.Text" xml:space="preserve"><value>迄日</value></data>
+  <data name="_keywordLabel.Text" xml:space="preserve"><value>關鍵字／Request ID</value></data>
+  <data name="_searchButton.Text" xml:space="preserve"><value>搜尋</value></data>
+  <data name="_cancelButton.Text" xml:space="preserve"><value>取消</value></data>
+  <data name="_status.Text" xml:space="preserve"><value>選擇條件後搜尋，點選記錄可閱讀完整訊息及例外堆疊。</value></data>
+  <data name="_timeColumn.HeaderText" xml:space="preserve"><value>時間</value></data>
+  <data name="_levelColumn.HeaderText" xml:space="preserve"><value>等級</value></data>
+  <data name="_messageColumn.HeaderText" xml:space="preserve"><value>訊息</value></data>
+</root>

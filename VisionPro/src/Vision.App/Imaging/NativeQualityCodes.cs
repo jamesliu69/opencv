@@ -129,7 +129,7 @@ internal sealed class QrResultHandle : SafeHandleZeroOrMinusOneIsInvalid
 
 internal static class QualityCodesMethods
 {
-    private const string Library = "WorkbenchVision.dll";
+    private const string Library = "VisionPro.Native.dll";
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct Quality

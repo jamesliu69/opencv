@@ -1,180 +1,622 @@
 using System.Globalization;
 using System.Text;
-using System.Text.Json;
-using Microsoft.Data.Sqlite;
+using System.Xml.Linq;
+using static VisionPro.AtomicFileMutation;
 
 namespace VisionPro;
 
+/// <summary>單一寫入者、不可變檢測資料、原子目錄提交及可重建的日分區 CSV。</summary>
 internal sealed class ResultRepository
 {
-    private readonly string _connectionString;
+    private const string Layout = "VisionPro.Results/2";
+    private const long MinimumFreeBytes = 64L * 1024 * 1024;
+    private readonly string _root;
+    private readonly object _gate = new();
+    private string IndexRoot => Path.Combine(_root, "_index");
+    private string PendingRoot => Path.Combine(_root, "_pending");
+    private string RecoveryRoot => Path.Combine(_root, "_recovery");
 
-    internal ResultRepository(string databasePath)
+    internal sealed record Filter(DateTimeOffset? FromInclusive = null, DateTimeOffset? ToExclusive = null,
+        Guid? RecipeId = null, int? RecipeVersion = null, string? Serial = null, string? Lot = null,
+        InspectionStatus? Status = null, Guid? RequestId = null, string? CameraId = null);
+    internal sealed record Aggregate(long OK, long NG, long ERROR, long TIMEOUT, long NOT_INSPECTED)
     {
-        string path = Path.GetFullPath(databasePath);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = path, Mode = SqliteOpenMode.ReadWriteCreate, DefaultTimeout = 5, Pooling = false
-        }.ToString();
-        using var db = Open();
-        using var command = db.CreateCommand();
-        command.CommandText = """
-            PRAGMA journal_mode=WAL;
-            CREATE TABLE IF NOT EXISTS inspection_results (
-                request_id TEXT PRIMARY KEY,
-                serial TEXT NOT NULL,
-                lot TEXT NOT NULL,
-                captured_at TEXT NOT NULL,
-                recipe_id TEXT NOT NULL,
-                recipe_version INTEGER NOT NULL,
-                recipe_hash TEXT NOT NULL,
-                status TEXT NOT NULL CHECK(status IN ('OK','NG','ERROR','TIMEOUT','NOT_INSPECTED')),
-                elapsed_ms REAL NOT NULL,
-                machine TEXT NOT NULL,
-                camera TEXT NOT NULL,
-                algorithm TEXT NOT NULL,
-                record_json TEXT NOT NULL,
-                raw_image BLOB,
-                overlay_png BLOB
-            );
-            CREATE INDEX IF NOT EXISTS ix_results_time ON inspection_results(captured_at);
-            CREATE INDEX IF NOT EXISTS ix_results_serial ON inspection_results(serial);
-            CREATE INDEX IF NOT EXISTS ix_results_lot ON inspection_results(lot);
-            """;
-        command.ExecuteNonQuery();
+        internal long Total => OK + NG + ERROR + TIMEOUT + NOT_INSPECTED;
+        internal double? Yield => OK + NG == 0 ? null : (double)OK / (OK + NG);
     }
 
-    private SqliteConnection Open()
+    internal ResultRepository(string directory)
     {
-        var db = new SqliteConnection(_connectionString);
-        try
+        _root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        Directory.CreateDirectory(_root);
+        using var guard = AcquireLock(create: true);
+        string marker = Path.Combine(_root, "Layout.txt");
+        if (!File.Exists(marker))
         {
-            db.Open();
-            using var command = db.CreateCommand();
-            command.CommandText = "PRAGMA synchronous=FULL;";
-            command.ExecuteNonQuery();
-            return db;
+            if (Directory.EnumerateFileSystemEntries(_root).Any(p => Path.GetFileName(p) != "Storage.lock"))
+                throw new InvalidDataException("檢測資料目錄非空，缺少格式識別檔。");
+            Directory.CreateDirectory(IndexRoot);
+            Directory.CreateDirectory(PendingRoot);
+            Directory.CreateDirectory(RecoveryRoot);
+            ResultFileCodec.WriteFile(marker, ResultFileCodec.Utf8.GetBytes(Layout));
         }
-        catch
+        RequireLayout();
+        RecoverPending();
+    }
+
+    private FileStream AcquireLock(bool create = false)
+    {
+        string path = Path.Combine(_root, "Storage.lock");
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
         {
-            db.Dispose();
-            throw;
+            try { return new FileStream(path, create ? FileMode.OpenOrCreate : FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33 && timer.Elapsed < TimeSpan.FromSeconds(5))
+            { Thread.Sleep(20); }
         }
+    }
+
+    internal static void MoveDirectoryAtomic(string source, string destination) =>
+        RetryFileMutation(() => Directory.Move(source, destination));
+
+    private void RequireLayout()
+    {
+        if (File.ReadAllText(Path.Combine(_root, "Layout.txt"), ResultFileCodec.Utf8) != Layout ||
+            !Directory.Exists(IndexRoot) || !Directory.Exists(PendingRoot) || !Directory.Exists(RecoveryRoot))
+            throw new InvalidDataException("檢測資料目錄不完整。");
+    }
+
+    internal long? FreeBytes
+    {
+        get
+        {
+            try { return new DriveInfo(Path.GetPathRoot(_root)!).AvailableFreeSpace; }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+    }
+
+    private static string Relative(InspectionRecord r)
+    {
+        DateTimeOffset utc = r.Timestamp.ToUniversalTime();
+        return utc.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture) + "/" + r.Status + "/" +
+            utc.Ticks.ToString("D19", CultureInfo.InvariantCulture) + "-" + r.RequestId.ToString("N");
+    }
+
+    private string ResolveRecord(string relative, Guid id)
+    {
+        string[] parts = relative.Split('/');
+        if (parts.Length != 5 || parts[0].Length != 4 || parts[1].Length != 2 || parts[2].Length != 2 ||
+            !DateTime.TryParseExact(string.Join('/', parts.Take(3)), "yyyy/MM/dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var date) ||
+            !Enum.TryParse<InspectionStatus>(parts[3], false, out var status) || !Enum.IsDefined(status) ||
+            status.ToString() != parts[3] || parts[4].Length != 52 || parts[4][19] != '-' ||
+            !long.TryParse(parts[4].AsSpan(0, 19), NumberStyles.None, CultureInfo.InvariantCulture, out long ticks) ||
+            ticks < DateTime.MinValue.Ticks || ticks > DateTime.MaxValue.Ticks ||
+            new DateTime(ticks, DateTimeKind.Utc).Date != date.Date || parts[4][20..] != id.ToString("N"))
+            throw new InvalidDataException("檢測紀錄路徑索引損壞。");
+        return Path.Combine(_root, Path.Combine(parts));
+    }
+
+    private string IndexPath(Guid id)
+    {
+        string value = id.ToString("N");
+        return Path.Combine(IndexRoot, value[..2], value + ".txt");
+    }
+
+    private static string RecordIdFromDirectory(string path)
+    {
+        string name = Path.GetFileName(path);
+        if (name.Length != 52 || name[19] != '-') throw new InvalidDataException("檢測目錄名稱無效。");
+        return name[20..];
+    }
+
+    private static Guid IdFromDirectory(string path) => Guid.ParseExact(RecordIdFromDirectory(path), "N");
+    private static string ReadText(string path) => File.ReadAllText(path, ResultFileCodec.Utf8);
+    private static void WriteText(string path, string value) => ResultFileCodec.WriteFile(path, ResultFileCodec.Utf8.GetBytes(value));
+
+    private string? Find(Guid id)
+    {
+        // 查詢指定 RequestId 時，避免看到提交前已建立但尚未發布的索引。
+        using var guard = AcquireLock();
+        return FindLocked(id);
+    }
+
+    private string? FindLocked(Guid id)
+    {
+        string index = IndexPath(id);
+        if (!File.Exists(index)) return null;
+        string path = ResolveRecord(ReadText(index), id);
+        return Directory.Exists(path) ? path : throw new InvalidDataException("RequestId 索引指向不存在的檢測紀錄。");
     }
 
     internal void Insert(InspectionRecord record, byte[]? raw, byte[]? overlay)
     {
-        if (raw is not null && !string.Equals(record.SourceHash,
-            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(raw)), StringComparison.Ordinal))
+        ArgumentNullException.ThrowIfNull(record);
+        if (record.RequestId == Guid.Empty || !Enum.IsDefined(record.Status))
+            throw new ArgumentException("檢測 RequestId 或狀態無效。");
+        if (raw is not null && record.SourceHash != ResultFileCodec.Hash(raw))
             throw new InvalidDataException("檢測影像雜湊與紀錄不符。");
-        if (record.Status is InspectionStatus.OK or InspectionStatus.NG && raw is null)
-            throw new InvalidDataException("完成的檢測必須保存來源影像。");
-        using var db = Open();
-        using var transaction = db.BeginTransaction();
-        using var command = db.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = """
-            INSERT INTO inspection_results
-            (request_id,serial,lot,captured_at,recipe_id,recipe_version,recipe_hash,status,elapsed_ms,machine,camera,algorithm,record_json,raw_image,overlay_png)
-            VALUES ($id,$serial,$lot,$time,$recipe,$version,$hash,$status,$ms,$machine,$camera,$algorithm,$json,$raw,$overlay)
-            """;
-        command.Parameters.AddWithValue("$id", record.RequestId.ToString("N"));
-        command.Parameters.AddWithValue("$serial", record.Serial);
-        command.Parameters.AddWithValue("$lot", record.Lot);
-        command.Parameters.AddWithValue("$time", record.Timestamp.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
-        command.Parameters.AddWithValue("$recipe", record.RecipeId.ToString("N"));
-        command.Parameters.AddWithValue("$version", record.RecipeVersion);
-        command.Parameters.AddWithValue("$hash", record.RecipeHash);
-        command.Parameters.AddWithValue("$status", record.Status.ToString());
-        command.Parameters.AddWithValue("$ms", record.ElapsedMs);
-        command.Parameters.AddWithValue("$machine", Environment.MachineName);
-        command.Parameters.AddWithValue("$camera", "offline-file");
-        command.Parameters.AddWithValue("$algorithm", $"VisionPro-ABI-{NativeInspector.AbiVersion}");
-        command.Parameters.AddWithValue("$json", JsonSerializer.Serialize(record, VisionJson.Options));
-        command.Parameters.Add("$raw", SqliteType.Blob).Value = (object?)raw ?? DBNull.Value;
-        command.Parameters.Add("$overlay", SqliteType.Blob).Value = (object?)overlay ?? DBNull.Value;
-        command.ExecuteNonQuery();
-        transaction.Commit();
+        if (raw is null && (!string.IsNullOrEmpty(record.SourceHash) || record.Status is InspectionStatus.OK or InspectionStatus.NG))
+            throw new InvalidDataException("完成的檢測或具有來源雜湊的紀錄必須保存來源影像。");
+        if (raw is { Length: 0 } || overlay is { Length: 0 })
+            throw new InvalidDataException("影像不可為空。");
+        ResultFileCodec.ValidateFrame(record);
+
+        lock (_gate)
+        using (AcquireLock())
+        {
+            RequireLayout();
+            RecoverPending();
+            if (File.Exists(IndexPath(record.RequestId)))
+                throw new InvalidOperationException($"RequestId {record.RequestId:N} 已存在，不得重複計數。");
+            long bytes = (long)(raw?.Length ?? 0) + (overlay?.Length ?? 0);
+            if (FreeBytes is long free && free < bytes + MinimumFreeBytes)
+                throw new IOException("檢測儲存空間不足，請備份並釋放空間後復原。");
+
+            string relative = Relative(record);
+            string destination = ResolveRecord(relative, record.RequestId);
+            string day = Path.GetDirectoryName(Path.GetDirectoryName(destination)!)!;
+            string pending = Path.Combine(PendingRoot, record.RequestId.ToString("N"));
+            string payload = Path.Combine(pending, "Payload");
+            Directory.CreateDirectory(payload);
+            // 日誌先落盤；提交後若 CSV 投影尚未完成，復原時可定位受影響的日期。
+            WriteText(Path.Combine(pending, "Journal.txt"), relative);
+            string? sourceName = raw is null ? null : ResultFileCodec.SourceName(raw);
+            var stored = new ResultFileCodec.Stored(record, Environment.MachineName, record.CameraId ?? "",
+                $"VisionPro-ABI-{NativeInspector.AbiVersion}", sourceName,
+                overlay is null ? null : "Overlay.png", overlay is null ? null : ResultFileCodec.Hash(overlay));
+            if (raw is not null) ResultFileCodec.WriteFile(Path.Combine(payload, sourceName!), raw);
+            if (overlay is not null) ResultFileCodec.WriteFile(Path.Combine(payload, "Overlay.png"), overlay);
+            string recordPath = Path.Combine(payload, "Record.xml");
+            ResultFileCodec.WriteXml(recordPath, ResultFileCodec.Encode(stored));
+            WriteText(Path.Combine(payload, "Inspection.csv"), ResultFileCodec.InspectionRow(stored, relative) + "\r\n");
+            WriteText(Path.Combine(payload, "Measurements.csv"), string.Concat(ResultFileCodec.MeasurementRows(stored).Select(row => row + "\r\n")));
+            ResultFileCodec.WriteXml(Path.Combine(payload, "Manifest.xml"), new XElement("Manifest",
+                new XAttribute("format", 1), Directory.EnumerateFiles(payload).OrderBy(Path.GetFileName, StringComparer.Ordinal)
+                    .Select(p => new XElement("File", new XAttribute("name", Path.GetFileName(p)),
+                        new XAttribute("sha256", ResultFileCodec.HashFile(p))))));
+            _ = Load(payload, verifyAll: true);
+
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            string index = IndexPath(record.RequestId);
+            Directory.CreateDirectory(Path.GetDirectoryName(index)!);
+            // 索引於原子目錄搬移之前建立；未提交時日誌能撤銷索引且保留原始資料。
+            WriteText(index, relative);
+            MoveDirectoryAtomic(payload, destination);
+            AppendCsv(day, destination);
+            RetryFileMutation(() => Directory.Delete(pending, recursive: true));
+        }
     }
 
-    internal IReadOnlyList<InspectionRecord> Query(int limit = 200) => QueryFiltered(null, null, null, null, limit);
+    private static void AppendCsv(string day, string recordDirectory)
+    {
+        Append(Path.Combine(day, "Inspection.csv"), ResultFileCodec.InspectionHeader, Path.Combine(recordDirectory, "Inspection.csv"));
+        Append(Path.Combine(day, "Measurements.csv"), ResultFileCodec.MeasurementHeader, Path.Combine(recordDirectory, "Measurements.csv"));
+    }
 
-    internal IReadOnlyList<InspectionRecord> QueryFiltered(string? serial, string? lot,
-        DateTimeOffset? start, DateTimeOffset? end, int limit = 200)
+    private static void Append(string destination, string header, string fragment)
+    {
+        using var output = new FileStream(destination, FileMode.Append, FileAccess.Write, FileShare.Read);
+        if (output.Length == 0) output.Write(ResultFileCodec.Utf8.GetBytes(header + "\r\n"));
+        using var input = File.OpenRead(fragment);
+        input.CopyTo(output);
+        output.Flush(true);
+    }
+
+    private void RecoverPending()
+    {
+        foreach (string pending in Directory.EnumerateDirectories(PendingRoot))
+        {
+            Guid id = Guid.ParseExact(Path.GetFileName(pending), "N");
+            string journal = Path.Combine(pending, "Journal.txt");
+            if (!File.Exists(journal))
+            {
+                // 目錄建立前期或正常提交後清理日誌時中斷。
+                string existingIndex = IndexPath(id);
+                if (File.Exists(existingIndex))
+                {
+                    string existing = ResolveRecord(ReadText(existingIndex), id);
+                    if (!Directory.Exists(existing))
+                        throw new InvalidDataException("未完成交易缺少提交日誌。");
+                    _ = LoadCommitted(existing, verifyAll: true);
+                    RebuildDay(Path.GetDirectoryName(Path.GetDirectoryName(existing)!)!);
+                    Quarantine(pending, "已提交交易的清理中斷，日 CSV 已復原");
+                }
+                else Quarantine(pending, "交易在日誌建立前中斷");
+                continue;
+            }
+            string relative = ReadText(journal);
+            string index = IndexPath(id);
+            string committed;
+            try { committed = ResolveRecord(relative, id); }
+            catch (InvalidDataException) when (!File.Exists(index))
+            {
+                Quarantine(pending, "交易在日誌寫入時中斷，原始暫存資料已隔離");
+                continue;
+            }
+            if (Directory.Exists(committed))
+            {
+                var recovered = Load(committed, verifyAll: true);
+                if (recovered.Record.RequestId != id || Relative(recovered.Record) != relative)
+                    throw new InvalidDataException("復原時檢測紀錄與提交日誌不一致。");
+                if (!File.Exists(index))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(index)!);
+                    WriteText(index, relative);
+                }
+                else if (ReadText(index) != relative) throw new InvalidDataException("復原時 RequestId 索引不一致。");
+                RebuildDay(Path.GetDirectoryName(Path.GetDirectoryName(committed)!)!);
+                Quarantine(pending, "已提交紀錄，日 CSV 已復原");
+            }
+            else
+            {
+                if (File.Exists(index))
+                {
+                    string indexed = ReadText(index);
+                    // 索引尚未 Flush 時可能只完成部分寫入；日誌仍可確認所有權。
+                    if (!relative.StartsWith(indexed, StringComparison.Ordinal))
+                        throw new InvalidDataException("未提交交易索引不一致。");
+                    RetryFileMutation(() => File.Delete(index));
+                }
+                Quarantine(pending, "未完成提交，原始暫存資料已隔離");
+            }
+        }
+    }
+
+    private void Quarantine(string pending, string reason)
+    {
+        string destination = Path.Combine(RecoveryRoot, Path.GetFileName(pending) + "-" + Guid.NewGuid().ToString("N"));
+        WriteText(Path.Combine(pending, "Recovery-" + Guid.NewGuid().ToString("N") + ".txt"),
+            DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture) + " " + reason);
+        MoveDirectoryAtomic(pending, destination);
+    }
+
+    private static IEnumerable<string> RecordDirectories(string day)
+    {
+        foreach (InspectionStatus status in Enum.GetValues<InspectionStatus>())
+        {
+            string directory = Path.Combine(day, status.ToString());
+            if (Directory.Exists(directory))
+                foreach (string record in Directory.EnumerateDirectories(directory)) yield return record;
+        }
+    }
+
+    private void RebuildDay(string day)
+    {
+        string[] records = RecordDirectories(day).OrderBy(Path.GetFileName, StringComparer.Ordinal).ToArray();
+        foreach (string path in records) _ = LoadCommitted(path, verifyAll: true);
+        foreach ((string name, string header) in new[]
+        {
+            ("Inspection.csv", ResultFileCodec.InspectionHeader), ("Measurements.csv", ResultFileCodec.MeasurementHeader)
+        })
+        {
+            string temporary = Path.Combine(day, name + "." + Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    stream.Write(ResultFileCodec.Utf8.GetBytes(header + "\r\n"));
+                    foreach (string path in records)
+                    {
+                        using var input = File.OpenRead(Path.Combine(path, name));
+                        input.CopyTo(stream);
+                    }
+                    stream.Flush(true);
+                }
+                RetryFileMutation(() => File.Move(temporary, Path.Combine(day, name), overwrite: true));
+            }
+            finally { if (File.Exists(temporary)) RetryFileMutation(() => File.Delete(temporary)); }
+        }
+    }
+
+    private static ResultFileCodec.Stored Load(string directory, bool verifyAll = false)
+    {
+        var manifest = ResultFileCodec.ReadXml(Path.Combine(directory, "Manifest.xml"));
+        if (manifest.Name != "Manifest" || (string?)manifest.Attribute("format") != "1")
+            throw new InvalidDataException("檢測 Manifest 無效。");
+        var files = manifest.Elements("File").ToDictionary(
+            f => (string?)f.Attribute("name") ?? throw new InvalidDataException("Manifest 缺少檔名。"),
+            f => (string?)f.Attribute("sha256") ?? throw new InvalidDataException("Manifest 缺少 SHA-256。"), StringComparer.Ordinal);
+        if (!files.TryGetValue("Record.xml", out string? hash) ||
+            ResultFileCodec.HashFile(Path.Combine(directory, "Record.xml")) != hash)
+            throw new InvalidDataException("檢測紀錄完整性檢查失敗。");
+        var stored = ResultFileCodec.Decode(ResultFileCodec.ReadXml(Path.Combine(directory, "Record.xml")));
+        if (!ResultFileCodec.SafeSourceName(stored.SourceFile) || stored.OverlayFile is not (null or "Overlay.png") ||
+            (stored.OverlayFile is null) != (stored.OverlayHash is null) ||
+            (stored.SourceFile is null) != string.IsNullOrEmpty(stored.Record.SourceHash) ||
+            (stored.Record.Status is InspectionStatus.OK or InspectionStatus.NG && stored.SourceFile is null))
+            throw new InvalidDataException("影像紀錄欄位不一致。");
+        var expected = new HashSet<string>(["Record.xml", "Inspection.csv", "Measurements.csv"], StringComparer.Ordinal);
+        if (stored.SourceFile is not null) expected.Add(stored.SourceFile);
+        if (stored.OverlayFile is not null) expected.Add(stored.OverlayFile);
+        if (!expected.SetEquals(files.Keys) ||
+            (stored.SourceFile is not null && files[stored.SourceFile] != stored.Record.SourceHash) ||
+            (stored.OverlayFile is not null && files[stored.OverlayFile] != stored.OverlayHash))
+            throw new InvalidDataException("檢測 Manifest 與影像雜湊不一致。");
+        if (verifyAll)
+        {
+            if (!expected.Append("Manifest.xml").ToHashSet(StringComparer.Ordinal)
+                .SetEquals(Directory.EnumerateFiles(directory).Select(Path.GetFileName)!))
+                throw new InvalidDataException("檢測資料檔案缺少或多出。");
+            foreach (var pair in files)
+                if (ResultFileCodec.HashFile(Path.Combine(directory, pair.Key)) != pair.Value)
+                    throw new InvalidDataException($"檢測檔案完整性檢查失敗：{pair.Key}");
+            // 雜湊只能確認檔案未意外變更；CSV 投影仍須與同一筆 XML 的內容一致。
+            if (ReadText(Path.Combine(directory, "Inspection.csv")) !=
+                    ResultFileCodec.InspectionRow(stored, Relative(stored.Record)) + "\r\n" ||
+                ReadText(Path.Combine(directory, "Measurements.csv")) !=
+                    string.Concat(ResultFileCodec.MeasurementRows(stored).Select(row => row + "\r\n")))
+                throw new InvalidDataException("檢測 CSV 投影與 XML 紀錄不一致。");
+        }
+        return stored;
+    }
+
+    private ResultFileCodec.Stored LoadCommitted(string path, bool verifyAll = false)
+    {
+        var stored = Load(path, verifyAll);
+        string relative = Relative(stored.Record);
+        if (!string.Equals(ResolveRecord(relative, stored.Record.RequestId), path, StringComparison.OrdinalIgnoreCase) ||
+            ReadText(IndexPath(stored.Record.RequestId)) != relative)
+            throw new InvalidDataException("檢測紀錄與目錄／RequestId 索引不一致。");
+        return stored;
+    }
+
+    private static void ValidateFilter(Filter f)
+    {
+        ArgumentNullException.ThrowIfNull(f);
+        if (f.FromInclusive >= f.ToExclusive) throw new ArgumentException("查詢起始時間必須早於結束時間。");
+        if (f.RecipeVersion is < 1 || (f.Status.HasValue && !Enum.IsDefined(f.Status.Value)))
+            throw new ArgumentException("查詢配方版本或狀態無效。");
+    }
+
+    private static bool Matches(ResultFileCodec.Stored s, Filter f)
+    {
+        var r = s.Record;
+        return (!f.FromInclusive.HasValue || r.Timestamp >= f.FromInclusive.Value) &&
+            (!f.ToExclusive.HasValue || r.Timestamp < f.ToExclusive.Value) &&
+            (!f.RecipeId.HasValue || r.RecipeId == f.RecipeId.Value) &&
+            (!f.RecipeVersion.HasValue || r.RecipeVersion == f.RecipeVersion.Value) &&
+            (f.Serial is null || r.Serial == f.Serial) && (f.Lot is null || r.Lot == f.Lot) &&
+            (!f.Status.HasValue || r.Status == f.Status.Value) &&
+            (!f.RequestId.HasValue || r.RequestId == f.RequestId.Value) &&
+            (f.CameraId is null || s.Camera == f.CameraId);
+    }
+
+    private IEnumerable<string> Days(Filter filter)
+    {
+        var min = filter.FromInclusive?.UtcDateTime.Date;
+        var max = filter.ToExclusive?.UtcDateTime;
+        foreach (string year in Directory.EnumerateDirectories(_root).OrderByDescending(Path.GetFileName, StringComparer.Ordinal))
+        {
+            if (Path.GetFileName(year).Length != 4 || !int.TryParse(Path.GetFileName(year), out int y) || y is < 1 or > 9999) continue;
+            foreach (string month in Directory.EnumerateDirectories(year).OrderByDescending(Path.GetFileName, StringComparer.Ordinal))
+            {
+                if (Path.GetFileName(month).Length != 2 || !int.TryParse(Path.GetFileName(month), out int m) || m is < 1 or > 12) continue;
+                foreach (string day in Directory.EnumerateDirectories(month).OrderByDescending(Path.GetFileName, StringComparer.Ordinal))
+                {
+                    if (Path.GetFileName(day).Length != 2 || !int.TryParse(Path.GetFileName(day), out int d) || d < 1 || d > DateTime.DaysInMonth(y, m)) continue;
+                    var date = new DateTime(y, m, d, 0, 0, 0, DateTimeKind.Utc);
+                    if (min.HasValue && date < min.Value || max.HasValue && date >= max.Value) continue;
+                    yield return day;
+                }
+            }
+        }
+    }
+
+    private IEnumerable<ResultFileCodec.Stored> Enumerate(Filter filter, CancellationToken token = default, bool lockHeld = false)
+    {
+        ValidateFilter(filter);
+        RequireLayout();
+        if (filter.RequestId is Guid id)
+        {
+            token.ThrowIfCancellationRequested();
+            string? path = lockHeld ? FindLocked(id) : Find(id);
+            if (path is not null)
+            {
+                var s = LoadCommitted(path);
+                if (Matches(s, filter)) yield return s;
+            }
+            yield break;
+        }
+        foreach (string day in Days(filter))
+        {
+            token.ThrowIfCancellationRequested();
+            // 每日僅排序路徑，逐筆解析；查詢上限不會載入全部歷史資料。
+            foreach (string path in RecordDirectories(day).OrderByDescending(Path.GetFileName, StringComparer.Ordinal))
+            {
+                token.ThrowIfCancellationRequested();
+                var s = LoadCommitted(path);
+                if (Matches(s, filter)) yield return s;
+            }
+        }
+    }
+
+    internal IReadOnlyList<InspectionRecord> Query(int limit = 200) => Query(new Filter(), limit);
+
+    // 報表在維護時段取得一致快照，避免同時寫入或分頁重複/遺漏。
+    internal QualityStatistics.Report AnalyzeQuality(Filter filter, TimeZoneInfo timeZone, CancellationToken token = default)
+    {
+        lock (_gate)
+        using (AcquireLock())
+        {
+            RequireLayout();
+            RecoverPending();
+            return QualityStatistics.Analyze(Enumerate(filter, token, lockHeld: true).Select(s => s.Record), timeZone, token: token);
+        }
+    }
+
+    internal IReadOnlyList<InspectionRecord> Query(Filter filter, int limit = 200, int offset = 0, CancellationToken token = default)
     {
         if (limit is < 1 or > 100000) throw new ArgumentOutOfRangeException(nameof(limit));
-        if (start > end) throw new ArgumentException("查詢起始日期不可晚於結束日期。");
-        using var db = Open();
-        using var command = db.CreateCommand();
-        command.CommandText = """
-            SELECT record_json FROM inspection_results
-            WHERE ($serial IS NULL OR serial=$serial) AND ($lot IS NULL OR lot=$lot)
-                AND ($start IS NULL OR captured_at >= $start) AND ($end IS NULL OR captured_at <= $end)
-            ORDER BY captured_at DESC, request_id DESC LIMIT $limit;
-            """;
-        command.Parameters.AddWithValue("$serial", (object?)serial ?? DBNull.Value);
-        command.Parameters.AddWithValue("$lot", (object?)lot ?? DBNull.Value);
-        command.Parameters.AddWithValue("$start", (object?)start?.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) ?? DBNull.Value);
-        command.Parameters.AddWithValue("$end", (object?)end?.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) ?? DBNull.Value);
-        command.Parameters.AddWithValue("$limit", limit);
-        using var reader = command.ExecuteReader();
-        var records = new List<InspectionRecord>();
-        while (reader.Read())
-            records.Add(JsonSerializer.Deserialize<InspectionRecord>(reader.GetString(0), VisionJson.Options)
-                ?? throw new InvalidDataException("檢測紀錄 JSON 無效。"));
-        return records;
+        if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
+        return Enumerate(filter, token).Skip(offset).Take(limit).Select(s => s.Record).ToList();
+    }
+
+    internal Aggregate Count(Filter filter, CancellationToken token = default)
+    {
+        long[] counts = new long[Enum.GetValues<InspectionStatus>().Length];
+        foreach (var s in Enumerate(filter, token)) counts[(int)s.Record.Status]++;
+        return new(counts[(int)InspectionStatus.OK], counts[(int)InspectionStatus.NG], counts[(int)InspectionStatus.ERROR],
+            counts[(int)InspectionStatus.TIMEOUT], counts[(int)InspectionStatus.NOT_INSPECTED]);
     }
 
     internal byte[]? ReadSource(Guid requestId) => ReadBlob(requestId, false);
     internal byte[]? ReadOverlay(Guid requestId) => ReadBlob(requestId, true);
-
     private byte[]? ReadBlob(Guid requestId, bool overlay)
     {
-        using var db = Open();
-        using var command = db.CreateCommand();
-        command.CommandText = overlay
-            ? "SELECT overlay_png FROM inspection_results WHERE request_id=$id"
-            : "SELECT raw_image FROM inspection_results WHERE request_id=$id";
-        command.Parameters.AddWithValue("$id", requestId.ToString("N"));
-        return command.ExecuteScalar() as byte[];
+        RequireLayout();
+        string? path = Find(requestId);
+        if (path is null) return null;
+        var s = LoadCommitted(path);
+        string? name = overlay ? s.OverlayFile : s.SourceFile;
+        if (name is null) return null;
+        byte[] data = File.ReadAllBytes(Path.Combine(path, name));
+        if (ResultFileCodec.Hash(data) != (overlay ? s.OverlayHash : s.Record.SourceHash))
+            throw new InvalidDataException("檢測影像完整性檢查失敗。");
+        return data;
     }
 
-    internal void ExportCsv(string path, int limit = 10000)
+    internal void ExportCsv(string path, Filter? filter = null)
     {
-        static string Cell(string value)
-        {
-            if (value.Length > 0 && "=+-@\t\r".Contains(value[0])) value = "'" + value;
-            return "\"" + value.Replace("\"", "\"\"") + "\"";
-        }
-        var builder = new StringBuilder("RequestId,序號,批號,時間,產品配方,版本,雜湊,判定,耗時_ms,原因\r\n");
-        foreach (var record in Query(limit))
-        {
-            builder.AppendJoin(',', new[]
-            {
-                Cell(record.RequestId.ToString()), Cell(record.Serial), Cell(record.Lot), Cell(record.Timestamp.ToString("O")),
-                Cell(record.RecipeId.ToString()), record.RecipeVersion.ToString(CultureInfo.InvariantCulture),
-                Cell(record.RecipeHash), Cell(record.Status.ToString()),
-                record.ElapsedMs.ToString("F3", CultureInfo.InvariantCulture), Cell(record.Detail)
-            }).Append("\r\n");
-        }
+        path = Path.GetFullPath(path);
         if (!string.Equals(Path.GetExtension(path), ".csv", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("報表副檔名必須為 CSV。");
-        byte[] body = Encoding.UTF8.GetBytes(builder.ToString());
-        RecipeRepository.WriteAtomic(path, new UTF8Encoding(true).GetPreamble().Concat(body).ToArray(), true);
+        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(stream, new UTF8Encoding(true), leaveOpen: true))
+            {
+                writer.WriteLine(ResultFileCodec.InspectionHeader + ",ToolMeasurements");
+                foreach (var s in Enumerate(filter ?? new Filter()))
+                {
+                    writer.Write(ResultFileCodec.InspectionRow(s, Relative(s.Record)));
+                    writer.Write(',');
+                    writer.WriteLine(ResultFileCodec.Csv(string.Join("; ", s.Record.Tools.SelectMany(t =>
+                        (t.Measurements ?? []).Select(m => $"{t.Name}: {m.Name}={m.Value.ToString("R", CultureInfo.InvariantCulture)} {m.Unit}")))));
+                }
+                writer.Flush();
+                stream.Flush(true);
+            }
+            RetryFileMutation(() => File.Move(temporary, path, false));
+        }
+        finally { if (File.Exists(temporary)) RetryFileMutation(() => File.Delete(temporary)); }
     }
 
     internal void CheckHealth()
     {
-        using var db = Open();
-        using var transaction = db.BeginTransaction(deferred: false);
-        using var command = db.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = "PRAGMA quick_check;";
-        if (!string.Equals(command.ExecuteScalar() as string, "ok", StringComparison.Ordinal))
-            throw new InvalidDataException("SQLite 健康檢查失敗。");
-        command.CommandText = "SELECT request_id, record_json, raw_image, overlay_png FROM inspection_results LIMIT 0;";
-        using (var reader = command.ExecuteReader()) { }
-        transaction.Rollback();
+        lock (_gate)
+        using (AcquireLock())
+        {
+            RequireLayout();
+            RecoverPending();
+            VerifyCommitted();
+            // 確認目前目錄仍可寫入，不以讀取成功當作復原成功。
+            string probe = Path.Combine(PendingRoot, Guid.NewGuid().ToString("N") + ".probe");
+            try { WriteText(probe, Layout); }
+            finally { if (File.Exists(probe)) RetryFileMutation(() => File.Delete(probe)); }
+        }
     }
+
+    private void VerifyCommitted()
+    {
+        long records = 0, indexes = 0;
+        foreach (string day in Days(new()))
+        {
+            var expected = new Dictionary<string, Dictionary<string, int>>(StringComparer.Ordinal)
+            {
+                ["Inspection.csv"] = new(StringComparer.Ordinal), ["Measurements.csv"] = new(StringComparer.Ordinal)
+            };
+            foreach (string path in RecordDirectories(day))
+            {
+                var s = LoadCommitted(path, verifyAll: true);
+                if (IdFromDirectory(path) != s.Record.RequestId) throw new InvalidDataException("RequestId 不一致。");
+                records++;
+                foreach (var pair in expected)
+                    foreach (string row in ReadCsvRows(Path.Combine(path, pair.Key), false, pair.Key))
+                        pair.Value[row] = pair.Value.GetValueOrDefault(row) + 1;
+            }
+            if (!RecordDirectories(day).Any() && !expected.Keys.Any(name => File.Exists(Path.Combine(day, name)))) continue;
+            foreach (var pair in expected)
+            {
+                foreach (string row in ReadCsvRows(Path.Combine(day, pair.Key), true, pair.Key))
+                {
+                    if (!pair.Value.TryGetValue(row, out int count) || count == 0)
+                        throw new InvalidDataException($"日 CSV 重複或損壞：{day}/{pair.Key}");
+                    if (count == 1) pair.Value.Remove(row); else pair.Value[row] = count - 1;
+                }
+                if (pair.Value.Count != 0) throw new InvalidDataException($"日 CSV 缺少紀錄：{day}/{pair.Key}");
+            }
+        }
+        foreach (string index in Directory.EnumerateFiles(IndexRoot, "*.txt", SearchOption.AllDirectories))
+        {
+            Guid id = Guid.ParseExact(Path.GetFileNameWithoutExtension(index), "N");
+            if (!string.Equals(index, IndexPath(id), StringComparison.OrdinalIgnoreCase) || !Directory.Exists(ResolveRecord(ReadText(index), id)))
+                throw new InvalidDataException("RequestId 索引損壞。");
+            indexes++;
+        }
+        if (records != indexes) throw new InvalidDataException("RequestId 索引數量不一致。");
+    }
+
+    private static IEnumerable<string> ReadCsvRows(string path, bool header, string name)
+    {
+        using (var stream = File.OpenRead(path))
+        {
+            if (stream.Length > 0)
+            {
+                if (stream.Length < 2) throw new InvalidDataException("CSV 尾端不完整。");
+                stream.Seek(-2, SeekOrigin.End);
+                if (stream.ReadByte() != '\r' || stream.ReadByte() != '\n')
+                    throw new InvalidDataException("CSV 尾端缺少完整換行。");
+            }
+        }
+        using var parser = new Microsoft.VisualBasic.FileIO.TextFieldParser(path, ResultFileCodec.Utf8)
+        {
+            TextFieldType = Microsoft.VisualBasic.FileIO.FieldType.Delimited, HasFieldsEnclosedInQuotes = true, TrimWhiteSpace = false
+        };
+        parser.SetDelimiters(",");
+        string[] expected = (name == "Inspection.csv" ? ResultFileCodec.InspectionHeader : ResultFileCodec.MeasurementHeader).Split(',');
+        int columns = expected.Length;
+        if (header)
+        {
+            string[] actual = parser.ReadFields() ?? throw new InvalidDataException("CSV 缺少標題。");
+            if (!actual.SequenceEqual(expected, StringComparer.Ordinal)) throw new InvalidDataException("CSV 標題無效。");
+        }
+        while (!parser.EndOfData)
+        {
+            string[] fields = parser.ReadFields() ?? throw new InvalidDataException("CSV 不完整。");
+            if (fields.Length != columns) throw new InvalidDataException("CSV 欄位數量無效。");
+            // 長度前綴避免欄位內容中的分隔符造成比較碰撞。
+            yield return ResultFileCodec.Hash(ResultFileCodec.Utf8.GetBytes(string.Concat(fields.Select(f =>
+                f.Length.ToString(CultureInfo.InvariantCulture) + ":" + f))));
+        }
+    }
+
+    internal void Backup(string destinationPath)
+    {
+        string destination = Path.GetFullPath(destinationPath);
+        if (!string.Equals(Path.GetExtension(destination), ".zip", StringComparison.OrdinalIgnoreCase) || File.Exists(destination))
+            throw new IOException("請選擇尚不存在的 .zip 備份檔。");
+        if (IsWithin(destination, _root)) throw new IOException("備份檔必須位於檢測資料目錄之外。");
+        lock (_gate)
+        using (AcquireLock())
+        {
+            RequireLayout();
+            RecoverPending();
+            VerifyCommitted();
+            ResultArchive.Create(_root, destination);
+        }
+    }
+
+    internal static void Restore(string archivePath, string destinationDirectory)
+    {
+        string destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destinationDirectory));
+        if (Directory.Exists(destination) || File.Exists(destination))
+            throw new IOException("還原目的地必須為尚不存在的目錄。");
+        ResultArchive.Restore(Path.GetFullPath(archivePath), destination);
+    }
+
+    private static bool IsWithin(string path, string parent) =>
+        path.StartsWith(Path.TrimEndingDirectorySeparator(parent) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 }

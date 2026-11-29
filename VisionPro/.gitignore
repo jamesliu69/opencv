@@ -1,9 +1,44 @@
+# Build and local IDE outputs
 **/bin/
 **/obj/
 .build/
 dist/
+.vs/
 *.user
-*.sqlite*
+*.suo
 baseline-verification.txt
-!build-windows.ps1
-!build-lock.json
+
+# Customer/runtime data (product root only; not source modules)
+/Data/
+/Config/
+/Recipes/
+/Calibration/
+/Results/
+/Logs/
+/Reports/
+/Backup/
+/Recovery/
+/Licenses/
+/soak-evidence/
+/test-logs/
+/soak-logs/
+
+# Private keys, credentials and obsolete local DB files
+*.pem
+*.key
+*.pfx
+*.p12
+*.pvk
+*.snk
+*.pkcs8
+*.jks
+*.keystore
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+**/Users.xml
+**/License.xml
+**/appsettings.Local.json
+.env
+.env.*

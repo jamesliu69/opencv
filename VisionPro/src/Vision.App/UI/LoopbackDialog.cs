@@ -5,7 +5,7 @@ using System.Windows.Forms;
 namespace VisionPro;
 
 /// <summary>Local-only simulator. Closing waits for the accepted inspection and all socket work to finish.</summary>
-internal sealed class LoopbackDialog : Form
+internal sealed partial class LoopbackDialog : Form
 {
     private readonly string _journalPath;
     private readonly PublishedRecipe _recipe;
@@ -14,30 +14,6 @@ internal sealed class LoopbackDialog : Form
     private readonly Func<bool> _authorized;
     private readonly Action<string, string, string> _audit;
     private readonly string _actor;
-    private readonly TextBox _folder = new() { Dock = DockStyle.Fill, ReadOnly = true };
-    private readonly NumericUpDown _port = new() { Minimum = 0, Maximum = 65535, Value = 0, Width = 110 };
-    private readonly Label _endpoint = new() { AutoSize = true, Text = "尚未啟動" };
-    private readonly TextBox _filename = new() { Dock = DockStyle.Fill, MaxLength = 255 };
-    private readonly TextBox _serial = new() { Dock = DockStyle.Fill, MaxLength = 128 };
-    private readonly TextBox _lot = new() { Dock = DockStyle.Fill, MaxLength = 128 };
-    private readonly TextBox _requestId = new() { Dock = DockStyle.Fill, MaxLength = 36 };
-    private readonly Label _lastId = new() { AutoSize = true, Text = "尚無可重試的 Inspect 請求" };
-    private readonly TextBox _output = new()
-    {
-        Dock = DockStyle.Fill, ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Both,
-        WordWrap = false
-    };
-    private readonly Button _browse = MakeButton("選擇資料夾");
-    private readonly Button _chooseFile = MakeButton("選擇影像");
-    private readonly Button _start = MakeButton("啟動服務");
-    private readonly Button _stop = MakeButton("停止服務");
-    private readonly Button _newId = MakeButton("產生新 ID");
-    private readonly Button _status = MakeButton("Status");
-    private readonly Button _inspect = MakeButton("Inspect");
-    private readonly Button _retry = MakeButton("原樣重試");
-    private readonly Button _ack = MakeButton("ResultAck");
-    private readonly Button _close = MakeButton("關閉");
-    private readonly System.Windows.Forms.Timer _authorizationTimer = new() { Interval = 500 };
 
     private LoopbackInspectionServer? _server;
     private LoopbackInspectionClient? _client;
@@ -70,39 +46,9 @@ internal sealed class LoopbackDialog : Form
         _audit = audit ?? throw new ArgumentNullException(nameof(audit));
         _actor = actor;
 
-        Text = "離線 TCP 檢測模擬器";
-        Font = new Font("Microsoft JhengHei UI", 10);
-        StartPosition = FormStartPosition.CenterParent;
-        ClientSize = new Size(850, 710);
-        MinimumSize = new Size(740, 620);
-        MinimizeBox = false;
-        AutoScaleMode = AutoScaleMode.Font;
-
-        var table = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, RowCount = 0,
-            AutoScroll = true
-        };
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        AddRow(table, "操作者", new Label { AutoSize = true, Text = _actor });
-        AddRow(table, "已發布配方", new Label
-        {
-            AutoSize = true, Text = $"{_recipe.Recipe.Product} / {_recipe.Recipe.PartNumber} / v{_recipe.Recipe.Version}",
-            MaximumSize = new Size(620, 0)
-        });
-        AddRow(table, "來源資料夾", WithButton(_folder, _browse));
-        AddRow(table, "監聽埠", Flow(_port, new Label { AutoSize = true, Text = "0 = 自動配置（僅 127.0.0.1）", Margin = new Padding(8, 8, 0, 0) }));
-        AddRow(table, "服務", Flow(_start, _stop, _endpoint));
-        AddRow(table, "影像檔名", WithButton(_filename, _chooseFile));
-        AddRow(table, "Serial", _serial);
-        AddRow(table, "Lot", _lot);
-        AddRow(table, "Request ID", WithButton(_requestId, _newId));
-        AddRow(table, "上次 Inspect", _lastId);
-        AddRow(table, "模擬器", Flow(_status, _inspect, _retry, _ack));
-        AddRow(table, "實際 TCP 回覆", _output, grow: true);
-        AddRow(table, "", Flow(_close));
-        Controls.Add(table);
+        InitializeComponent();
+        _actorLabel.Text = _actor;
+        _recipeLabel.Text = $"{_recipe.Recipe.Product} / {_recipe.Recipe.PartNumber} / v{_recipe.Recipe.Version}";
 
         _requestId.Text = Guid.NewGuid().ToString("D");
         _browse.Click += (_, _) => Browse();
@@ -122,37 +68,6 @@ internal sealed class LoopbackDialog : Form
                 RevokeAndStop();
         };
         UpdateControls();
-    }
-
-    private static Button MakeButton(string text) => new() { Text = text, AutoSize = true, MinimumSize = new Size(76, 29) };
-
-    private static FlowLayoutPanel Flow(params Control[] controls)
-    {
-        var flow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill, WrapContents = false };
-        flow.Controls.AddRange(controls);
-        return flow;
-    }
-
-    private static TableLayoutPanel WithButton(Control field, Button button)
-    {
-        var table = new TableLayoutPanel
-        {
-            ColumnCount = 2, RowCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill
-        };
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        table.Controls.Add(field, 0, 0);
-        table.Controls.Add(button, 1, 0);
-        return table;
-    }
-
-    private static void AddRow(TableLayoutPanel table, string title, Control field, bool grow = false)
-    {
-        int row = table.RowCount++;
-        table.RowStyles.Add(new RowStyle(grow ? SizeType.Percent : SizeType.AutoSize, grow ? 100 : 0));
-        table.Controls.Add(new Label { Text = title, AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, 0, row);
-        if (grow) field.MinimumSize = new Size(0, 120);
-        table.Controls.Add(field, 1, row);
     }
 
     private void Browse()
@@ -271,7 +186,7 @@ internal sealed class LoopbackDialog : Form
             }
             token.ThrowIfCancellationRequested();
             running = _runtime.InspectAsync(_recipe, source, request.Serial, request.Lot, _timeout, token,
-                persist: true, render: false);
+                persist: true, render: false, actor: _actor);
         }, CancellationToken.None).ConfigureAwait(false);
 
         using var result = await (running ?? throw new InvalidOperationException("Runtime 未啟動。")).ConfigureAwait(false);

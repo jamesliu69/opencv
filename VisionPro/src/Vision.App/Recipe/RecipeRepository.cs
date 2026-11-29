@@ -1,16 +1,13 @@
 using System.Security.Cryptography;
-using System.Text.Json;
+using System.Xml.Linq;
 
 namespace VisionPro;
 
 /// <summary>以單一原子檔案保存完整配方及基準圖；發布版本不可覆寫。</summary>
 internal sealed class RecipeRepository
 {
-    private const int SchemaVersion = 1;
     internal const int MaxEncodedBytes = 128 * 1024 * 1024;
     private readonly string _root;
-    private sealed record Payload(int SchemaVersion, Recipe Recipe, byte[]? GoldenSample);
-    private sealed record Envelope(string Sha256, byte[] Payload);
 
     internal RecipeRepository(string root)
     {
@@ -27,10 +24,10 @@ internal sealed class RecipeRepository
 
     internal PublishedRecipe LoadDraft(Guid id) => Read(DraftPath(id), false, id);
 
-    internal IReadOnlyList<PublishedRecipe> ListDrafts() => Directory.Exists(DraftDirectory)
-        ? Directory.EnumerateFiles(DraftDirectory, "*.json").Select(path =>
-            Read(path, false, Guid.Parse(Path.GetFileNameWithoutExtension(path))))
-            .OrderBy(x => x.Recipe.Product, StringComparer.CurrentCulture).ToArray()
+    internal IReadOnlyList<RecipeSummary> ListDrafts() => Directory.Exists(DraftDirectory)
+        ? Directory.EnumerateFiles(DraftDirectory, "*.xml").Select(path =>
+            Summarize(Read(path, false, Guid.Parse(Path.GetFileNameWithoutExtension(path)))))
+            .OrderBy(x => x.Product, StringComparer.CurrentCulture).ToArray()
         : [];
 
     internal PublishedRecipe Publish(Recipe recipe, byte[]? golden)
@@ -39,11 +36,12 @@ internal sealed class RecipeRepository
         if (golden is not null)
         {
             using var image = NativeInspector.Open(golden);
-            foreach (var tool in recipe.Tools.Where(x => x.Enabled && x.Kind == ToolKind.GoldenDifference))
+            foreach (var tool in recipe.Tools.Where(x => x.Enabled && (x.Kind is ToolKind.GoldenDifference or ToolKind.TemplateLocation)))
             {
-                if (tool.Region is { } region && !region.Fits(image.Width, image.Height))
+                var region = tool.Kind == ToolKind.TemplateLocation ? tool.Template!.ReferenceRegion : tool.Region;
+                if (region is not null && !region.Fits(image.Width, image.Height))
                     throw new ArgumentException($"工具「{tool.Name}」檢區超出基準圖。");
-                if (tool.Threshold > (image.BitDepth == 16 ? 65535 : 255))
+                if (tool.Kind == ToolKind.GoldenDifference && tool.Threshold > (image.BitDepth == 16 ? 65535 : 255))
                     throw new ArgumentException($"工具「{tool.Name}」門檻超過基準圖位元深度。");
             }
         }
@@ -52,7 +50,7 @@ internal sealed class RecipeRepository
         // FileShare.None 序列化同一配方的跨程序發布；CreateNew + Move 避免覆寫已發布版本。
         using var publishLock = new FileStream(Path.Combine(directory, ".publish.lock"), FileMode.OpenOrCreate,
             FileAccess.ReadWrite, FileShare.None);
-        int latest = Directory.EnumerateFiles(directory, "*.json")
+        int latest = Directory.EnumerateFiles(directory, "*.xml")
             .Select(path => int.Parse(Path.GetFileNameWithoutExtension(path), System.Globalization.CultureInfo.InvariantCulture))
             .DefaultIfEmpty(0).Max();
         var next = recipe with { Version = checked(latest + 1) };
@@ -67,7 +65,7 @@ internal sealed class RecipeRepository
         return Read(PublishedPath(id, version), true, id, version);
     }
 
-    internal IReadOnlyList<PublishedRecipe> ListPublished()
+    internal IReadOnlyList<RecipeSummary> ListPublished()
     {
         string parent = Path.Combine(_root, "published");
         if (!Directory.Exists(parent)) return [];
@@ -75,12 +73,48 @@ internal sealed class RecipeRepository
             .SelectMany(directory =>
             {
                 Guid id = Guid.Parse(Path.GetFileName(directory));
-                return Directory.EnumerateFiles(directory, "*.json").Select(path =>
-                    Read(path, true, id, int.Parse(Path.GetFileNameWithoutExtension(path),
-                        System.Globalization.CultureInfo.InvariantCulture)));
+                return Directory.EnumerateFiles(directory, "*.xml").Select(path =>
+                    Summarize(Read(path, true, id, int.Parse(Path.GetFileNameWithoutExtension(path),
+                        System.Globalization.CultureInfo.InvariantCulture))));
             })
-            .OrderBy(x => x.Recipe.Product, StringComparer.CurrentCulture)
-            .ThenByDescending(x => x.Recipe.Version).ToArray();
+            .OrderBy(x => x.Product, StringComparer.CurrentCulture)
+            .ThenByDescending(x => x.Version).ToArray();
+    }
+
+    private static RecipeSummary Summarize(PublishedRecipe item) =>
+        new(item.Recipe.Id, item.Recipe.Version, item.Recipe.Product, item.Recipe.PartNumber);
+
+    internal void ExportPublished(Guid id, int version, string destinationPath)
+    {
+        string path = Path.GetFullPath(destinationPath);
+        if (!string.Equals(Path.GetExtension(path), ".vrecipe", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("配方匯出副檔名須為 .vrecipe。");
+        var published = LoadPublished(id, version);
+        WriteAtomic(path, Encode(published.Recipe, published.GoldenSample), false);
+    }
+
+    internal PublishedRecipe ImportDraft(string sourcePath, string actor)
+    {
+        var imported = Read(Path.GetFullPath(sourcePath), true, null);
+        var now = DateTimeOffset.UtcNow;
+        var recipe = imported.Recipe with
+        {
+            Id = Guid.NewGuid(), Version = 1,
+            Tools = imported.Recipe.Tools.Select(t => t with { Id = Guid.NewGuid() }).ToArray(),
+            CreatedBy = actor, CreatedAt = now, ModifiedBy = actor, ModifiedAt = now
+        };
+        SaveDraft(recipe, imported.GoldenSample);
+        return LoadDraft(recipe.Id);
+    }
+
+    internal PublishedRecipe RestoreDraft(Guid id, int version, string actor, bool overwriteDraft = false)
+    {
+        var published = LoadPublished(id, version);
+        var recipe = published.Recipe with { ModifiedBy = actor, ModifiedAt = DateTimeOffset.UtcNow };
+        Validate(recipe, published.GoldenSample, false);
+        Directory.CreateDirectory(DraftDirectory);
+        WriteAtomic(DraftPath(id), Encode(recipe, published.GoldenSample), overwriteDraft);
+        return LoadDraft(id);
     }
 
     internal static void VerifySnapshot(PublishedRecipe snapshot, bool production)
@@ -89,7 +123,7 @@ internal sealed class RecipeRepository
         if (production && !snapshot.IsPublished)
             throw new InvalidOperationException("量產必須使用已發布的配方版本。");
         Validate(snapshot.Recipe, snapshot.GoldenSample, true);
-        if (!string.Equals(snapshot.Hash, Hash(SerializePayload(snapshot.Recipe, snapshot.GoldenSample)),
+        if (!string.Equals(snapshot.Hash, Hash(RecipeXml.Serialize(RecipeXml.CreatePayload(snapshot.Recipe, snapshot.GoldenSample))),
                 StringComparison.Ordinal))
             throw new InvalidDataException("配方快照完整性驗證失敗。");
     }
@@ -97,10 +131,9 @@ internal sealed class RecipeRepository
     internal static PublishedRecipe CreatePreview(Recipe recipe, byte[]? golden)
     {
         Validate(recipe, golden, true);
-        byte[] payload = SerializePayload(recipe, golden);
-        var copy = JsonSerializer.Deserialize<Payload>(payload, VisionJson.Options)
-            ?? throw new InvalidDataException("配方快照無效。");
-        return new(copy.Recipe, Hash(payload), copy.GoldenSample);
+        XElement payload = RecipeXml.CreatePayload(recipe, golden);
+        var copy = RecipeXml.ParsePayload(payload);
+        return new(copy.Recipe, Hash(RecipeXml.Serialize(payload)), copy.GoldenSample);
     }
 
     internal static void Validate(Recipe recipe, byte[]? golden, bool ready)
@@ -112,6 +145,9 @@ internal sealed class RecipeRepository
             throw new ArgumentException("請填寫有效產品名稱、料號及配方資訊（最多 256 個工具）。");
         if (golden is { Length: 0 or > MaxEncodedBytes })
             throw new ArgumentException("基準圖檔案不可為空或超過 128 MiB。");
+        if (recipe.CreatedBy is { Length: > 64 } || recipe.ModifiedBy is { Length: > 64 } ||
+            (recipe.CreatedAt.HasValue && recipe.ModifiedAt.HasValue && recipe.CreatedAt > recipe.ModifiedAt))
+            throw new ArgumentException("配方作者或時間欄位無效。");
         if (ready && !recipe.Tools.Any(t => t is { Enabled: true }))
             throw new ArgumentException("至少啟用一個檢測工具。");
         var ids = new HashSet<Guid>();
@@ -127,43 +163,91 @@ internal sealed class RecipeRepository
                 (t.Region is { } r && !r.Fits(int.MaxValue, int.MaxValue)) ||
                 (t.Kind != ToolKind.GoldenDifference && t.Alignment != AlignmentMode.Fixed))
                 throw new ArgumentException($"工具「{t?.Name}」的設定無效。請檢查 ROI、門檻、面積、件數與配準。");
-            if (ready && t.Enabled && t.Kind == ToolKind.GoldenDifference && golden is null)
+            if (ready && t.Enabled && (t.Kind is ToolKind.GoldenDifference or ToolKind.TemplateLocation) && golden is null)
                 throw new ArgumentException($"工具「{t.Name}」需要基準圖。");
+            if (t.Kind == ToolKind.ImageQuality)
+            {
+                var q = t.Quality;
+                if (q is null || q.BitDepth is not (8 or 16) ||
+                    !double.IsFinite(q.MinMean) || !double.IsFinite(q.MaxMean) ||
+                    !double.IsFinite(q.MinStdDev) || !double.IsFinite(q.MinLaplacianVariance) ||
+                    q.MinMean < 0 || q.MaxMean < q.MinMean ||
+                    q.MaxMean > (q.BitDepth == 8 ? 255 : 65535) ||
+                    q.MinStdDev < 0 || q.MinStdDev > (q.BitDepth == 8 ? 255 : 65535) ||
+                    q.MinLaplacianVariance < 0 || q.MinLaplacianVariance > 70000000000d)
+                    throw new ArgumentException($"工具「{t.Name}」的品質位元深度或允收設定無效。");
+            }
+            else if (t.Quality is not null) throw new ArgumentException("品質設定與工具類型不符。");
+            if (t.Kind == ToolKind.QrCode)
+            {
+                var q = t.Qr;
+                if (q is null || q.MinDecoded is < 1 or > 1024 || q.MaxDecoded > 1024 ||
+                    (q.MaxDecoded != -1 && q.MaxDecoded < q.MinDecoded) ||
+                    q.ExpectedText is null || q.ExpectedText.Length > 4096 ||
+                    (t.Region is { } qrRegion && (qrRegion.Width <= 20 || qrRegion.Height <= 20)))
+                    throw new ArgumentException($"工具「{t.Name}」的 QR 數量、文字或 ROI 設定無效。");
+            }
+            else if (t.Qr is not null) throw new ArgumentException("QR 設定與工具類型不符。");
+            if (t.Kind == ToolKind.TemplateLocation)
+            {
+                var m = t.Template;
+                if (m is null || m.ReferenceRegion is null ||
+                    !m.ReferenceRegion.Fits(int.MaxValue, int.MaxValue) ||
+                    !m.ReferenceRegion.Fits(16384, 16384) ||
+                    m.ReferenceRegion.Width < 2 || m.ReferenceRegion.Height < 2 ||
+                    !double.IsFinite(m.MinimumScore) || m.MinimumScore is < 0 or > 1 ||
+                    !double.IsFinite(m.MinimumPeakGap) || m.MinimumPeakGap is <= 0 or > 2 ||
+                    (t.Region is { } search && (search.Width < m.ReferenceRegion.Width ||
+                        search.Height < m.ReferenceRegion.Height)))
+                    throw new ArgumentException($"工具「{t.Name}」的模板範圍或相似度設定無效。");
+            }
+            else if (t.Template is not null) throw new ArgumentException("模板設定與工具類型不符。");
+            if (t.Kind == ToolKind.Caliper)
+            {
+                var m = t.Caliper;
+                if (m is null || !Enum.IsDefined(m.Axis) || !Enum.IsDefined(m.FirstPolarity) ||
+                    !double.IsFinite(m.MinimumGradient) || m.MinimumGradient is <= 0 or > 65535 ||
+                    !double.IsFinite(m.MinimumPx) || !double.IsFinite(m.MaximumPx) ||
+                    m.MinimumPx < 0 || m.MaximumPx < m.MinimumPx || m.MaximumPx > 16384)
+                    throw new ArgumentException($"工具「{t.Name}」的邊緣梯度或像素允收設定無效。");
+            }
+            else if (t.Caliper is not null) throw new ArgumentException("Caliper 設定與工具類型不符。");
         }
     }
 
     private string DraftDirectory => Path.Combine(_root, "drafts");
-    private string DraftPath(Guid id) => Path.Combine(DraftDirectory, $"{id:N}.json");
+    private string DraftPath(Guid id) => Path.Combine(DraftDirectory, $"{id:N}.xml");
     private string PublishedDirectory(Guid id) => Path.Combine(_root, "published", id.ToString("N"));
-    private string PublishedPath(Guid id, int version) => Path.Combine(PublishedDirectory(id), $"{version:D8}.json");
+    private string PublishedPath(Guid id, int version) => Path.Combine(PublishedDirectory(id), $"{version:D8}.xml");
     private static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
-    private static byte[] SerializePayload(Recipe recipe, byte[]? golden) =>
-        JsonSerializer.SerializeToUtf8Bytes(new Payload(SchemaVersion, recipe, golden), VisionJson.Options);
 
     private static byte[] Encode(Recipe recipe, byte[]? golden)
     {
-        byte[] payload = SerializePayload(recipe, golden);
-        return JsonSerializer.SerializeToUtf8Bytes(new Envelope(Hash(payload), payload), VisionJson.Options);
+        XElement payload = RecipeXml.CreatePayload(recipe, golden);
+        return RecipeXml.Serialize(new XElement("RecipeEnvelope",
+            new XAttribute("sha256", Hash(RecipeXml.Serialize(payload))), payload));
     }
 
-    private static PublishedRecipe Read(string path, bool published, Guid id, int? version = null)
+    private static PublishedRecipe Read(string path, bool published, Guid? id, int? version = null)
     {
-        // 兩層 Base64 的封裝允許跨機搬移，不依賴來源路徑；限制解碼前檔案大小。
+        // XML 包含完整工具設定與 Base64 基準圖，不依賴來源路徑。
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (stream.Length > 240L * 1024 * 1024)
+        if (stream.Length is <= 0 or > RecipeXml.MaxDocumentBytes)
             throw new InvalidDataException("配方檔案超過大小限制。");
-        var envelope = JsonSerializer.Deserialize<Envelope>(stream, VisionJson.Options);
-        if (envelope?.Payload is null || !string.Equals(envelope.Sha256, Hash(envelope.Payload), StringComparison.Ordinal))
+        XElement envelope = RecipeXml.ReadEnvelope(stream);
+        XElement payloadElement = envelope.Element("Payload")!;
+        string sha256 = (string)envelope.Attribute("sha256")!;
+        if (!string.Equals(sha256, Hash(RecipeXml.Serialize(payloadElement)), StringComparison.Ordinal))
             throw new InvalidDataException("配方 SHA-256 驗證失敗。");
-        var payload = JsonSerializer.Deserialize<Payload>(envelope.Payload, VisionJson.Options);
-        if (payload is null || payload.SchemaVersion != SchemaVersion || payload.Recipe is null ||
-            payload.Recipe.Id != id || (version.HasValue && payload.Recipe.Version != version.Value))
+        var payload = RecipeXml.ParsePayload(payloadElement);
+        if ((id.HasValue && payload.Recipe.Id != id.Value) || (version.HasValue && payload.Recipe.Version != version.Value))
             throw new InvalidDataException("配方 Schema、識別碼或版本不符。");
         Validate(payload.Recipe, payload.GoldenSample, published);
-        // 強制 canonical JSON，避免非標準表示造成執行時雜湊不一致。
-        if (!envelope.Payload.AsSpan().SequenceEqual(SerializePayload(payload.Recipe, payload.GoldenSample)))
+        // 強制標準化 XML，拒絕未定義、重複、缺少或非標準表示的欄位。
+        if (!string.Equals(sha256, Hash(RecipeXml.Serialize(RecipeXml.CreatePayload(payload.Recipe, payload.GoldenSample))),
+                StringComparison.Ordinal))
             throw new InvalidDataException("配方不是有效的標準化快照。");
-        return new(payload.Recipe, envelope.Sha256, payload.GoldenSample) { IsPublished = published };
+        return new(payload.Recipe, sha256, payload.GoldenSample) { IsPublished = published };
     }
 
     internal static void WriteAtomic(string path, byte[] bytes, bool replace)
@@ -171,12 +255,18 @@ internal sealed class RecipeRepository
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
             {
                 stream.Write(bytes);
                 stream.Flush(true);
+                stream.Position = 0;
+                if (!SHA256.HashData(stream).AsSpan().SequenceEqual(SHA256.HashData(bytes)))
+                    throw new IOException("配方暫存檔完整性驗證失敗。");
             }
-            File.Move(temporary, path, replace);
+            if (replace && File.Exists(path))
+                File.Replace(temporary, path, path + ".bak");
+            else
+                File.Move(temporary, path, false);
         }
         finally
         {

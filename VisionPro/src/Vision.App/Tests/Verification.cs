@@ -2,14 +2,14 @@ using System.Diagnostics;
 using System.Drawing.Imaging;
 using System.Globalization;
 using System.Security.Cryptography;
-using Microsoft.Data.Sqlite;
+using VisionPro.Security;
 
 namespace VisionPro;
 
-/// <summary>在隔離目錄使用具已知真值的影像與真實 SQLite，驗證公開執行路徑。</summary>
+/// <summary>在隔離目錄使用具已知真值的影像與正式檔案儲存，驗證公開執行路徑。</summary>
 internal static class Verification
 {
-    internal static int Run(string reportPath, int cycles)
+    internal static int Run(string reportPath, int cycles, string? fixtures = null)
     {
         if (cycles is < 1 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(cycles));
         string fullReport = Path.GetFullPath(reportPath);
@@ -34,13 +34,13 @@ internal static class Verification
         var golden = Tool("基準差異", ToolKind.GoldenDifference);
         var recipe = new Recipe(Guid.NewGuid(), 1, "測試產品", "VP-001", [bright, golden]);
         var repo = new RecipeRepository(Path.Combine(root, "recipes"));
-        var results = new ResultRepository(Path.Combine(root, "results.sqlite"));
+        var results = new ResultRepository(Path.Combine(root, "Results"));
         var runtime = new Runtime(results);
         PublishedRecipe? published = null;
 
         Check("ABI 與真實原生 DLL", () =>
         {
-            Require(Environment.Is64BitProcess && NativeInspector.AbiVersion == 1, "ABI 版本或架構錯誤");
+            Require(Environment.Is64BitProcess && NativeInspector.AbiVersion == 2, "ABI 版本或架構錯誤");
             using var frame = NativeInspector.Open(okBytes);
             Require(frame.Width == 64 && frame.Height == 64 && frame.BitDepth == 8, "影像格式錯誤");
             using var preview = NativeInspector.Preview(frame);
@@ -106,15 +106,20 @@ internal static class Verification
             ExpectFailure(() => RecipeRepository.VerifySnapshot(draft, true), "草稿可供正式量產");
             ExpectFailure(() => repo.Publish(recipe with { Tools = [bright with { Enabled = false }] }, null), "空流程可發布");
             ExpectFailure(() => repo.Publish(recipe, null), "缺少基準圖可發布");
-            string tampered = Path.Combine(root, "recipes", "published", recipe.Id.ToString("N"), "00000002.json");
+            string tampered = Path.Combine(root, "recipes", "published", recipe.Id.ToString("N"), "00000002.xml");
             byte[] original = File.ReadAllBytes(tampered);
             try
             {
-                File.WriteAllText(tampered, "{\"sha256\":\"wrong\",\"payload\":\"YWJj\"}");
+                File.WriteAllText(tampered, "<RecipeEnvelope sha256=\"wrong\" />");
                 ExpectFailure(() => repo.LoadPublished(recipe.Id, 2), "損壞配方可載入");
             }
             finally { File.WriteAllBytes(tampered, original); }
         });
+        Check("Recipe XML 完整驗證", () => RecipeXmlVerification.Run(root, okBytes, Path.Combine(AppContext.BaseDirectory, "recipe-schema.xsd")));
+        Check("影像來源 ABI 2、有限重播、識別與取消", () => Require(ImageSourceVerification.Run() == 0, "取像來源測試失敗"));
+        Check("Runtime 影像識別、重播、逾時及 CSV/XML 完整往返", () => FrameRuntimeVerification.Run(root));
+        Check("棋盤校正、版本完整性、有效性與去畸變", () => CalibrationVerification.Run(root));
+        Check("Modbus TCP 本機真實封包、序號交握與重啟復原", () => ModbusVerification.Run(root));
         Check("多工具 OK/NG、原圖和疊圖追溯、工件與結果一對一", () =>
         {
             Require(published is not null, "尚未發布配方");
@@ -126,8 +131,12 @@ internal static class Verification
             Require(ng.Record.Tools.All(t => t.Status == InspectionStatus.NG && t.Findings.Length == 1 &&
                 t.Findings[0].Area == 36 && t.Findings[0].X == 20 && t.Findings[0].Y == 25),
                 "缺陷數、面積或座標與真值不符");
-            var records = results.QueryFiltered("NG-001", "TEST", null, null);
+            var records = results.Query(new ResultRepository.Filter(Serial: "NG-001", Lot: "TEST"));
             Require(records.Count == 1 && records[0].RequestId == ng.Record.RequestId, "歷史序號查詢失敗");
+            Require(ng.Record.Frame is { } metadata && metadata.RequestId == ng.Record.RequestId &&
+                metadata.CameraId == "offline-file" && metadata.Width == 64 && metadata.Height == 64 &&
+                records[0].Frame == metadata && records[0].TriggerId == metadata.TriggerId &&
+                ok.Record.Frame?.FrameId != metadata.FrameId, "影像 metadata 往返或工件關聯錯誤");
             byte[] raw = results.ReadSource(ng.Record.RequestId)!;
             Require(raw.SequenceEqual(File.ReadAllBytes(ngPath)) &&
                 ng.Record.SourceHash == Convert.ToHexString(SHA256.HashData(raw)), "原圖或雜湊不符");
@@ -167,34 +176,221 @@ internal static class Verification
                 check.Record.Tools[1].Status == InspectionStatus.NG && check.Record.Status == InspectionStatus.NG,
                 "停用工具或綜合判定錯誤");
         });
-        Check("SQLite 寫入失敗停止量產、不可假復原、修復後可接收工件", () =>
+        Check("檔案寫入失敗停止量產、不可假復原、修復後可接收工件", () =>
         {
-            string faultPath = Path.Combine(root, "fault.sqlite");
+            string faultPath = Path.Combine(root, "fault-results");
             var storage = new ResultRepository(faultPath);
             var faultRuntime = new Runtime(storage);
-            using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
-            { DataSource = faultPath, Pooling = false }.ToString()))
+            string moved = faultPath + "-saved";
+            Directory.Move(faultPath, moved);
+            File.WriteAllText(faultPath, "故障注入：阻擋結果目錄");
+            try
             {
-                connection.Open();
-                using var command = connection.CreateCommand();
-                command.CommandText = "DROP TABLE inspection_results;";
-                command.ExecuteNonQuery();
+                ExpectFailure(() => Execute(faultRuntime, published!, okPath, "STORAGEFAULT"), "儲存失敗卻回傳判定");
+                Require(faultRuntime.State == RuntimeState.Faulted, "儲存錯誤未進入 Faulted");
+                ExpectFailure(() => Execute(faultRuntime, published!, okPath, "BLOCKED"), "Faulted 仍接收請求");
+                ExpectFailure(faultRuntime.Recover, "儲存未修復卻可復原");
             }
-            ExpectFailure(() => Execute(faultRuntime, published!, okPath, "DBFAULT"), "資料庫失敗卻回傳判定");
-            Require(faultRuntime.State == RuntimeState.Faulted, "資料庫錯誤未進入 Faulted");
-            ExpectFailure(() => Execute(faultRuntime, published!, okPath, "BLOCKED"), "Faulted 仍接收請求");
-            ExpectFailure(faultRuntime.Recover, "資料庫未修復卻可復原");
-            _ = new ResultRepository(faultPath);
+            finally
+            {
+                File.Delete(faultPath);
+                Directory.Move(moved, faultPath);
+            }
             faultRuntime.Recover();
             using var resumed = Execute(faultRuntime, published!, okPath, "RESUMED");
             Require(resumed.Record.Status == InspectionStatus.OK, "復原後未能檢測");
         });
 
+        Check("影像品質：原始 DN、位元深度、允收規格、檔案量測往返", () =>
+        {
+            var q = Tool("光度", ToolKind.ImageQuality) with { Quality = new QualityLimits(8, 0, 1, 0, 0) };
+            var snapshot = repo.Publish(new Recipe(Guid.NewGuid(), 1, "品質", "Q", [q]), null);
+            using var good = Execute(runtime, snapshot, okPath, "Q-OK");
+            using var bad = Execute(runtime, snapshot, ngPath, "Q-NG");
+            Require(good.Record.Status == InspectionStatus.OK && bad.Record.Status == InspectionStatus.NG,
+                "品質允收未依實測灰階判定");
+            var metrics = bad.Record.Tools[0].Measurements!;
+            Require(Math.Abs(metrics.Single(m => m.Name == "平均亮度").Value - 255d * 36 / 4096) < 1e-6,
+                "平均亮度與已知真值不符");
+            var persisted = results.Query(new ResultRepository.Filter(Serial: "Q-NG")).Single();
+            Require(persisted.Tools[0].Measurements!.SequenceEqual(metrics), "量測資料未完整保存");
+            using var raw = NativeInspector.FromSamples([0,4,1,4,2,4,3,4], 2, 2, 4, PixelFormatKind.Mono16);
+            var measured = NativeQualityCodes.Measure(raw);
+            Require(measured.BitDepth == 16 && Math.Abs(measured.Mean - 1025.5) < 1e-8,
+                "16-bit 原始品質量測失真");
+            ExpectFailure(() => ToolExecutor.Execute(raw, null, q, false), "品質位元深度錯誤仍允收");
+        });
+
+        Check("QR：真實解碼、內容/數量允收、缺碼/損壞拒絕及紀錄往返", () =>
+        {
+            string fixtureDir = fixtures ?? Path.Combine(AppContext.BaseDirectory, "examples");
+            string qrPath = Path.Combine(fixtureDir, "quality_codes_fixture.png");
+            string brokenPath = Path.Combine(fixtureDir, "quality_codes_undecoded.png");
+            Require(File.Exists(qrPath) && File.Exists(brokenPath), "缺少原生 CTest 生成的 QR 真值影像");
+            var qr = Tool("QR", ToolKind.QrCode) with { Qr = new QrLimits(1, 1, "VISIONPRO-QR-123") };
+            var snapshot = repo.Publish(new Recipe(Guid.NewGuid(), 1, "QR", "QR", [qr]), null);
+            using var valid = Execute(runtime, snapshot, qrPath, "QR-OK");
+            Require(valid.Record.Status == InspectionStatus.OK && valid.Record.Tools[0].Codes is [{ Text: "VISIONPRO-QR-123" }],
+                "QR 真值內容未解碼");
+            Require(valid.Record.Tools[0].Codes![0].Corners.Length == 4, "QR 原圖角點缺失");
+            using var absent = Execute(runtime, snapshot, okPath, "QR-ABSENT");
+            using var broken = Execute(runtime, snapshot, brokenPath, "QR-BROKEN");
+            Require(absent.Record.Status == InspectionStatus.NG && absent.Record.Tools[0].Codes!.Length == 0 &&
+                broken.Record.Status == InspectionStatus.NG && broken.Record.Tools[0].Codes!.Any(c => c.Text is null),
+                "未解碼或無碼被誤判");
+            var wrong = repo.Publish(snapshot.Recipe with { Tools = [qr with { Qr = new QrLimits(1, 1, "OTHER") }] }, null);
+            using var mismatch = Execute(runtime, wrong, qrPath, "QR-MISMATCH");
+            Require(mismatch.Record.Status == InspectionStatus.NG, "錯誤 QR 內容通過");
+            Require(results.Query(new ResultRepository.Filter(Serial: "QR-OK")).Single().Tools[0].Codes![0].Text ==
+                "VISIONPRO-QR-123", "QR 內容未持久化");
+        });
+
+        Check("模板定位與 Caliper：已知位置、次像素間距、無效配準與公差", () =>
+        {
+            const int w = 64, h = 48, tw = 9, th = 8, tx = 28, ty = 19;
+            byte[] pattern = new byte[tw * th], candidate = new byte[w * h];
+            new Random(17).NextBytes(pattern);
+            for (int y = 0; y < th; y++) Array.Copy(pattern, y * tw, candidate, (ty + y) * w + tx, tw);
+            string patternPath = Path.Combine(root, "template.pgm"), scenePath = Path.Combine(root, "scene.pgm");
+            WritePgm(patternPath, tw, th, pattern);
+            WritePgm(scenePath, w, h, candidate);
+            var locate = Tool("定位", ToolKind.TemplateLocation) with
+                { Template = new TemplateLimits(new Roi(0, 0, tw, th), .9, .05), Region = new Roi(10, 6, 45, 35) };
+            var locRecipe = repo.Publish(new Recipe(Guid.NewGuid(), 1, "定位", "LOC", [locate]), File.ReadAllBytes(patternPath));
+            using var located = Execute(runtime, locRecipe, scenePath, "LOC");
+            Require(located.Record.Status == InspectionStatus.OK &&
+                located.Record.Tools[0].Measurements!.Single(m => m.Name == "定位 X").Value == tx &&
+                located.Record.Tools[0].Measurements!.Single(m => m.Name == "定位 Y").Value == ty,
+                "定位結果不是原圖真值座標");
+            for (int y = 0; y < th; y++) Array.Copy(pattern, y * tw, candidate, (10 + y) * w + 13, tw);
+            WritePgm(scenePath, w, h, candidate);
+            using var ambiguous = Execute(runtime, locRecipe, scenePath, "LOC-DUPLICATE");
+            Require(ambiguous.Record.Status == InspectionStatus.ERROR, "重複模板不可產生假通過");
+
+            byte[] profile = [10,10,10,30,110,150,150,150,150,150,110,30,10,10,10,10,10,10,10,10];
+            string caliperPath = Path.Combine(root, "caliper.pgm");
+            WritePgm(caliperPath, 20, 6, Enumerable.Range(0, 6).SelectMany(_ => profile).ToArray());
+            var caliper = Tool("間距", ToolKind.Caliper) with
+            {
+                Region = new Roi(1, 1, 15, 4),
+                Caliper = new CaliperLimits(CaliperAxis.Horizontal, EdgePolarity.Rising, 50, true, 6.79, 6.81)
+            };
+            var calRecipe = repo.Publish(new Recipe(Guid.NewGuid(), 1, "間距", "CAL", [caliper]), null);
+            using var measured = Execute(runtime, calRecipe, caliperPath, "CAL");
+            Require(measured.Record.Status == InspectionStatus.OK &&
+                Math.Abs(measured.Record.Tools[0].Measurements!.Single(m => m.Name == "邊緣間距").Value - 6.8) < 1e-6,
+                "次像素間距與已知真值不符");
+            var outOfSpec = repo.Publish(calRecipe.Recipe with { Tools = [caliper with
+                { Caliper = caliper.Caliper! with { MinimumPx = 7, MaximumPx = 8 } }] }, null);
+            using var ng = Execute(runtime, outOfSpec, caliperPath, "CAL-NG");
+            Require(ng.Record.Status == InspectionStatus.NG, "公差外量測仍通過");
+        });
+
+        Check("新手樣本訓練、獨立驗證、重複/變更樣本拒絕", () =>
+        {
+            string sampleRoot = Path.Combine(root, "samples");
+            string[] folders = ["train-good", "train-bad", "valid-good", "valid-bad"];
+            foreach (var folder in folders) Directory.CreateDirectory(Path.Combine(sampleRoot, folder));
+            void Sample(string folder, byte background, byte defect)
+            {
+                byte[] pixels = Enumerable.Repeat(background, 64 * 64).ToArray();
+                if (defect > 0)
+                    for (int y = 20; y < 26; y++)
+                        for (int x = 20; x < 26; x++) pixels[y * 64 + x] = defect;
+                WritePgm(Path.Combine(sampleRoot, folder, "sample.pgm"), 64, 64, pixels);
+            }
+            Sample("train-good", 30, 0); Sample("train-bad", 40, 200);
+            Sample("valid-good", 31, 0); Sample("valid-bad", 41, 210);
+            string Folder(string name) => Path.Combine(sampleRoot, name);
+            var data = SampleTrainer.ReadDataset(Folder("train-good"), Folder("train-bad"), [SampleTrainer.Hash(okBytes)], CancellationToken.None);
+            var trained = SampleTrainer.Train(data, okBytes, bright with { Threshold = 100 }, 8, CancellationToken.None);
+            Require(trained.Best is { GoodAccepted: 1, BadRejected: 1, Errors: 0 }, "樣本建議未依實際結果選擇");
+            var independent = SampleTrainer.ReadDataset(Folder("valid-good"), Folder("valid-bad"),
+                data.Samples.Select(s => s.Hash).Append(SampleTrainer.Hash(okBytes)), CancellationToken.None);
+            var score = SampleTrainer.Validate(independent, okBytes, bright with { Threshold = trained.Best!.Threshold }, CancellationToken.None);
+            Require(score is { GoodAccepted: 1, BadRejected: 1, Errors: 0 }, "獨立樣本判定錯誤");
+            ExpectFailure(() => SampleTrainer.ReadDataset(Folder("train-good"), Folder("train-bad"),
+                data.Samples.Select(s => s.Hash), CancellationToken.None), "重複訓練樣本未拒絕");
+            Sample("valid-good", 32, 0);
+            var changed = SampleTrainer.Validate(independent, okBytes, bright with { Threshold = trained.Best!.Threshold }, CancellationToken.None);
+            Require(changed.Errors == 1 && changed.GoodAccepted == 0, "已變更的驗證樣本被當成有效");
+        });
+
+        Check("配方可攜匯出/匯入、舊版本還原與雜湊防護", () =>
+        {
+            string file = Path.Combine(root, "transfer.vrecipe");
+            repo.ExportPublished(recipe.Id, 1, file);
+            var imported = repo.ImportDraft(file, "test-engineer");
+            Require(imported.Recipe.Id != recipe.Id && imported.Recipe.Version == 1 && !imported.IsPublished &&
+                imported.GoldenSample!.SequenceEqual(okBytes) && imported.Recipe.CreatedBy == "test-engineer",
+                "匯入不是具有獨立識別碼的草稿");
+            ExpectFailure(() => repo.ExportPublished(recipe.Id, 1, file), "匯出覆寫既有檔案");
+            ExpectFailure(() => repo.RestoreDraft(recipe.Id, 1, "test-engineer"), "未確認覆寫草稿");
+            var oldHash = repo.LoadPublished(recipe.Id, 2).Hash;
+            var restored = repo.RestoreDraft(recipe.Id, 1, "test-engineer", true);
+            Require(restored.Recipe.Product == recipe.Product && !restored.IsPublished &&
+                repo.LoadPublished(recipe.Id, 2).Hash == oldHash, "還原破壞已發佈版本");
+            string damaged = Path.Combine(root, "damaged.vrecipe");
+            File.WriteAllText(damaged, "<RecipeEnvelope sha256=\"invalid\" />");
+            ExpectFailure(() => repo.ImportDraft(damaged, "test-engineer"), "損壞匯入檔被接受");
+        });
+
+        Check("檔案交易、CSV 邊界、Recovery Journal 與完整性", () => StorageVerification.Run(root));
+        Check("品質統計、Pareto、量測、能力指標前提及 CSV", () => QualityStatisticsVerification.Run(root));
+        Check("TXT Log 時間、關鍵字、多行例外與有界搜尋", () => LogQueryVerification.Run(root));
+        Check("檔案完整統計、篩選 CSV 與一致性備份", () =>
+        {
+            var filter = new ResultRepository.Filter(Serial: "Q-NG", Status: InspectionStatus.NG);
+            var count = results.Count(filter);
+            Require(count.Total == 1 && count.NG == 1 && count.Yield == 0, "篩選統計與真值不符");
+            var quality = results.AnalyzeQuality(filter, TimeZoneInfo.Local);
+            Require(quality.Totals.Total == count.Total && quality.Totals.NG == count.NG && quality.Totals.Yield == count.Yield,
+                "品質報表與歷史篩選資料不一致");
+            var empty = results.Count(new ResultRepository.Filter(Serial: "NO-SUCH-SERIAL"));
+            Require(empty.Total == 0 && empty.Yield is null, "無樣本仍產出良率");
+            string csv = Path.Combine(root, "filtered.csv");
+            results.ExportCsv(csv, filter);
+            string exported = File.ReadAllText(csv);
+            Require(exported.Contains("Q-NG", StringComparison.Ordinal) && !exported.Contains("Q-OK", StringComparison.Ordinal) &&
+                exported.Contains("DN", StringComparison.Ordinal), "CSV 篩選或量測欄位錯誤");
+            string backup = Path.Combine(root, "backup.zip");
+            results.Backup(backup);
+            string restoredPath = Path.Combine(root, "restored-results");
+            ResultRepository.Restore(backup, restoredPath);
+            var restored = new ResultRepository(restoredPath);
+            restored.CheckHealth();
+            Require(restored.Count(new()).Total == results.Count(new()).Total, "備份紀錄數不一致");
+            var record = results.Query(filter).Single();
+            Require(restored.ReadSource(record.RequestId)!.SequenceEqual(results.ReadSource(record.RequestId)!) &&
+                restored.ReadOverlay(record.RequestId)!.SequenceEqual(results.ReadOverlay(record.RequestId)!),
+                "備份未保存原始影像與疊圖");
+            ExpectFailure(() => results.Backup(backup), "備份覆寫已存在檔案");
+        });
+
+        Check("真實本機 TCP、XML 去重/ACK/逾時及重啟", () =>
+            CommunicationVerification.RunAsync(root).GetAwaiter().GetResult());
+        Check("TCP 串接原生 Runtime、實際 OK/NG、相同請求不重複檢測", () =>
+            VerifyNativeLoopbackAsync(root, runtime, results, published!, okPath, ngPath).GetAwaiter().GetResult());
+        Check("Runtime 工件邊界暫停、拒絕新請求及繼續", () =>
+        {
+            runtime.PauseAtBoundary();
+            Require(runtime.State == RuntimeState.Paused, "未進入 Paused");
+            ExpectFailure(() => { using var ignored = Execute(runtime, published!, okPath, "PAUSED"); }, "暫停時竟接受工件");
+            runtime.ResumeFromPause();
+            Require(runtime.State == RuntimeState.Ready, "未恢復 Ready");
+            using var output = Execute(runtime, published!, okPath, "RESUMED");
+            Require(output.Record.Status == InspectionStatus.OK, "繼續後檢測失敗");
+        });
+        Check("本機帳號、角色、鎖定、逾時、稽核與復原", () =>
+            Require(SecurityVerification.Run() == 0, "安全驗證失敗"));
+        Check("離線 P-256 簽章授權、篡改、期限、裝置綁定及功能權限", () =>
+            Require(LicenseVerification.Run() == 0, "授權驗證失敗"));
+
         if (failed == 0)
-            Check($"離線端到端循環 {cycles:N0} 次（64×64 PNG、2 工具、SQLite 原圖、無疊圖）", () =>
+            Check($"離線端到端循環 {cycles:N0} 次（64×64 PNG、2 工具、檔案原圖、無疊圖）", () =>
             {
                 var stats = new double[cycles];
-                var benchmarkDb = new ResultRepository(Path.Combine(root, "benchmark.sqlite"));
+                var benchmarkDb = new ResultRepository(Path.Combine(root, "benchmark-results"));
                 var benchmark = new Runtime(benchmarkDb);
                 using var process = Process.GetCurrentProcess();
                 var startCpu = process.TotalProcessorTime;
@@ -220,8 +416,10 @@ internal static class Verification
                     }
                 }
                 stopwatch.Stop(); process.Refresh();
-                Require(benchmarkDb.Query(Math.Min(cycles, 100000)).Count == Math.Min(cycles, 100000),
-                    "持久化紀錄筆數錯誤");
+                var total = benchmarkDb.Count(new ResultRepository.Filter(Lot: "BENCH"));
+                Require(total.Total == cycles && total.OK == (cycles + 1L) / 2 && total.NG == cycles / 2,
+                    "持久化紀錄筆數或判定錯誤");
+                Require(AppLog.WriteFailures == 0, "Log 寫入失敗");
                 Array.Sort(stats);
                 double Percentile(double q) => stats[Math.Max(0, (int)Math.Ceiling(q * stats.Length) - 1)];
                 report.WriteLine(FormattableString.Invariant(
@@ -248,6 +446,50 @@ internal static class Verification
             if (defect) graphics.FillRectangle(Brushes.White, 20, 25, 6, 6);
         }
         bitmap.Save(path, ImageFormat.Png);
+    }
+
+    private static void WritePgm(string path, int width, int height, byte[] pixels)
+    {
+        Require(pixels.Length == width * height, "測試影像尺寸錯誤");
+        using var stream = File.Create(path);
+        stream.Write(System.Text.Encoding.ASCII.GetBytes($"P5\n{width} {height}\n255\n"));
+        stream.Write(pixels);
+    }
+
+    private static async Task VerifyNativeLoopbackAsync(string root, Runtime runtime, ResultRepository results,
+        PublishedRecipe recipe, string okPath, string ngPath)
+    {
+        string journal = Path.Combine(root, "native-tcp-requests");
+        var good = InspectionProtocolRequest.Inspect(Guid.NewGuid(), "TCP-OK", "TCP-NATIVE",
+            recipe.Recipe.Id, recipe.Recipe.Version, Path.GetFileName(okPath));
+        var bad = InspectionProtocolRequest.Inspect(Guid.NewGuid(), "TCP-NG", "TCP-NATIVE",
+            recipe.Recipe.Id, recipe.Recipe.Version, Path.GetFileName(ngPath));
+        InspectionProtocolReply first;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using (var server = new LoopbackInspectionServer(root, journal, recipe, runtime, TimeSpan.FromSeconds(10)))
+        {
+            server.Start();
+            var client = new LoopbackInspectionClient(server.Port, TimeSpan.FromSeconds(15));
+            first = await client.ExchangeAsync(good, deadline.Token).ConfigureAwait(false);
+            Require(first is { State: "Done", Result.Status: InspectionStatus.OK }, "TCP 真實良品結果錯誤");
+            Require(await client.ExchangeAsync(good, deadline.Token).ConfigureAwait(false) == first, "TCP 重複請求未原樣回傳");
+            Require((await client.ExchangeAsync(bad, deadline.Token).ConfigureAwait(false)) is { State: "Done", Result.Status: InspectionStatus.NG },
+                "TCP 真實不良品結果錯誤");
+            Require((await client.ExchangeAsync(InspectionProtocolRequest.Ack(good.RequestId), deadline.Token).ConfigureAwait(false)).Acknowledged,
+                "TCP 結果 ACK 未保存");
+        }
+        await using (var server = new LoopbackInspectionServer(root, journal, recipe, runtime, TimeSpan.FromSeconds(10)))
+        {
+            server.Start();
+            var client = new LoopbackInspectionClient(server.Port, TimeSpan.FromSeconds(15));
+            Require(await client.ExchangeAsync(good, deadline.Token).ConfigureAwait(false) == first, "重啟後 TCP 未持久化去重");
+        }
+        Require(results.Count(new ResultRepository.Filter(Lot: "TCP-NATIVE")).Total == 2,
+            "重複 Request ID 導致真實 Runtime 多執行");
+        Require(first.Result!.RecordId == good.RequestId &&
+            results.Query(new ResultRepository.Filter(Lot: "TCP-NATIVE")).Select(x => x.RequestId)
+                .ToHashSet().SetEquals([good.RequestId, bad.RequestId]),
+            "TCP Request ID 與實際檢測紀錄識別不一致");
     }
 
     private static void Require(bool condition, string message)

@@ -43,9 +43,10 @@ void rejects(const Image& candidate, const Image* reference, const VpOptions& p,
 void mono16() {
     // Odd stride, values differ by 1 inside the same 8-bit preview bucket.
     auto image = raw({0x00, 0x80, 0x01, 0x80, 0xff, 0, 0, 0, 0}, 2, 2, 5, 1);
-    int w, h, depth;
-    check(vp_image_info(image.get(), &w, &h, &depth));
-    expect(w == 2 && h == 2 && depth == 16, "Wrong Mono16 metadata");
+    int w, h, depth, channels, stride;
+    check(vp_image_info(image.get(), &w, &h, &depth, &channels, &stride));
+    expect(w == 2 && h == 2 && depth == 16 && channels == 1 && stride == 4, "Wrong Mono16 metadata");
+    expect(vp_image_info(image.get(), &w, &h, &depth, &channels, nullptr) != 0, "Null stride output accepted");
     VpOptions p{0,32768,1,1,1,1,0,0,3};
     auto result = inspect(image, nullptr, p, nullptr, true);
     auto items = findings(result, true);
@@ -53,8 +54,8 @@ void mono16() {
     void* overlay = nullptr;
     check(vp_result_overlay(result.get(), &overlay));
     Image bitmap(overlay, vp_image_release);
-    check(vp_image_info(bitmap.get(), &w, &h, &depth));
-    expect(depth == 8, "Overlay must be 8-bit");
+    check(vp_image_info(bitmap.get(), &w, &h, &depth, &channels, &stride));
+    expect(depth == 8 && channels == 3 && stride == w * 3, "Wrong overlay metadata");
     p.threshold = 65536;
     rejects(image, nullptr, p);
     p.kind = 1; p.threshold = 0; p.max_item_area = 1;
@@ -67,6 +68,9 @@ void color() {
     auto bgra = raw({10,20,30,0,40,50,60,255}, 2, 1, 8, 4);
     std::vector<unsigned char> bytes(8, 0);
     for (const auto* image : {&a, &rgb, &bgra}) {
+        int w, h, depth, channels, stride;
+        check(vp_image_info(image->get(), &w, &h, &depth, &channels, &stride));
+        expect(w == 2 && h == 1 && depth == 8 && channels == 3 && stride == 6, "Wrong normalized color metadata");
         check(vp_preview(image->get(), bytes.data(), static_cast<int>(bytes.size()), 8));
         expect(bytes == bgr, "Color layout incorrect");
     }
@@ -90,9 +94,9 @@ void encoded() {
     void* handle = nullptr;
     check(vp_open(bytes.data(), static_cast<int>(bytes.size()), &handle));
     Image image(handle, vp_image_release);
-    int w, h, depth;
-    check(vp_image_info(image.get(), &w, &h, &depth));
-    expect(w == 2 && h == 1 && depth == 16, "Encoded 16-bit data lost its depth");
+    int w, h, depth, channels, stride;
+    check(vp_image_info(image.get(), &w, &h, &depth, &channels, &stride));
+    expect(w == 2 && h == 1 && depth == 16 && channels == 1 && stride == 4, "Encoded 16-bit data lost metadata");
     VpOptions p{0,32768,1,1,1,1,0,0,3};
     const auto items = findings(inspect(image, nullptr, p), true);
     expect(items.size() == 1 && items[0].x == 1 && items[0].area == 1, "Encoded sample precision lost");
@@ -137,7 +141,7 @@ void morphology() {
 }
 int main() {
     try {
-        expect(vp_abi_version() == 1, "Unexpected ABI");
+        expect(vp_abi_version() == 2, "Unexpected ABI");
         mono16(); color(); encoded(); translated(); morphology();
         std::cout << "Native AOI checks passed\n";
         return 0;

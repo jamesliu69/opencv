@@ -37,16 +37,24 @@ internal sealed class VisionImage : IDisposable
     public int Width { get; }
     public int Height { get; }
     public int BitDepth { get; }
+    public int Channels { get; }
+    public int Stride { get; }
 
     internal VisionImage(ImageHandle handle)
     {
         try
         {
-            NativeMethods.Check(NativeMethods.ImageInfo(handle, out int width, out int height, out int depth));
+            NativeMethods.Check(NativeMethods.ImageInfo(handle, out int width, out int height, out int depth,
+                out int channels, out int stride));
+            if (width <= 0 || height <= 0 || depth is not (8 or 16) || channels is not (1 or 3) ||
+                stride < (long)width * channels * (depth / 8))
+                throw new InvalidDataException("原生影像 metadata 無效。");
             Handle = handle;
             Width = width;
             Height = height;
             BitDepth = depth;
+            Channels = channels;
+            Stride = stride;
         }
         catch
         {
@@ -67,8 +75,8 @@ internal static class NativeInspector
     private static int ValidateAbi()
     {
         int version = NativeMethods.Version();
-        return version == 1 ? version :
-            throw new InvalidOperationException($"不相容的 WorkbenchVision ABI：{version}，需要 ABI 1。");
+        return version == 2 ? version :
+            throw new InvalidOperationException($"不相容的 VisionPro.Native ABI：{version}，需要 ABI 2。");
     }
 
     public static VisionImage Open(byte[] encoded)
@@ -195,7 +203,7 @@ internal static class NativeInspector
 
 internal static class NativeMethods
 {
-    private const string Library = "WorkbenchVision.dll";
+    private const string Library = "VisionPro.Native.dll";
     [StructLayout(LayoutKind.Sequential)]
     internal struct Rect { public int X, Y, Width, Height; }
     [StructLayout(LayoutKind.Sequential)]
@@ -223,7 +231,8 @@ internal static class NativeMethods
     [DllImport(Library, EntryPoint = "vp_image_release", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     internal static extern void ImageRelease(IntPtr image);
     [DllImport(Library, EntryPoint = "vp_image_info", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    internal static extern int ImageInfo(ImageHandle image, out int width, out int height, out int depth);
+    internal static extern int ImageInfo(ImageHandle image, out int width, out int height, out int depth,
+        out int channels, out int stride);
     [DllImport(Library, EntryPoint = "vp_preview", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     internal static extern int Preview(ImageHandle image, IntPtr bytes, int length, int stride);
     [DllImport(Library, EntryPoint = "vp_inspect", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

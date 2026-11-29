@@ -89,7 +89,7 @@ internal static class NativeMeasurementTools
 
 internal static class MeasurementMethods
 {
-    private const string Library = "WorkbenchVision.dll";
+    private const string Library = "VisionPro.Native.dll";
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct Template

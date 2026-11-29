@@ -14,8 +14,16 @@ internal static class LicenseVerification
         byte[] pinned = issuer.ExportSubjectPublicKeyInfo();
         DateTimeOffset start = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
         DateTimeOffset end = start.AddDays(30);
-        var claims = new LicenseClaims(Guid.NewGuid(), LicenseEdition.Professional, start, end,
+        var claims = new LicenseClaims(Guid.ParseExact("bfe4a73e-fd23-4d59-a842-64010df5d335", "D"), LicenseEdition.Professional, start, end,
             [LicenseFeature.ExportResults, LicenseFeature.Inspect]);
+        const string canonicalPayload = "<payload><schema>visionpro.offline-license</schema><version>1</version>" +
+            "<licenseId>bfe4a73e-fd23-4d59-a842-64010df5d335</licenseId><edition>Professional</edition>" +
+            "<validFromUtc>2026-01-01T00:00:00.0000000Z</validFromUtc>" +
+            "<validUntilUtc>2026-01-31T00:00:00.0000000Z</validUntilUtc>" +
+            "<features><feature>Inspect</feature><feature>ExportResults</feature></features>" +
+            "<machineFingerprint></machineFingerprint></payload>";
+        Check(OfflineLicense.EncodePayload(claims).SequenceEqual(Encoding.UTF8.GetBytes(canonicalPayload)),
+            "fixed signed bytes");
         byte[] document = Sign(claims, issuer);
         string text = Encoding.UTF8.GetString(document);
         LicenseValidation Verify(byte[] bytes, DateTimeOffset? now = null, string? fingerprint = null) =>
@@ -46,22 +54,39 @@ internal static class LicenseVerification
         Invalid(text.Replace("Professional", "Enterprise", StringComparison.Ordinal), "tampered edition");
         Invalid(text.Replace("ExportResults", "Camera", StringComparison.Ordinal), "tampered features");
         Invalid(text.Replace(claims.LicenseId.ToString("D"), Guid.NewGuid().ToString("D"), StringComparison.Ordinal), "tampered ID");
-        Invalid(text.Replace("\"version\":1", "\"version\":2", StringComparison.Ordinal), "unsupported version");
-        Invalid(text.Replace("\"version\":1", "\"version\":1,\"version\":1", StringComparison.Ordinal), "duplicate payload field");
-        int sigStart = text.IndexOf("\"signature\":", StringComparison.Ordinal);
-        Invalid(text[..^1] + "," + text[sigStart..], "duplicate envelope field");
-        Invalid(text.Replace("\"version\":1", "\"version\":1,\"extra\":true", StringComparison.Ordinal), "unknown field");
-        Invalid(text.Replace("\"Inspect\",\"ExportResults\"", "\"Inspect\",\"Inspect\"", StringComparison.Ordinal), "duplicate feature");
-        Invalid(text.Replace("\"Inspect\",\"ExportResults\"", "\"ExportResults\",\"Inspect\"", StringComparison.Ordinal), "noncanonical feature ordering");
-        Invalid(text.Replace("\"Inspect\"", "\"1\"", StringComparison.Ordinal), "numeric enum string");
-        Invalid(text.Replace("\"Inspect\"", "\"UnknownFeature\"", StringComparison.Ordinal), "unknown feature");
-        Invalid(text.Replace("\"version\":1", "\"version\":1.0", StringComparison.Ordinal), "noncanonical version");
+        Invalid(text.Replace("<version>1</version>", "<version>2</version>", StringComparison.Ordinal), "unsupported version");
+        Invalid(text.Replace("<version>1</version>", "<version>1</version><version>1</version>", StringComparison.Ordinal), "duplicate payload field");
+        int sigStart = text.IndexOf("<signature>", StringComparison.Ordinal);
+        Invalid(text[..^"</license>".Length] + text[sigStart..^"</license>".Length] + "</license>", "duplicate envelope field");
+        Invalid(text.Replace("<version>1</version>", "<version>1</version><extra>true</extra>", StringComparison.Ordinal), "unknown field");
+        Invalid(text.Replace("<feature>ExportResults</feature>", "<feature>Inspect</feature>", StringComparison.Ordinal), "duplicate feature");
+        Invalid(text.Replace("<feature>Inspect</feature><feature>ExportResults</feature>",
+            "<feature>ExportResults</feature><feature>Inspect</feature>", StringComparison.Ordinal), "noncanonical feature ordering");
+        Invalid(text.Replace("<feature>Inspect</feature>", "<feature>1</feature>", StringComparison.Ordinal), "numeric enum string");
+        Invalid(text.Replace("<feature>Inspect</feature>", "<feature>UnknownFeature</feature>", StringComparison.Ordinal), "unknown feature");
+        Invalid(text.Replace("<version>1</version>", "<version>1.0</version>", StringComparison.Ordinal), "noncanonical version");
+        Invalid(text.Replace("<version>1</version>", "", StringComparison.Ordinal), "missing required field");
+        Invalid(text.Replace("<license>", "<license extra=\"true\">", StringComparison.Ordinal), "unknown attribute");
+        Invalid(text.Replace("<license>", "<license xmlns=\"urn:unexpected\">", StringComparison.Ordinal), "unexpected namespace");
+        Invalid(text.Replace("<version>1</version>", "<version><![CDATA[1]]></version>", StringComparison.Ordinal), "CDATA rejected");
+        Invalid(text.Replace("<version>1</version>", "<version>&#49;</version>", StringComparison.Ordinal), "entity encoding rejected");
+        Invalid(text.Replace("<version>1</version>", "<!--comment--><version>1</version>", StringComparison.Ordinal), "comment rejected");
+        Invalid(text.Replace("<version>1</version>", "<?extra data?><version>1</version>", StringComparison.Ordinal), "processing instruction rejected");
+        Invalid(text.Replace("<machineFingerprint></machineFingerprint>", "<machineFingerprint/>", StringComparison.Ordinal), "noncanonical empty element");
+        Invalid("<?xml version=\"1.0\" encoding=\"utf-8\"?>" + text, "XML declaration rejected");
+        Invalid("<!DOCTYPE license>" + text, "DTD rejected");
+        Invalid("<!DOCTYPE license [<!ENTITY probe '1'>]>" +
+            text.Replace("<version>1</version>", "<version>&probe;</version>", StringComparison.Ordinal), "internal entity rejected");
+        Invalid("<!DOCTYPE license SYSTEM \"file:///nonexistent-license-dtd\">" + text, "external DTD rejected");
+        Invalid("{\"payload\":{},\"signature\":\"\"}", "legacy JSON rejected");
+        Invalid(text.Replace("<payload>", "<payload>\n", StringComparison.Ordinal), "formatting whitespace rejected");
         Invalid(text.Replace("T00:00:00.0000000Z", "T00:00:00.0000000+00:00", StringComparison.Ordinal), "noncanonical UTC");
         Invalid(text + "\n", "trailing whitespace");
         Invalid(" " + text, "leading whitespace");
         Check(Verify([0xEF, 0xBB, 0xBF, .. document]).Status == LicenseStatus.Invalid, "BOM rejected");
         Check(Verify(new byte[OfflineLicense.MaximumDocumentBytes + 1]).Status == LicenseStatus.Invalid, "size limit");
         Check(Verify([]).Status == LicenseStatus.Invalid, "missing license");
+        Check(Verify(Encoding.Unicode.GetBytes(text)).Status == LicenseStatus.Invalid, "UTF-16 rejected");
         Check(Verify([0xFF, 0xFE]).Status == LicenseStatus.Invalid, "invalid UTF-8");
         byte[] tamperedSignature = new byte[64];
         Check(Verify(OfflineLicense.EncodeDocument(claims, tamperedSignature)).Status == LicenseStatus.Invalid,
@@ -90,7 +115,7 @@ internal static class LicenseVerification
         Throws<ArgumentException>(() => OfflineLicense.EncodePayload(claims with { ValidFromUtc = start.ToOffset(TimeSpan.FromHours(8)) }));
         Throws<ArgumentException>(() => OfflineLicense.EncodePayload(claims with { MachineFingerprint = "invalid" }));
         Throws<ArgumentException>(() => OfflineLicense.EncodePayload(claims with { Features = [LicenseFeature.Inspect, LicenseFeature.Inspect] }));
-        Console.WriteLine("PASS LicenseVerification: ECDSA P-256, canonical JSON, tampering, issuer pin, UTC validity, features and machine binding");
+        Console.WriteLine("PASS LicenseVerification: ECDSA P-256, canonical XML, tampering, issuer pin, UTC validity, features and machine binding");
         return 0;
     }
 

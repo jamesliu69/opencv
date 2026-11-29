@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="_columnsLabel.Text" xml:space="preserve"><value>內角欄數</value></data>
+  <data name="_rowsLabel.Text" xml:space="preserve"><value>內角列數</value></data>
+  <data name="_squareLabel.Text" xml:space="preserve"><value>格長 (mm)</value></data>
+  <data name="_select.Text" xml:space="preserve"><value>選擇棋盤影像</value></data>
+  <data name="_solve.Text" xml:space="preserve"><value>偵測並求解</value></data>
+  <data name="_stop.Text" xml:space="preserve"><value>取消作業</value></data>
+  <data name="_nameLabel.Text" xml:space="preserve"><value>校正名稱</value></data>
+  <data name="_daysLabel.Text" xml:space="preserve"><value>有效天數</value></data>
+  <data name="_rmsLimitLabel.Text" xml:space="preserve"><value>RMS 上限 (px)</value></data>
+  <data name="_newVersion.Text" xml:space="preserve"><value>新增至選定版本</value></data>
+  <data name="_publish.Text" xml:space="preserve"><value>發布校正</value></data>
+  <data name="_corners.Text" xml:space="preserve"><value>顯示選定影像角點</value></data>
+  <data name="_versionLabel.Text" xml:space="preserve"><value>已發布版本</value></data>
+  <data name="_preview.Text" xml:space="preserve"><value>去畸變預覽</value></data>
+  <data name="_status.Text" xml:space="preserve"><value>選擇至少五張不同視角的 8-bit 棋盤影像。</value></data>
+  <data name="_close.Text" xml:space="preserve"><value>關閉</value></data>
+  <data name="_hint.Text" xml:space="preserve"><value>棋盤格長使用 mm；影像須同尺寸、8-bit。重投影 RMS 是像素誤差，不能直接作為實物精度。</value></data>
+  <data name="$this.Text" xml:space="preserve"><value>VisionPro | 離線棋盤校正</value></data>
+</root>

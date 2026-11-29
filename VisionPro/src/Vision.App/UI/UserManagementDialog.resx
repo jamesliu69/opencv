@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="$this.Text" xml:space="preserve"><value>使用者管理</value></data>
+  <data name="userColumn.HeaderText" xml:space="preserve"><value>帳號</value></data>
+  <data name="roleColumn.HeaderText" xml:space="preserve"><value>角色</value></data>
+  <data name="enabledColumn.HeaderText" xml:space="preserve"><value>狀態</value></data>
+  <data name="lockedColumn.HeaderText" xml:space="preserve"><value>登入鎖定至</value></data>
+  <data name="add.Text" xml:space="preserve"><value>新增帳號</value></data>
+  <data name="enable.Text" xml:space="preserve"><value>啟用／停用</value></data>
+  <data name="reset.Text" xml:space="preserve"><value>重設密碼</value></data>
+  <data name="close.Text" xml:space="preserve"><value>關閉</value></data>
+</root>

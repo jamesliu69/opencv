@@ -1,3 +1,6 @@
+using VisionPro.Security;
+using VisionPro.UI;
+
 namespace VisionPro;
 
 internal static class Program
@@ -6,9 +9,62 @@ internal static class Program
     private static int Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        if (args.Length is 2 or 3 && args[0] == "--self-test")
-            return Verification.Run(args[1], args.Length == 3 ? int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture) : 100);
-        Application.Run(new MainForm());
-        return 0;
+        if (args.Length is >= 2 and <= 4 && args[0] == "--self-test")
+        {
+            AppLog.Initialize(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!, "test-logs"));
+            int status;
+            try { status = Verification.Run(args[1], args.Length >= 3 ? int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture) : 100,
+                args.Length == 4 ? args[3] : null); }
+            finally { AppLog.Close(); }
+            return CheckLogResult(args[1], status);
+        }
+        if (args.Length == 2 && args[0] == "--ui-test")
+            return MainForm.VerifyUi(args[1]);
+        if (args.Length == 3 && args[0] == "--soak-test")
+        {
+            AppLog.Initialize(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!, "soak-logs"));
+            int status;
+            try { status = SoakVerification.Run(args[1], TimeSpan.FromSeconds(int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture))); }
+            finally { AppLog.Close(); }
+            return CheckLogResult(args[1], status);
+        }
+        if (args.Length == 2 && args[0] == "--machine-fingerprint")
+        {
+            File.WriteAllText(args[1], LicensePolicy.MachineFingerprint());
+            return 0;
+        }
+        string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "VisionPro");
+        try
+        {
+            AppLog.Initialize(root);
+            AppLog.For("Application", "Program", "APP_START").Information("VisionPro 啟動，版本 {Version}", typeof(Program).Assembly.GetName().Version);
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+            var license = LicensePolicy.Open(root);
+            var security = new SecurityStore(Path.Combine(root, "Config", "Users.xml"));
+            if (security.NeedsSetup && !SecurityDialogs.Setup(null, security)) return 0;
+            var session = SecurityDialogs.Login(null, security);
+            if (session is null) return 0;
+            using var form = new MainForm(root, security, session, license);
+            Application.Run(form);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            AppLog.For("Alarm", "Program", "APP_FATAL").Fatal(ex, "應用程式啟動或執行失敗");
+            MessageBox.Show(ex.Message, "VisionPro 啟動失敗", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return 1;
+        }
+        finally
+        {
+            AppLog.For("Application", "Program", "APP_STOP").Information("VisionPro 關閉");
+            AppLog.Close();
+        }
+    }
+
+    private static int CheckLogResult(string reportPath, int status)
+    {
+        if (AppLog.WriteFailures == 0) return status;
+        File.AppendAllText(reportPath, $"FAIL 診斷 Log 寫入/Flush 失敗次數：{AppLog.WriteFailures}{Environment.NewLine}");
+        return 1;
     }
 }
