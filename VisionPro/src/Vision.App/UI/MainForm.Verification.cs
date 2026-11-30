@@ -83,13 +83,60 @@ internal sealed partial class MainForm
             AcquisitionRequirementsDialog.VerifyUi();
             RequireCheck(true, "配方取像規格與人工光源設定");
             var security = new SecurityStore(Path.Combine(root, "Config", "Users.xml"));
-            const string password = "Isolated-UI-Verification!29";
-            security.CreateFirstAdministrator("ui-test", password);
-            var session = security.Login("ui-test", password) ?? throw new InvalidOperationException("UI test login failed");
-            using var form = new MainForm(root, security, session, LicensePolicy.Open(root));
+            const string password = "7926";
+            security.InitializeDefaultAdministrator();
+            using var form = new MainForm(root, security, security.StartUserSession(), LicensePolicy.Open(root));
             MaintenanceDialog.VerifyUi(RequireCheck);
             form.Show();
             Application.DoEvents();
+            RequireCheck(form._session is { Username: "user", Role: SecurityRole.Operator } &&
+                !form._usersButton.Visible && form._sessionButton.Text == "切換為 admin", "直接以 user 顯示主畫面");
+            ClickSwitch();
+            RequireCheck(form._session is { Username: "admin" } && form._usersButton.Visible,
+                "空密碼直接切換 admin");
+            ClickSwitch();
+            RequireCheck(form._session is { Username: "user" } && !form._usersButton.Visible, "直接切回 user");
+            ClickSwitch();
+            PumpUntil(() => form._usersButton.Enabled);
+            security.ResetPassword(form._session!, "admin", password);
+            form.CheckSession();
+            RequireCheck(form._session is { Username: "user" }, "重設密碼後以 user 繼續工作");
+            CheckPasswordPrompt(null);
+            RequireCheck(form._session is { Username: "user" }, "取消密碼視窗保留 user");
+            CheckPasswordPrompt(password);
+            var session = form._session ?? throw new InvalidOperationException("UI test administrator switch failed");
+            RequireCheck(session is { Username: "admin" } && form._usersButton.Visible, "管理員密碼正確後切換 admin");
+
+            /// <summary>等候歷史查詢完成、切換按鈕恢復可用後觸發實際點擊。</summary>
+            void ClickSwitch()
+            {
+                PumpUntil(() => form._sessionButton.Enabled);
+                form._sessionButton.PerformClick();
+            }
+
+            /// <summary>操作實際切換按鈕並在密碼視窗出現時取消或填入測試密碼。</summary>
+            void CheckPasswordPrompt(string? input)
+            {
+                bool passwordOnly = false;
+                using var probe = new System.Windows.Forms.Timer { Interval = 25 };
+                probe.Tick += (_, _) =>
+                {
+                    if (Application.OpenForms.OfType<UI.CredentialDialog>().FirstOrDefault() is not { } dialog) return;
+                    probe.Stop();
+                    var field = dialog.Controls.Find("_password", true).OfType<TextBox>().Single();
+                    passwordOnly = field is { Visible: true, UseSystemPasswordChar: true } &&
+                        !dialog.Controls.Find("_user", true).Single().Visible;
+                    if (input is null || !passwordOnly) dialog.DialogResult = DialogResult.Cancel;
+                    else
+                    {
+                        field.Text = input;
+                        ((Button)dialog.Controls.Find("_ok", true).Single()).PerformClick();
+                    }
+                };
+                probe.Start();
+                ClickSwitch();
+                RequireCheck(passwordOnly, "切換 admin 的視窗只顯示密碼欄");
+            }
             PumpUntil(() => form._job is null);
             RequireCheck(form.WindowState == FormWindowState.Maximized, "主畫面預設最大化");
             foreach (var size in new[] { new Size(1366, 768), new Size(1920, 1080) })

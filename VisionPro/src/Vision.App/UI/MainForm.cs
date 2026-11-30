@@ -998,6 +998,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         return false;
     }
 
+    /// <summary>更新授權與登入狀態，管理員工作階段失效時切回內建 user。</summary>
     private void CheckSession()
     {
         bool touch = _inputSeen;
@@ -1014,8 +1015,11 @@ internal sealed partial class MainForm : Form, IMessageFilter
             _session = null;
             _job?.Cancel();
             ClearLockedData();
-            ApplySession();
-            SetFooter("登入已失效，已鎖定工作台；請重新登入。");
+            try { _session = _security.StartUserSession(); }
+            finally { ApplySession(); }
+            RefreshRecipes();
+            RefreshHistory();
+            SetFooter("登入已失效，已切回 user。");
         }
     }
 
@@ -1045,6 +1049,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _historySummary.Text = "";
     }
 
+    /// <summary>依目前身分更新頁籤、身分標示與可操作的按鈕。</summary>
     private void ApplySession()
     {
         bool signedIn = _session is not null;
@@ -1053,34 +1058,31 @@ internal sealed partial class MainForm : Form, IMessageFilter
         else if (!canEdit) _tabs.TabPages.Remove(_enginePage);
         _tabs.Visible = signedIn;
         _account.Text = signedIn ? $"{_session!.Username} · {_session.Role}" : "工作台已鎖定";
-        _sessionButton.Text = signedIn ? "登出" : "登入";
+        _sessionButton.Text = _session is null or { Role: SecurityRole.Administrator } ? "切換為 user" : "切換為 admin";
         _usersButton.Visible = signedIn && _license.Allows(LicenseFeature.UserManagement) && _security.IsAuthorized(_session, SecurityPermission.ManageUsers);
         UpdateBusy();
     }
 
+    /// <summary>切換 user 與管理員身分；已設定的管理員密碼須通過驗證才更新目前身分。</summary>
     private void ChangeSession()
     {
         if (_job is not null) throw new InvalidOperationException("請先停止檢測，再切換帳號。");
-        if (_session is not null)
+        bool toUser = _session is null or { Role: SecurityRole.Administrator };
+        if (toUser && !CanReplaceDraft()) return;
+        var next = toUser ? _security.StartUserSession() : SecurityDialogs.SwitchToAdministrator(this, _security);
+        if (next is null) return;
+
+        var previous = _session;
+        _session = next;
+        try { _security.Logout(previous); }
+        finally
         {
-            if (!CanReplaceDraft()) return;
-            var previous = _session;
-            _session = null;
-            try { _security.Logout(previous); }
-            finally { ClearLockedData(); ApplySession(); }
-            SetFooter("已登出。");
-        }
-        else
-        {
-            _session = SecurityDialogs.Login(this, _security);
+            if (toUser && previous is not null) ClearLockedData();
             ApplySession();
-            if (_session is not null)
-            {
-                RefreshRecipes();
-                RefreshHistory();
-                SetFooter("已登入。");
-            }
+            RefreshRecipes();
+            RefreshHistory();
         }
+        SetFooter(toUser ? "已切回 user。" : "已切換為管理員。");
     }
     private void MarkDirty()
     {

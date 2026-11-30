@@ -4,18 +4,16 @@ namespace VisionPro.UI;
 
 internal static class SecurityDialogs
 {
-    /// <summary>顯示登入對話框，首次啟動時說明預設帳號與可自行重設密碼。</summary>
-    internal static AuthSession? Login(IWin32Window? owner, SecurityStore store, bool showDefaultCredentials = false)
+    /// <summary>切換至管理員；只有管理員已設定密碼時才顯示密碼欄位。</summary>
+    internal static AuthSession? SwitchToAdministrator(IWin32Window owner, SecurityStore store)
     {
-        AuthSession? session = null;
-        string hint = showDefaultCredentials
-            ? "預設帳號：admin，密碼留空。登入後可透過帳號管理自行重設密碼。連續登入失敗將暫時鎖定帳號。"
-            : "請輸入帳號與密碼。連續登入失敗將暫時鎖定帳號。";
-        using var form = new CredentialDialog("登入 VisionPro", hint, true, false);
-        form.Submit = (user, password, _) =>
+        var session = store.SwitchToAdministrator();
+        if (session is not null) return session;
+        using var form = new CredentialDialog("切換為 admin", "請輸入管理員密碼。", false, false);
+        form.Submit = (_, password, _) =>
         {
-            session = store.Login(user, password);
-            if (session is null) throw new UnauthorizedAccessException("登入失敗：帳號、密碼或帳號狀態不符。");
+            session = store.SwitchToAdministrator(password);
+            if (session is null) throw new UnauthorizedAccessException("管理員密碼不正確。");
             return true;
         };
         return form.ShowDialog(owner) == DialogResult.OK ? session : null;

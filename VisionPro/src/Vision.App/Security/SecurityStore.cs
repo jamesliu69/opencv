@@ -31,7 +31,8 @@ internal sealed class SecurityStore
     private readonly object _gate = new();
     private readonly Dictionary<AuthSession, SessionState> _sessions = new();
     private readonly byte[] _dummySalt = RandomNumberGenerator.GetBytes(32);
-    private sealed record SessionState(long Revision, long LastActivity);
+    /// <summary>記錄登入時的帳號版本與最後操作時間；內建 user 沒有持久化帳號版本。</summary>
+    private sealed record SessionState(long? Revision, long LastActivity);
     private sealed record Account(string Username, SecurityRole Role, bool Enabled, byte[] Salt,
         byte[] Hash, int Failures, long LockedUntil, long Revision);
     /// <summary>保存一次安全存放區交易讀取或待提交的狀態。</summary>
@@ -136,6 +137,43 @@ internal sealed class SecurityStore
         }
     }
 
+    /// <summary>以固定操作員權限建立免密碼的內建 user 工作階段。</summary>
+    internal AuthSession StartUserSession()
+    {
+        lock (_gate)
+        {
+            using var lease = Acquire();
+            var state = Load();
+            if (!state.Initialized) throw InvalidStore();
+            return CompleteLogin(state, "user", SecurityRole.Operator, null);
+        }
+    }
+
+    /// <summary>驗證切換管理員時的密碼；未提供密碼時只探查空密碼是否可登入，不計為失敗。</summary>
+    internal AuthSession? SwitchToAdministrator(string? password = null)
+    {
+        lock (_gate)
+        {
+            PruneSessions();
+            using var lease = Acquire();
+            var state = Load();
+            var administrators = state.Users.Values.Where(a => a.Enabled && a.Role == SecurityRole.Administrator);
+            var account = administrators.FirstOrDefault(a => a.Username.Equals("admin", StringComparison.OrdinalIgnoreCase))
+                ?? administrators.MinBy(a => a.Username, StringComparer.OrdinalIgnoreCase)
+                ?? throw InvalidStore();
+            if (password is { Length: > 1024 } || !Verify(password ?? "", account.Salt, account.Hash))
+            {
+                if (password is not null)
+                {
+                    WriteAudit(state, account.Username, "login", account.Username, "denied");
+                    Save(state);
+                }
+                return null;
+            }
+            return CompleteLogin(state, account.Username, account.Role, account.Revision);
+        }
+    }
+
     /// <summary>依帳號 salt/hash 驗證登入，並更新失敗鎖定狀態與稽核鏈。</summary>
     internal AuthSession? Login(string username, string password)
     {
@@ -162,12 +200,18 @@ internal sealed class SecurityStore
                 return null;
             }
             state.Users[account.Username] = account with { Failures = 0, LockedUntil = 0 };
-            WriteAudit(state, account.Username, "login", account.Username, "success");
-            Save(state);
-            var session = new AuthSession(account.Username, account.Role);
-            _sessions.Add(session, new SessionState(account.Revision, _clock.GetTimestamp()));
-            return session;
+            return CompleteLogin(state, account.Username, account.Role, account.Revision);
         }
+    }
+
+    /// <summary>成功寫入登入稽核後，在目前存放區登記有效工作階段。</summary>
+    private AuthSession CompleteLogin(State state, string username, SecurityRole role, long? revision)
+    {
+        WriteAudit(state, username, "login", username, "success");
+        Save(state);
+        var session = new AuthSession(username, role);
+        _sessions.Add(session, new SessionState(revision, _clock.GetTimestamp()));
+        return session;
     }
 
     internal bool IsAuthorized(AuthSession? session, SecurityPermission permission, bool touch = false)
@@ -250,11 +294,13 @@ internal sealed class SecurityStore
             state.Users[account.Username] = account with { Enabled = enabled, Revision = checked(account.Revision + 1) };
         });
 
+    /// <summary>更換帳號密碼並撤銷舊工作階段；管理員可將密碼設為空白。</summary>
     internal void ResetPassword(AuthSession session, string username, string password) =>
         AdminChange(session, "reset-password", username, state =>
         {
-            ValidatePassword(password);
             Account account = ReadAccount(state, username) ?? throw new InvalidOperationException("帳號不存在。");
+            if (account.Role != SecurityRole.Administrator) ValidatePassword(password);
+            else if (password is not { Length: <= 1024 }) throw new ArgumentException("管理員密碼最多 1024 個字元。");
             long revision = checked(account.Revision + 1);
             byte[] salt = RandomNumberGenerator.GetBytes(32);
             state.Users[account.Username] = account with
@@ -464,32 +510,37 @@ internal sealed class SecurityStore
         }
     }
 
+    /// <summary>確認工作階段、帳號版本及角色權限，並依操作更新具帳號版本的登入活動時間。</summary>
     private bool Authorized(State data, AuthSession? session, SecurityPermission permission, bool touch)
     {
         PruneSessions();
         if (session is null || !_sessions.TryGetValue(session, out var state)) return false;
-        Account? account = ReadAccount(data, session.Username);
-        if (account is null || !account.Enabled || account.Revision != state.Revision || account.Role != session.Role)
+        if (state.Revision is long revision &&
+            (ReadAccount(data, session.Username) is not { Enabled: true } account ||
+             account.Revision != revision || account.Role != session.Role))
         {
             _sessions.Remove(session);
             return false;
         }
         bool allowed = permission switch
         {
-            SecurityPermission.View => Enum.IsDefined(account.Role),
-            SecurityPermission.Inspect => account.Role is SecurityRole.Administrator or SecurityRole.Engineer or SecurityRole.Operator,
-            SecurityPermission.EditRecipes => account.Role is SecurityRole.Administrator or SecurityRole.Engineer,
-            SecurityPermission.ManageUsers => account.Role is SecurityRole.Administrator,
+            SecurityPermission.View => Enum.IsDefined(session.Role),
+            SecurityPermission.Inspect => session.Role is SecurityRole.Administrator or SecurityRole.Engineer or SecurityRole.Operator,
+            SecurityPermission.EditRecipes => session.Role is SecurityRole.Administrator or SecurityRole.Engineer,
+            SecurityPermission.ManageUsers => session.Role is SecurityRole.Administrator,
             _ => false
         };
-        if (allowed && touch) _sessions[session] = state with { LastActivity = _clock.GetTimestamp() };
+        if (allowed && touch && state.Revision is not null)
+            _sessions[session] = state with { LastActivity = _clock.GetTimestamp() };
         return allowed;
     }
 
+    /// <summary>移除閒置逾時的具名帳號工作階段，內建 user 持續可用。</summary>
     private void PruneSessions()
     {
         foreach (var pair in _sessions.ToArray())
-            if (_clock.GetElapsedTime(pair.Value.LastActivity) >= _timeout) _sessions.Remove(pair.Key);
+            if (pair.Value.Revision is not null && _clock.GetElapsedTime(pair.Value.LastActivity) >= _timeout)
+                _sessions.Remove(pair.Key);
     }
 
     private static bool ValidUsername(string? value) => value is { Length: >= 1 and <= 64 } &&

@@ -61,7 +61,8 @@ internal sealed partial class UserManagementDialog : Form
         {
             if (Selected() is not { } user) return;
             store.Require(session, SecurityPermission.ManageUsers);
-            using var dialog = new CredentialDialog("重設密碼", $"重設 {user.Username} 的密碼將使其既有登入失效。", false, true);
+            string hint = user.Role == SecurityRole.Administrator ? "兩欄留空可取消密碼。" : "密碼至少 12 字元。";
+            using var dialog = new CredentialDialog("重設密碼", $"重設 {user.Username} 的密碼會使原登入失效。{hint}", false, true);
             dialog.Submit = (_, password, _) => { store.ResetPassword(session, user.Username, password); return true; };
             dialog.ShowDialog(form);
         });

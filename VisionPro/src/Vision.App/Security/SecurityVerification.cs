@@ -21,9 +21,18 @@ internal static class SecurityVerification
             Throws<ArgumentException>(() => store.CreateFirstAdministrator("admin", "short"));
             Check(store.InitializeDefaultAdministrator(), "first run creates default admin");
             Check(!store.NeedsSetup, "default initialization complete");
-            var defaultAdmin = store.Login("ADMIN", "") ?? throw new Exception("empty-password default login");
-            Check(store.Login("admin", password) is null, "default admin starts with empty password");
-            Throws<ArgumentException>(() => store.ResetPassword(defaultAdmin, "admin", "short"));
+            var user = store.StartUserSession();
+            Check(user.Username == "user" && store.IsAuthorized(user, SecurityPermission.Inspect) &&
+                !store.IsAuthorized(user, SecurityPermission.EditRecipes) &&
+                !store.IsAuthorized(user, SecurityPermission.ManageUsers), "passwordless built-in operator permissions");
+            var defaultAdmin = store.SwitchToAdministrator() ?? throw new Exception("empty-password administrator switch");
+            store.ResetPassword(defaultAdmin, "admin", "1234");
+            Check(store.SwitchToAdministrator() is null, "configured admin password requires input");
+            for (int i = 0; i < 6; i++)
+                Check(store.SwitchToAdministrator("incorrect") is null, "wrong admin password rejected");
+            defaultAdmin = store.SwitchToAdministrator("1234") ?? throw new Exception("configured admin password accepted without lockout");
+            store.ResetPassword(defaultAdmin, "admin", "");
+            defaultAdmin = store.SwitchToAdministrator() ?? throw new Exception("cleared admin password allows direct switch");
             store.ResetPassword(defaultAdmin, "admin", password);
             Check(store.Login("admin", "") is null, "reset password replaces empty password");
             Check(!store.InitializeDefaultAdministrator(), "initialized account remains unchanged");
@@ -64,6 +73,7 @@ internal static class SecurityVerification
             Check(!reopened.IsAuthorized(admin, SecurityPermission.ManageUsers), "session cannot cross stores");
             clock.Advance(TimeSpan.FromMinutes(5));
             Check(!store.IsAuthorized(admin, SecurityPermission.View), "idle timeout");
+            Check(store.IsAuthorized(user, SecurityPermission.Inspect), "built-in user does not expire on idle");
             Check(reopened.Login("viewer", password) is not null, "lockout expires");
             admin = store.Login("admin", password)!;
             var admin2 = reopened.Login("admin", password)!;
@@ -85,6 +95,8 @@ internal static class SecurityVerification
             var second = reopened.Login("admin2", password) ?? throw new Exception("second admin login failed");
             store.SetEnabled(admin, "admin", false);
             Check(!reopened.IsAuthorized(admin2, SecurityPermission.ManageUsers), "self-disable revokes all sessions");
+            Check(reopened.SwitchToAdministrator() is null && reopened.SwitchToAdministrator(password)?.Username == "admin2",
+                "existing enabled administrator is used when the default account is unavailable");
             Throws<InvalidOperationException>(() => reopened.SetEnabled(second, "admin2", false));
             clock.Advance(TimeSpan.FromMinutes(1));
             Check(reopened.IsAuthorized(second, SecurityPermission.View, touch: true), "activity renews");
