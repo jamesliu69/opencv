@@ -21,7 +21,7 @@
 - 百萬筆：功能 18/0、無預算、於隔離副本執行：`.build/evidence/scale-test-20261129-170419-219-6a94ca44/scale-report.txt`
 - publish、installer：續作後未重跑（NOT_RUN）
 
-`scripts/build.ps1` 為本輪新建（提交須 `git add -f`）；`build-lock.json` 的 cmake/ninja pin 改為本機實際的 `4.3.1-msvc1`/`1.13.2`。
+`scripts/build.ps1` 為本輪新建（提交須 `git add -f`）；`build-lock.json` 的 cmake/ninja pin 維持 Kitware 版 `4.3.1`/`1.13.0.git.kitware.jobserver-pipe-1`，`build-windows.ps1` 會自動把 `.build/tool-cache` 的釘選工具加入 PATH。
 
 ## 前一輪 ABI2 同版本證據（HEAD b48fa91e，詳 [BENCHMARK](docs/qa/BENCHMARK.md)）
 

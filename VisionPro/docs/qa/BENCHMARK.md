@@ -69,7 +69,7 @@
 | 百萬筆 Query/Count/Export | `.\scripts\scale-test.ps1 -Rows 1000000` | `.build/evidence/scale-test-20261129-170419-219-6a94ca44/scale-report.txt` | 功能 PASS 18/0；無效能預算；於隔離副本執行（見下） |
 | Publish / installer | `.\scripts\publish.ps1`、`.\scripts\installer.ps1` | — | 續作後未重跑（NOT_RUN） |
 
-`.\scripts\build.ps1` 於本輪之前不存在（舊章節引用的 `build-20261129-140442-124-0a4d0484` 位於前一個 checkout，本機不存在），本輪依 `publish.ps1` 形式新建。`build-lock.json` 的 cmake/ninja pin 改為本機實際的 `4.3.1-msvc1`（VS 2026 內附）與 `1.13.2`，其餘 pin 不變。
+`.\scripts\build.ps1` 於本輪之前不存在（舊章節引用的 `build-20261129-140442-124-0a4d0484` 位於前一個 checkout，本機不存在），本輪依 `publish.ps1` 形式新建。`build-lock.json` 的 cmake/ninja pin 維持 Kitware 版 `4.3.1` 與 `1.13.0.git.kitware.jobserver-pipe-1`，其餘 pin 不變；`build-windows.ps1` 會自動把 `.build/tool-cache` 的釘選工具加入 PATH。
 
 | 10k 指標 | 續作（framework-dependent） | 前一輪 ABI2（b48fa91e，參考） |
 |---|---:|---:|

@@ -25,4 +25,4 @@
 
 校正決策：棋盤校正保存不可變 XML 版本，可附公制尺度與夾具原點，由 Recipe 以版本參照綁定（ADR-013）。安裝器專用 Program Files 路徑，保留 ProgramData；僅允許已驗證 DEVELOPMENT 包，商用 Inno 授權待確認。
 
-建置版本完整值以 build-lock.json、global.json 及 packages.lock.json 為準。MSVC toolset 14.52.37025、compiler 19.52.37029.0、Windows SDK 10.0.26100.0、CMake 4.3.1-msvc1（Visual Studio 2026 內附）、Ninja 1.13.2。CMake 與 Ninja 的 pin 已由 Kitware 獨立安裝版（4.3.1、1.13.0.git.kitware.jobserver-pipe-1）改為本機實際可用的版本，其餘 pin 不變。任何升版應先回歸 ABI、正確性、效能及授權。
+建置版本完整值以 build-lock.json、global.json 及 packages.lock.json 為準。MSVC toolset 14.52.37025、compiler 19.52.37029.0、Windows SDK 10.0.26100.0、CMake 4.3.1（Kitware 獨立版，位於 `.build/tool-cache`）、Ninja 1.13.0.git.kitware.jobserver-pipe-1（`.build/tool-cache/ninja-src`）。此二 pin 與現有 `.build/opencv`、`.build/native` 快取的工具鏈一致，不採用 VS 2026 內附版（`4.3.1-msvc1`、`1.13.2`）；`build-windows.ps1` 會在 PATH 缺少釘選工具時自動加入 tool-cache 目錄。任何升版應先回歸 ABI、正確性、效能及授權。

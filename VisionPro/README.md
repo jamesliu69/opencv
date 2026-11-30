@@ -41,7 +41,7 @@ $zip = .\scripts\publish.ps1
 
 共用 `build-windows.ps1` 檢查 build-lock.json（OpenCV source pin、SDK 11.0.100、runtime 10.0.15、ABI 2、MSVC、CMake、Ninja）；可指定 `-OpenCvBuild` 使用相符的 cache，必須包含 core,imgproc,imgcodecs,objdetect,calib,video；不相符即停止。保存 build.log、CTest log/XML、verification.txt；publish 通過才產生 DEVELOPMENT self-contained ZIP、SHA-256、SBOM 與 manifest。安裝腳本要求已驗證的發布資料，產 unsigned DEVELOPMENT 安裝包（Program Files 與 ProgramData 分離；不封裝 LicenseIssuer 私鑰工具）。本機 Inno Setup 6.7.1 編譯器明示 Non-commercial use only；隔離 fixture compile 已 PASS，正式產品安裝包及實際安裝/升級/解除安裝未驗收。
 
-`scripts/build.ps1` 於 2026-11-29 續作時新建（舊文件曾引用，但該檔案此前並不存在）；上層 OpenCV 儲存庫 `.gitignore` 的 `build*` 規則會忽略它，提交須 `git add -f scripts/build.ps1`。`build-lock.json` 的 CMake/Ninja pin 已改為本機實際可用的 VS 2026 內附版本（`4.3.1-msvc1`、`1.13.2`）。
+`scripts/build.ps1` 於 2026-11-29 續作時新建（舊文件曾引用，但該檔案此前並不存在）；上層 OpenCV 儲存庫 `.gitignore` 的 `build*` 規則會忽略它，提交須 `git add -f scripts/build.ps1`。`build-lock.json` 的 CMake/Ninja pin 維持 Kitware 獨立版（`4.3.1`、`1.13.0.git.kitware.jobserver-pipe-1`），對應二進位位於 `.build/tool-cache`，由 `build-windows.ps1` 自動加入 PATH；勿改用 VS 2026 內附版（`4.3.1-msvc1`、`1.13.2`），版號不符會使建置在 CMake 檢查即停止。
 
 ## 驗證狀態
 

@@ -6,7 +6,7 @@
 
 現行主 checkout `D:\Repo\opencv\VisionPro`（外層 OpenCV Git，無巢狀 .git）；工作分支/HEAD/隔離狀態以即時 git status、git rev-parse 為準。ABI 2 工作已提交為本機 commit `b48fa91e8c37902b796af163349e1a65600a5ef2`（分支 `codex/visionpro-aoi`）；該輪證據文件已提交並推送至自有 fork `jamesliu69/opencv` 同名分支（commit `23219a9ad0`，推送前已核對 `origin` 唯一 push URL，無遠端指向 `opencv/opencv`）。2026-11-29 續作（HEAD `71e5e15b6b` 之後）已提交為本機 commit，**未推送**。若後續有未提交變更，禁止 reset/clean/覆蓋。外層 Git 與商用私有隔離由主代理處理。禁止 push 至官方 opencv/opencv。
 
-`scripts/build.ps1` 於續作之前從未存在（舊文件引用的 `build-20261129-140442-124-0a4d0484` 無法由該腳本重現，且該目錄位於前一個 checkout），續作依 `publish.ps1` 形式新建為 `build-windows.ps1 -Mode Build` 的薄包裝。上層 OpenCV `.gitignore` 的 `build*` 規則會忽略它，提交須 `git add -f scripts/build.ps1`。`build-lock.json` 的 cmake/ninja pin 由 `4.3.1`/`1.13.0.git.kitware.jobserver-pipe-1` 改為本機實際的 `4.3.1-msvc1`（VS 2026 內附）/`1.13.2`，其餘 pin 不變。cmake/ninja 不在 PATH，執行建置腳本前須把 `C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin` 與 `C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja` 加入 PATH。
+`scripts/build.ps1` 於續作之前從未存在（舊文件引用的 `build-20261129-140442-124-0a4d0484` 無法由該腳本重現，且該目錄位於前一個 checkout），續作依 `publish.ps1` 形式新建為 `build-windows.ps1 -Mode Build` 的薄包裝。上層 OpenCV `.gitignore` 的 `build*` 規則會忽略它，提交須 `git add -f scripts/build.ps1`。`build-lock.json` 的 cmake/ninja pin **維持** Kitware 獨立版 `4.3.1`/`1.13.0.git.kitware.jobserver-pipe-1`，其餘 pin 不變；對應的二進位位於 `.build/tool-cache/cmake-4.3.1/extract/cmake-4.3.1-windows-x86_64/bin` 與 `.build/tool-cache/ninja-src`，現有 `.build/opencv`、`.build/native` 快取亦由該版 CMake 產生。**勿改用 VS 2026 內附版**（`4.3.1-msvc1`、`1.13.2`）：版號與 pin 不符，腳本會在 CMake 檢查即停止，且與現有快取的工具鏈不一致。cmake/ninja 預設不在 PATH；`build-windows.ps1` 會在 PATH 上找不到符合 pin 的工具時自動把上述兩個 tool-cache 目錄加入本次工作階段 PATH，無須手動設定。
 
 現行 .NET10 x64/WinForms 固定 Designer/resx，OpenCV pinned source ABI2（build-lock.json），正式儲存僅 XML/TXT/CSV、影像及 ZIP。不要導入資料庫或 C# OpenCV wrapper。拒絕舊 layout，無隱式遷移。
 
@@ -57,7 +57,7 @@ HANDOFF 全序列已於同一工作樹執行完畢，全部 exit 0；詳 [BENCHM
 Set-Location D:\Github\opencv\VisionPro
 git status --short
 git rev-parse HEAD
-# cmake/ninja 不在 PATH：先加入 VS 內附目錄（見上方說明）
+# cmake/ninja 預設不在 PATH：build-windows.ps1 會自動加入 .build/tool-cache 的釘選版本
 .\scripts\build.ps1 -Cycles 100
 .\scripts\verify-ui.ps1
 ```

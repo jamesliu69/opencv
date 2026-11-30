@@ -30,6 +30,35 @@ function Cache-Value([string]$path, [string]$key) {
     if (-not $line) { throw "CMake cache missing $key" }
     return ($line -split '=',2)[1]
 }
+function Get-ToolVersion([string]$program) {
+    $command = Get-Command $program -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $command) { return $null }
+    $output = & $command.Source --version 2>$null
+    return (($output | Select-Object -First 1) -replace '^[A-Za-z]+ version ','').Trim()
+}
+function Add-PinnedToolPath([string]$toolCache) {
+    # build-lock.json 釘選的 CMake/Ninja 位於 .build/tool-cache，預設不在 PATH。
+    # 僅在 PATH 上找不到「符合釘選版號」的工具時，才把快取目錄加進本次工作階段的 PATH。
+    $lockTools = Get-Content -LiteralPath (Join-Path $root 'build-lock.json') -Raw | ConvertFrom-Json
+    $candidates = @(
+        @{ Name = 'cmake'; Dir = Join-Path $toolCache 'cmake-4.3.1/extract/cmake-4.3.1-windows-x86_64/bin'; Pinned = $lockTools.cmake },
+        @{ Name = 'ninja'; Dir = Join-Path $toolCache 'ninja-src'; Pinned = $lockTools.ninja }
+    )
+    foreach ($tool in $candidates) {
+        $onPath = Get-ToolVersion $tool.Name
+        if ($onPath -eq $tool.Pinned) { continue }
+        $local = Join-Path $tool.Dir ($tool.Name + '.exe')
+        if (-not (Test-Path -LiteralPath $local -PathType Leaf)) {
+            throw "$($tool.Name) $($tool.Pinned) is neither on PATH nor in .build/tool-cache ($local)."
+        }
+        $localVersion = Get-ToolVersion $local
+        if ($localVersion -ne $tool.Pinned) {
+            throw "$($tool.Name) in .build/tool-cache is '$localVersion'; build-lock.json pins '$($tool.Pinned)'."
+        }
+        Write-Host "Using pinned $($tool.Name) from $($tool.Dir) (PATH had '$onPath')"
+        $env:Path = $tool.Dir + ';' + $env:Path
+    }
+}
 $stage = New-VisionEvidenceDirectory $OutputRoot ($Mode.ToLowerInvariant())
 $statusFile = Join-Path $stage 'build-status.txt'
 'IN_PROGRESS - DEVELOPMENT ONLY' | Set-Content -LiteralPath $statusFile -Encoding utf8
@@ -42,6 +71,8 @@ try {
     $untracked = & git -C $repo ls-files --others --exclude-standard -- @sourcePaths
     if ($LASTEXITCODE -ne 0 -or $untracked) { throw 'Untracked OpenCV source files are not permitted.' }
     Assert-Equal ((& dotnet --version).Trim()) $lock.dotnetSdk 'SDK'
+    $build = Join-Path $root '.build'
+    Add-PinnedToolPath (Join-Path $build 'tool-cache')
     Assert-Equal (((& cmake --version)[0]) -replace '^cmake version ','') $lock.cmake 'CMake'
     Assert-Equal ((& ninja --version).Trim()) $lock.ninja 'Ninja'
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -52,7 +83,6 @@ try {
     Assert-Equal $env:WindowsSDKVersion.TrimEnd('\') $lock.windowsSdk 'Windows SDK'
     $ninja = (Get-Command ninja.exe | Select-Object -First 1).Source
     $generator = @('-G','Ninja',"-DCMAKE_MAKE_PROGRAM=$ninja",'-DCMAKE_BUILD_TYPE=Release')
-    $build = Join-Path $root '.build'
     if (-not $OpenCvBuild) {
         $OpenCvBuild = Join-Path $build 'opencv'
         $existingNativeCache = Join-Path $build 'native/CMakeCache.txt'
