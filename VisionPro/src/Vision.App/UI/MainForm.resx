@@ -141,7 +141,9 @@
   <data name="_workspaceRecipePage.Text" xml:space="preserve"><value>配方</value></data>
   <data name="_workspaceGridPage.Text" xml:space="preserve"><value>工具列表</value></data>
   <data name="_workspacePropertiesTitle.Text" xml:space="preserve"><value>工具參數</value></data>
-  <data name="_workspaceEditButton.Text" xml:space="preserve"><value>編輯工具參數</value></data>
+  <data name="_workspacePreviewButton.Text" xml:space="preserve"><value>即時預覽</value></data>
+  <data name="_workspaceNoMeasurement.Text" xml:space="preserve"><value>尚無量測結果</value></data>
+  <data name="_workspaceDiscardTool.Text" xml:space="preserve"><value>工具參數尚未套用。要捨棄變更並切換工具嗎？</value></data>
   <data name="_workspaceUnnamedProject.Text" xml:space="preserve"><value>未命名專案</value></data>
   <data name="_workspaceOfflineSource.Text" xml:space="preserve"><value>影像來源 · 離線檔案（未載入）</value></data>
   <data name="_workspaceCalibration.Format" xml:space="preserve"><value>校正 · {0}</value></data>

@@ -131,7 +131,11 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _calibrationReference.DropDown += (_, _) => Safe(() =>
             RefreshCalibrationBindings(_recipe.CalibrationReference, _recipe.Calibration));
         _engineImage.RegionDrawn += (roiIndex, region) => Safe(() => SetSelectedRegion(roiIndex, region));
-        _toolGrid.CurrentCellChanged += (_, _) => ShowSelectedRegion();
+        _toolGrid.CurrentCellChanged += WorkspaceToolSelectionChanged;
+        _workspaceInspector.Applied += (_, _) => Safe(ApplyWorkspaceTool);
+        _workspaceInspector.Cancelled += (_, _) => SyncWorkspaceInspector(_workspaceInspector.Value, reload: true);
+        _workspaceInspector.SelectedRegionChanged += (_, _) =>
+            _engineImage.SelectedRegionIndex = Math.Max(0, _workspaceInspector.SelectedRegionIndex);
         _toolGrid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) Safe(EditTool); };
         _toolGrid.AllowDrop = true;
         _toolGrid.MouseDown += ToolGridMouseDown;
@@ -262,8 +266,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         RefreshCalibrationBindings(reference, calibration);
         _previewSource = null;
         _engineImage.SetImage(null);
-        _previewImage.SetImage(null);
-        _engineResult.Clear();
+        ClearWorkspacePreview();
         _sourceLabel.Text = "請重新載入測試影像並確認所有 ROI。";
         MarkDirty();
         _security.Audit(session, "RecipeCalibration", _recipe.Id.ToString("N"),
@@ -1089,6 +1092,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _dirty = true;
         _draftEditTimestamp = Stopwatch.GetTimestamp();
         _autoSavePending = true;
+        ClearWorkspacePreview();
         UpdateVersion();
     }
 
@@ -1111,7 +1115,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             ModifiedBy = actor, ModifiedAt = now };
     }
 
-    private bool CanReplaceDraft() => !_dirty || MessageBox.Show(this, "目前有未儲存變更，確定捨棄？",
+    private bool CanReplaceDraft() => (!_dirty && !_workspaceInspector.IsDirty) || MessageBox.Show(this, "目前有未儲存變更，確定捨棄？",
         "配方編輯", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
 
     private void LoadRecipe(Recipe recipe, byte[]? golden, string? draftHash = null)
@@ -1127,6 +1131,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             _autoSavePending = false;
             _product.Text = recipe.Product;
             _part.Text = recipe.PartNumber;
+            _workspaceInspector.ClearBinding();
             _tools.Clear();
             _tools.AddRange(recipe.Tools);
             _toolUndo.Clear();
@@ -1137,8 +1142,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             _engineImage.SetImage(null);
             _sourceLabel.Text = "請載入測試影像。";
             RefreshToolGrid();
-            _previewImage.SetImage(null);
-            _engineResult.Clear();
+            ClearWorkspacePreview();
             _dirty = false;
             UpdateVersion();
         }
@@ -1363,6 +1367,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private void SaveDraft()
     {
+        ApplyPendingWorkspaceTool();
         if (StoreDraft() is null) return;
         RefreshRecipes();
         SetFooter("草稿已儲存");
@@ -1392,6 +1397,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private void Publish()
     {
+        ApplyPendingWorkspaceTool();
         var recipe = Snapshot();
         if (MessageBox.Show(this, "發佈後此版本將鎖定，後續變更需發佈新版本。確定發佈？",
             "發佈配方", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
@@ -1526,23 +1532,28 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private void RefreshToolGrid(int selection = -1)
     {
         _toolTitle.Text = _recipe.FlowParallelism is { } parallelism ? $"檢測流程 · DAG（最多 {parallelism} 工具平行）" : "檢測流程 · 線性";
-        _toolGrid.Rows.Clear();
-        for (int i = 0; i < _tools.Count; i++)
+        _refreshingWorkspaceTools = true;
+        try
         {
-            var tool = _tools[i];
-            var roi = tool.Shapes is { } shapes ? $"{shapes.Length} 個幾何 ROI" :
-                tool.Regions is { Count: > 1 } regions ? $"{regions.Count} 個 ROI" :
-                tool.Region is { } r ? $"{r.X},{r.Y} / {r.Width}×{r.Height}" + (tool.UseFixture ? " (Fixture)" : "") : "全圖";
-            string kind = tool.Preprocessing is { } p ? PreprocessingRules.Describe(p.Kind).Name : ToolEditor.DisplayKind(tool.Kind);
-            if (tool.Flow is { } node)
-                kind += (node.Group.Length == 0 ? "" : $" [{node.Group}]") + $" · {node.Condition}";
-            _toolGrid.Rows.Add(i + 1, tool.Name, kind, tool.Enabled ? "是" : "否", roi);
+            _toolGrid.Rows.Clear();
+            for (int i = 0; i < _tools.Count; i++)
+            {
+                var tool = _tools[i];
+                var roi = tool.Shapes is { } shapes ? $"{shapes.Length} 個幾何 ROI" :
+                    tool.Regions is { Count: > 1 } regions ? $"{regions.Count} 個 ROI" :
+                    tool.Region is { } r ? $"{r.X},{r.Y} / {r.Width}×{r.Height}" + (tool.UseFixture ? " (Fixture)" : "") : "全圖";
+                string kind = tool.Preprocessing is { } p ? PreprocessingRules.Describe(p.Kind).Name : ToolEditor.DisplayKind(tool.Kind);
+                if (tool.Flow is { } node)
+                    kind += (node.Group.Length == 0 ? "" : $" [{node.Group}]") + $" · {node.Condition}";
+                _toolGrid.Rows.Add(i + 1, tool.Name, kind, tool.Enabled ? "是" : "否", roi);
+            }
+            if (_tools.Count > 0)
+            {
+                selection = Math.Clamp(selection, 0, _tools.Count - 1);
+                _toolGrid.CurrentCell = _toolGrid.Rows[selection].Cells[0];
+            }
         }
-        if (_tools.Count > 0)
-        {
-            selection = Math.Clamp(selection, 0, _tools.Count - 1);
-            _toolGrid.CurrentCell = _toolGrid.Rows[selection].Cells[0];
-        }
+        finally { _refreshingWorkspaceTools = false; }
         RefreshWorkspaceTree();
         ShowSelectedRegion();
     }
@@ -1650,6 +1661,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     {
         if (_job is not null) return;
         Require(SecurityPermission.EditRecipes);
+        ApplyPendingWorkspaceTool();
         int index = SelectedToolIndex();
         if (index < 0 || index >= _tools.Count) return;
         using var dialog = CreateToolEditor(_tools[index], _engineImage.SelectedRegionIndex);
@@ -1661,6 +1673,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         int selectedRegion = dialog.SelectedRegionIndex;
         RefreshToolGrid(index);
         _engineImage.SelectedRegionIndex = Math.Max(0, selectedRegion);
+        _workspaceInspector.SelectRegion(_engineImage.SelectedRegionIndex);
         MarkDirty();
     }
 
@@ -1701,6 +1714,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     {
         if (_job is not null) return;
         if (!_license.Allows(LicenseFeature.EditRecipes) || !_security.IsAuthorized(_session, SecurityPermission.EditRecipes, touch: true)) return;
+        ApplyPendingWorkspaceTool();
         int index = SelectedToolIndex();
         if (index < 0 || index >= _tools.Count) return;
         if (_tools[index].Region == region && _tools[index].Shapes is null && _tools[index].Regions is null) return;
@@ -1720,6 +1734,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     {
         Require(SecurityPermission.EditRecipes);
         if (_job is not null) return;
+        ApplyPendingWorkspaceTool();
         int index = SelectedToolIndex();
         if (index < 0 || index >= _tools.Count) return;
         var tool = _tools[index];
@@ -1762,6 +1777,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         if (_job is not null) return;
         if (!_license.Allows(LicenseFeature.EditRecipes) ||
             !_security.IsAuthorized(_session, SecurityPermission.EditRecipes, touch: true)) return;
+        ApplyPendingWorkspaceTool();
         int toolIndex = SelectedToolIndex();
         if (toolIndex < 0 || toolIndex >= _tools.Count || roiIndex < 0 || roiIndex > 63) return;
         var tool = _tools[toolIndex];
@@ -1786,6 +1802,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         };
         RefreshToolGrid(toolIndex);
         _engineImage.SelectedRegionIndex = roiIndex;
+        _workspaceInspector.SelectRegion(roiIndex);
         MarkDirty();
     }
     private static string? SelectImage(IWin32Window owner)
@@ -1819,9 +1836,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
         var plane = corrected is null ? PlanarImagePlane.Raw : PlanarImagePlane.Undistorted;
         _engineImage.SetNativeImage(corrected ?? native, calibration: _recipe.PlanarCalibration,
             plane: plane, planeIdentity: PlaneIdentity(_recipe, plane, resolved));
-        _previewImage.SetImage(null);
         _engineViews.SelectedTab = _sourcePage;
-        _engineResult.Clear();
+        ClearWorkspacePreview();
         ShowSelectedRegion();
     }
 
@@ -2019,6 +2035,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private Task PreviewSelectedAsync(bool single)
     {
         Require(SecurityPermission.EditRecipes);
+        ApplyPendingWorkspaceTool();
         int index = SelectedToolIndex();
         if (index < 0 || index >= _tools.Count || !_tools[index].Enabled)
             throw new InvalidOperationException("請選擇已啟用的工具。");
@@ -2041,11 +2058,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
     {
         Require(SecurityPermission.EditRecipes);
         _license.Require(LicenseFeature.Inspect);
+        ApplyPendingWorkspaceTool();
         if (_previewSource is null) throw new InvalidOperationException("請先載入測試影像。");
         var draft = Bind(RecipeRepository.CreatePreview(selectedRecipe ?? Snapshot(), _golden));
         BeginJob();
+        ClearWorkspacePreview();
         _engineResult.Text = $"{mode}預覽中（不儲存草稿、不寫入生產歷史）…";
-        _previewImage.SetImage(null);
         try
         {
             using var output = await _runtime.InspectAsync(draft, _previewSource, "PREVIEW", "", TimeSpan.FromSeconds(30),
@@ -2053,6 +2071,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             Require(SecurityPermission.EditRecipes);
             ShowOutputImage(_previewImage, output, draft);
             _engineViews.SelectedTab = _overlayPage;
+            _workspacePreviewRecord = output.Record;
             _engineResult.Text = $"{mode} · 離線工程預覽，不代表量產結果\r\n" + FormatRecord(output.Record);
             SetFooter($"{mode}預覽完成：{output.Record.Status}");
         }

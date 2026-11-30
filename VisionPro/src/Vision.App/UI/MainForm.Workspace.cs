@@ -16,6 +16,10 @@ internal sealed partial class MainForm
     private readonly ComponentResourceManager _workspaceResources = new(typeof(MainForm));
     /// <summary>避免樹狀導覽與工具表格互相回寫同一次選取事件。</summary>
     private bool _syncingWorkspace;
+    /// <summary>等待工具表格重建完成，才把實際選取移交給屬性編輯器。</summary>
+    private bool _refreshingWorkspaceTools;
+    /// <summary>保存目前工程草稿的最近一次預覽結果，供選取工具顯示實測值。</summary>
+    private InspectionRecord? _workspacePreviewRecord;
 
     /// <summary>以工具 Guid 重建專案導覽，節點僅參照既有工具，不保存第二份配方資料。</summary>
     private void RefreshWorkspaceTree()
@@ -76,12 +80,11 @@ internal sealed partial class MainForm
             bool selected = index >= 0 && index < _tools.Count;
             _workspaceSelectedTool.Text = selected ? _tools[index].Name :
                 _workspaceResources.GetString("_workspaceNoTool.Text");
-            _workspaceToolSummary.Text = selected ? string.Format(CultureInfo.CurrentCulture,
-                _workspaceResources.GetString("_workspaceToolSummary.Format")!,
-                _toolGrid.Rows[index].Cells[2].Value, _toolGrid.Rows[index].Cells[3].Value,
-                _toolGrid.Rows[index].Cells[4].Value, _tools[index].Id) :
-                _workspaceResources.GetString("_workspaceEmptySummary.Text");
-            _workspaceEditButton.Enabled = selected && _editToolButton.Enabled;
+            _workspacePropertiesTitle.Visible = !selected;
+            _workspaceToolSummary.Visible = !selected;
+            _workspaceToolSummary.Text = _workspaceResources.GetString("_workspaceEmptySummary.Text");
+            SyncWorkspaceInspector(selected ? _tools[index] : null);
+            UpdateWorkspaceMeasurement(selected ? _tools[index] : null);
             if (selected)
             {
                 var node = _workspaceTree.Nodes.Find(_tools[index].Id.ToString("N"), true).FirstOrDefault();
@@ -117,11 +120,96 @@ internal sealed partial class MainForm
                     item.Enabled = source.Enabled;
                     item.Visible = source != _usersButton || _usersButton.Visible;
                 }
-        _workspaceEditButton.Enabled = SelectedToolIndex() >= 0 && _editToolButton.Enabled;
+        _workspacePreviewButton.Enabled = _previewThroughButton.Enabled;
     }
 
     /// <summary>取消目前工程預覽工作，沿用既有取消來源而不建立新的執行狀態。</summary>
     private void WorkspaceStop_Click(object? sender, EventArgs e) => _job?.Cancel();
+
+    /// <summary>將右欄套用的工具寫回目前配方，保留既有復原與草稿流程。</summary>
+    private void ApplyWorkspaceTool()
+    {
+        Require(SecurityPermission.EditRecipes);
+        int index = SelectedToolIndex();
+        if (_job is not null || index < 0 || _workspaceInspector.Value is not { } updated ||
+            _tools[index].Id != updated.Id || _tools[index] == updated) return;
+        RememberToolEdit();
+        _tools[index] = updated;
+        int selectedRegion = Math.Max(0, _workspaceInspector.SelectedRegionIndex);
+        RefreshToolGrid(index);
+        _engineImage.SelectedRegionIndex = selectedRegion;
+        MarkDirty();
+    }
+
+    /// <summary>預覽、儲存和其他編輯入口共用右欄驗證，無效輸入留在原欄位。</summary>
+    private void ApplyPendingWorkspaceTool()
+    {
+        if (!_workspaceInspector.IsDirty) return;
+        Require(SecurityPermission.EditRecipes);
+        if (!_workspaceInspector.TryApply(out string? error)) throw new InvalidOperationException(error);
+        ApplyWorkspaceTool();
+    }
+
+    /// <summary>在切換到其他工具前確認是否捨棄右欄尚未套用的欄位。</summary>
+    private void WorkspaceToolSelectionChanged(object? sender, EventArgs e)
+    {
+        if (_refreshingWorkspaceTools) return;
+        int index = SelectedToolIndex();
+        if (_workspaceInspector.IsDirty && _workspaceInspector.Value is { } current &&
+            index >= 0 && index < _tools.Count && _tools[index].Id != current.Id)
+        {
+            int previous = _tools.FindIndex(tool => tool.Id == current.Id);
+            if (previous >= 0 && MessageBox.Show(this, _workspaceResources.GetString("_workspaceDiscardTool.Text"),
+                _workspacePropertiesTitle.Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            {
+                _toolGrid.CurrentCell = _toolGrid.Rows[previous].Cells[0];
+                return;
+            }
+        }
+        ShowSelectedRegion();
+    }
+
+    /// <summary>顯示同一工具快照並同步 ROI；忙碌或權限變更時保留畫面但停用編輯。</summary>
+    private void SyncWorkspaceInspector(InspectionTool? tool, bool reload = false)
+    {
+        _workspaceInspector.Visible = tool is not null;
+        if (tool is null)
+        {
+            _workspaceInspector.ClearBinding();
+            return;
+        }
+        if (reload || !ReferenceEquals(_workspaceInspector.Value, tool))
+        {
+            var session = _session;
+            _workspaceInspector.Bind(tool, _dataRoot, session?.Username,
+                () => ReferenceEquals(_session, session) && _job is null &&
+                    _license.Allows(LicenseFeature.EditRecipes) &&
+                    _security.IsAuthorized(session, SecurityPermission.EditRecipes),
+                _engineImage.SelectedRegionIndex);
+        }
+        _workspaceInspector.Enabled = _editToolButton.Enabled;
+    }
+
+    /// <summary>顯示目前所選工具在最近一次工程預覽中的真實量測值及判定。</summary>
+    private void UpdateWorkspaceMeasurement(InspectionTool? tool)
+    {
+        var result = _workspacePreviewRecord?.Tools.FirstOrDefault(item => item.ToolId == tool?.Id);
+        var measurement = result?.Measurements?.FirstOrDefault(item => item.LowerLimit.HasValue || item.UpperLimit.HasValue)
+            ?? result?.Measurements?.FirstOrDefault();
+        _workspaceMeasurement.Text = measurement is { Value: double value }
+            ? $"{measurement.Name}  {value:0.###} {measurement.Unit}  ·  {measurement.Result}"
+            : result is not null ? result.Status.ToString() : _workspaceResources.GetString("_workspaceNoMeasurement.Text");
+    }
+
+    /// <summary>配方或來源變更時移除已不適用的畫面及預覽判定。</summary>
+    private void ClearWorkspacePreview()
+    {
+        _workspacePreviewRecord = null;
+        _previewImage.SetImage(null);
+        _engineResult.Clear();
+        UpdateWorkspaceMeasurement(null);
+    }
 
     /// <summary>開啟左側配方選擇，讓使用者沿用既有草稿與已發布版本載入入口。</summary>
     private void WorkspaceOpen_Click(object? sender, EventArgs e) => Safe(() =>

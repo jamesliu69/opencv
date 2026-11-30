@@ -156,15 +156,15 @@ internal sealed partial class MainForm
                             $"{size.Width}x{size.Height} 全部工具操作按鈕完整可見");
                         var navigation = form.RectangleToClient(form._workspaceTree.RectangleToScreen(form._workspaceTree.ClientRectangle));
                         var image = form.RectangleToClient(form._engineViews.RectangleToScreen(form._engineViews.ClientRectangle));
-                        var inspector = form.RectangleToClient(form._workspaceProperties.RectangleToScreen(form._workspaceProperties.ClientRectangle));
+                        var properties = form.RectangleToClient(form._workspaceProperties.RectangleToScreen(form._workspaceProperties.ClientRectangle));
                         var results = form.RectangleToClient(form._workspaceResultsHost.RectangleToScreen(form._workspaceResultsHost.ClientRectangle));
                         RequireCheck(form._workspaceMenu.Visible && form._workspaceActions.Visible &&
                             form._workspaceTree.Visible && form._engineViews.Visible && form._workspaceProperties.Visible &&
                             form._workspaceResultsHost.Visible && navigation.Right <= image.Left &&
-                            image.Right <= inspector.Left && results.Top >= image.Bottom &&
-                            results.Left <= navigation.Left && results.Right >= inspector.Right &&
-                            image.Width > navigation.Width + inspector.Width && form._workspaceTree.BackColor.GetBrightness() < .3,
-                            $"{size.Width}x{size.Height} 深色工作台排列正確：左 {navigation}／中 {image}／右 {inspector}／下 {results}");
+                            image.Right <= properties.Left && results.Top >= image.Bottom &&
+                            results.Left <= navigation.Left && results.Right >= properties.Right &&
+                            image.Width > navigation.Width + properties.Width && form._workspaceTree.BackColor.GetBrightness() < .3,
+                            $"{size.Width}x{size.Height} 深色工作台排列正確：左 {navigation}／中 {image}／右 {properties}／下 {results}");
                     }
                 }
             }
@@ -240,6 +240,60 @@ internal sealed partial class MainForm
             RequireCheck(form._engineResult.Text.Contains("單工具", StringComparison.Ordinal) &&
                 form._engineResult.Text.Contains("NG", StringComparison.Ordinal) && form._results.Count(new()).Total == 0,
                 "單工具預覽真實判定且不寫入量產歷史");
+            string circlePath = Path.Combine(root, "circle.png");
+            using (var circleImage = new Bitmap(80, 64, PixelFormat.Format24bppRgb))
+            {
+                for (int y = 20; y <= 44; y++)
+                    for (int x = 28; x <= 52; x++)
+                        if ((x - 40) * (x - 40) + (y - 32) * (y - 32) <= 12 * 12)
+                            circleImage.SetPixel(x, y, Color.White);
+                circleImage.Save(circlePath, ImageFormat.Png);
+            }
+            var circle = new InspectionTool(Guid.NewGuid(), "圓孔量測", ToolKind.CircleFit, true, new Roi(20, 12, 40, 40),
+                180, 3, 0, -1, -1, AlignmentMode.Fixed, Morphology.None, 3)
+            {
+                Advanced = new AdvancedLimits(AdvancedMetric.Major, false, 24, 22, 25)
+            };
+            var circleRecipe = new Recipe(Guid.NewGuid(), 1, "圓孔治具", "UI-CIRCLE", [circle]);
+            form.LoadRecipe(circleRecipe, null);
+            form._previewSource = circlePath;
+            form.ShowPreviewImage(circlePath);
+            var inspector = form._workspaceInspector;
+            var lower = FindControl<NumericUpDown>(inspector, "_advancedMinimum");
+            var upper = FindControl<NumericUpDown>(inspector, "_advancedMaximum");
+            var nominal = FindControl<NumericUpDown>(inspector, "_advancedNominal");
+            var roiX = FindControl<NumericUpDown>(inspector, "_x");
+            RequireCheck(inspector.Visible && inspector.Enabled && ReferenceEquals(inspector.Value, circle) &&
+                lower.Value == 22 && upper.Value == 25, "右欄顯示所選工具的實際公差");
+            lower.Value = 27;
+            RequireCheck(!inspector.TryApply(out _) && form._tools[0].Advanced?.Minimum == 22, "右欄拒絕反向公差並保留原值");
+            inspector.CancelButton.PerformClick();
+            RequireCheck(lower.Value == 22 && !inspector.IsDirty, "右欄取消還原原值");
+            roiX.Value = 19;
+            inspector.ApplyButton.PerformClick();
+            RequireCheck(form._tools[0].Region is { X: 19 } && form._engineImage.InspectionRegions[0].X == 19,
+                "右欄套用 ROI 並更新工程畫布");
+            ClickAsync(form._workspacePreviewButton);
+            RequireCheck(form._engineViews.SelectedTab == form._overlayPage &&
+                form._workspacePreviewRecord is { Status: InspectionStatus.OK } circleOutput &&
+                circleOutput.Tools.Single().Measurements!.Any(item => item.Name == "圓直徑" && item.Value is >= 22 and <= 25) &&
+                form._workspaceMeasurement.Text.Contains("px", StringComparison.Ordinal), "右欄即時預覽顯示實際圓直徑與 OK");
+            form.Size = new Size(1366, 768);
+            Application.DoEvents();
+            var inspectorTable = FindControl<TableLayoutPanel>(inspector, "_table");
+            RequireCheck(TableContainsControls(inspectorTable, [nominal, lower, upper]),
+                "1366x768 右欄首屏完整顯示名目值與允收規格");
+            Snapshot(form, "1366x768-workspace-circle");
+            upper.Value = 31;
+            nominal.Value = 30;
+            lower.Value = 29;
+            ClickAsync(form._workspacePreviewButton);
+            RequireCheck(form._workspacePreviewRecord?.Status == InspectionStatus.NG &&
+                form._workspaceMeasurement.Text.Contains("NG", StringComparison.Ordinal) && form._results.Count(new()).Total == 0,
+                "右欄套用新公差後真實量測 NG 且不寫入量產歷史");
+            form._workspaceSaveButton.PerformClick();
+            RequireCheck(form._recipes.LoadDraft(circleRecipe.Id).Recipe.Tools.Single() is { Region.X: 19, Advanced.Minimum: 29 },
+                "工具與 ROI 由上方儲存進入現有配方草稿");
             form._tabs.SelectedTab = form._productionPage;
             Application.DoEvents();
             var source = new FolderReplayImageSource(frames);
