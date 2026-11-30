@@ -148,13 +148,24 @@ internal sealed partial class MainForm
                     form._tabs.SelectedTab = tab;
                     Application.DoEvents();
                     RequireCheck(tab.Visible && tab.Width > 0 && tab.Height > 0, $"{size.Width}x{size.Height} {tab.Text} 可切換");
+                    Snapshot(form, $"{size.Width}x{size.Height}-{tab.Name}");
                     if (tab == form._enginePage)
                     {
                         RequireCheck(form._toolActions.Controls.Cast<Control>().All(control => control.Visible &&
                             form._toolActions.ClientRectangle.Contains(control.Bounds)),
                             $"{size.Width}x{size.Height} 全部工具操作按鈕完整可見");
+                        var navigation = form.RectangleToClient(form._workspaceTree.RectangleToScreen(form._workspaceTree.ClientRectangle));
+                        var image = form.RectangleToClient(form._engineViews.RectangleToScreen(form._engineViews.ClientRectangle));
+                        var inspector = form.RectangleToClient(form._workspaceProperties.RectangleToScreen(form._workspaceProperties.ClientRectangle));
+                        var results = form.RectangleToClient(form._workspaceResultsHost.RectangleToScreen(form._workspaceResultsHost.ClientRectangle));
+                        RequireCheck(form._workspaceMenu.Visible && form._workspaceActions.Visible &&
+                            form._workspaceTree.Visible && form._engineViews.Visible && form._workspaceProperties.Visible &&
+                            form._workspaceResultsHost.Visible && navigation.Right <= image.Left &&
+                            image.Right <= inspector.Left && results.Top >= image.Bottom &&
+                            results.Left <= navigation.Left && results.Right >= inspector.Right &&
+                            image.Width > navigation.Width + inspector.Width && form._workspaceTree.BackColor.GetBrightness() < .3,
+                            $"{size.Width}x{size.Height} 深色工作台排列正確：左 {navigation}／中 {image}／右 {inspector}／下 {results}");
                     }
-                    Snapshot(form, $"{size.Width}x{size.Height}-{tab.Name}");
                 }
             }
             var message = new Message();
@@ -199,7 +210,12 @@ internal sealed partial class MainForm
             }
             form.RefreshRecipes();
             form._tabs.SelectedTab = form._enginePage;
+            form.LoadRecipe(recipe.Recipe, File.ReadAllBytes(Path.Combine(frames, "01.png")));
+            form._engineViews.SelectedTab = form._workspaceGoldenPage;
+            using (var sample = form.CurrentEngineCanvas().RetainNativeImage())
+                RequireCheck(sample is { Width: 64, Height: 64 }, "標準樣本分頁顯示已載入的配方原始影像");
             form.LoadRecipe(recipe.Recipe, null);
+            RequireCheck(form._workspaceGoldenImage.RetainNativeImage() is null, "配方切換後清除上一份標準樣本");
             form._autoSaveDraft.Checked = false;
             form.RefreshToolGrid(0);
             form.CopySelectedTool();
@@ -209,16 +225,18 @@ internal sealed partial class MainForm
             form.RestoreToolEdit(form._toolRedo, form._toolUndo);
             RequireCheck(form._tools.Count == 2, "流程工具 Redo");
             form._previewSource = Path.Combine(frames, "02.png");
-            form.RefreshToolGrid(1);
+            var secondToolNode = form._workspaceTree.Nodes.Find(form._tools[1].Id.ToString("N"), true).Single();
+            form._workspaceTree.SelectedNode = secondToolNode;
+            RequireCheck(form.SelectedToolIndex() == 1 && form._workspaceSelectedTool.Text == form._tools[1].Name,
+                "點選流程樹同步工具表格及右側屬性");
             var preview = form.PreviewSelectedAsync(single: false);
             PumpUntil(() => preview.IsCompleted);
             preview.GetAwaiter().GetResult();
             RequireCheck(form._engineResult.Text.Contains("逐步至", StringComparison.Ordinal) &&
                 form._engineResult.Text.Contains("NG", StringComparison.Ordinal) && form._results.Count(new()).Total == 0,
                 "逐步預覽真實判定且不寫入量產歷史");
-            preview = form.PreviewSelectedAsync(single: true);
-            PumpUntil(() => preview.IsCompleted);
-            preview.GetAwaiter().GetResult();
+            RequireCheck(form._workspaceSingleButton.Enabled, "選取工具及影像後可從上方執行單次預覽");
+            ClickAsync(form._workspaceSingleButton);
             RequireCheck(form._engineResult.Text.Contains("單工具", StringComparison.Ordinal) &&
                 form._engineResult.Text.Contains("NG", StringComparison.Ordinal) && form._results.Count(new()).Total == 0,
                 "單工具預覽真實判定且不寫入量產歷史");
@@ -227,6 +245,20 @@ internal sealed partial class MainForm
             var source = new FolderReplayImageSource(frames);
             var batch = form.RunProductionAsync(recipe, source, source.Paths.ToArray(), "UI", "UI-VERIFY", TimeSpan.FromSeconds(30));
             form._batchPause.PerformClick();
+            /// <summary>讓 UI 測試的非同步點擊與正式 WinForms 訊息迴圈使用相同的續行執行緒。</summary>
+            void ClickAsync(Button button)
+            {
+                var previous = SynchronizationContext.Current;
+                SynchronizationContext.SetSynchronizationContext(previous as WindowsFormsSynchronizationContext
+                    ?? new WindowsFormsSynchronizationContext());
+                try
+                {
+                    button.PerformClick();
+                    PumpUntil(() => form._job is null);
+                }
+                finally { SynchronizationContext.SetSynchronizationContext(previous); }
+            }
+
             void PumpUntil(Func<bool> condition)
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -241,6 +273,7 @@ internal sealed partial class MainForm
             RequireCheck(form._runtime.State == RuntimeState.Paused && form._progress.Value == 1,
                 "量產 UI 暫停於第一筆工件完成後的邊界");
             form._batchPause.PerformClick();
+            RequireCheck(form._pauseGate is null, "量產繼續按鈕解除暫停");
             PumpUntil(() => batch.IsCompleted);
             batch.GetAwaiter().GetResult();
             PumpUntil(() => form._job is null);

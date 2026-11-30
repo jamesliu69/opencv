@@ -131,7 +131,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _calibrationReference.DropDown += (_, _) => Safe(() =>
             RefreshCalibrationBindings(_recipe.CalibrationReference, _recipe.Calibration));
         _engineImage.RegionDrawn += (roiIndex, region) => Safe(() => SetSelectedRegion(roiIndex, region));
-        _toolGrid.SelectionChanged += (_, _) => ShowSelectedRegion();
+        _toolGrid.CurrentCellChanged += (_, _) => ShowSelectedRegion();
         _toolGrid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) Safe(EditTool); };
         _toolGrid.AllowDrop = true;
         _toolGrid.MouseDown += ToolGridMouseDown;
@@ -161,12 +161,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         };
 
         _sessionButton.Click += (_, _) => Safe(ChangeSession);
-        _usersButton.Click += (_, _) => Safe(() =>
-        {
-            Require(SecurityPermission.ManageUsers);
-            SecurityDialogs.ManageUsers(this, _security, _session!);
-            CheckSession();
-        });
+        _usersButton.Click += WorkspaceUsers_Click;
         _sessionTimer.Tick += async (_, _) =>
         {
             Safe(() => { CheckSession(); UpdateSystemStatus(); TryAutoSaveDraft(); });
@@ -188,7 +183,9 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private static Recipe NewRecipe() => new(Guid.NewGuid(), 1, "", "", []);
 
-    private ImageCanvas CurrentEngineCanvas() => _engineViews.SelectedIndex == 0 ? _engineImage : _previewImage;
+    /// <summary>取得目前影像分頁的畫布，供縮放、像素分析與幾何檢視使用。</summary>
+    private ImageCanvas CurrentEngineCanvas() => _engineViews.SelectedTab == _workspaceGoldenPage
+        ? _workspaceGoldenImage : _engineViews.SelectedTab == _overlayPage ? _previewImage : _engineImage;
 
     private void _loadDraftButton_Click(object? sender, EventArgs e) => Safe(() => { Require(SecurityPermission.View); Require(SecurityPermission.EditRecipes); LoadChoice(_drafts, true); });
 
@@ -378,7 +375,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         if (_job is not null) return;
         using var image = CurrentEngineCanvas().RetainNativeImage() ??
             throw new InvalidOperationException("請先載入具備原始像素資料的影像。");
-        var selected = _engineViews.SelectedIndex == 0 && SelectedToolIndex() >= 0 ?
+        var selected = _engineViews.SelectedTab == _sourcePage && SelectedToolIndex() >= 0 ?
             _tools[SelectedToolIndex()] : null;
         if (selected?.Shapes is not null)
             throw new InvalidOperationException("幾何 ROI 直方圖尚未支援遮罩；請選擇矩形 ROI 或全幅影像。");
@@ -757,7 +754,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 if (Authorized())
                     _security.Audit(session, "automatic-backup", "data-root", result.Succeeded ? "success" : "failed");
                 SetFooter(result.Detail);
-                if (!result.Succeeded) _footer.ForeColor = Color.Firebrick;
+                if (!result.Succeeded) _footer.ForeColor = Color.FromArgb(255, 132, 140);
             }
         }
         finally
@@ -928,12 +925,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
     {
         AppLog.For("Alarm", nameof(MainForm), "UI_ERROR").Error(ex, "操作失敗");
         SetFooter("錯誤：" + ex.Message);
-        _footer.ForeColor = Color.Firebrick;
+        _footer.ForeColor = Color.FromArgb(255, 132, 140);
     }
 
     private void SetFooter(string text)
     {
-        _footer.ForeColor = Color.DarkSlateGray;
+        _footer.ForeColor = Color.FromArgb(210, 224, 237);
         _footer.Text = "  " + text;
     }
 
@@ -973,8 +970,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _systemStatus.Text = $"相機：離線檔案 | PLC/MES：未連接 | Runtime：{_runtime.State} | Recipe：{(recipe is null ? "—" : $"v{recipe.Version}")} | Cycle：{cycle} | 程序 CPU：{cpuText} | RAM：{process.WorkingSet64 / (1024d * 1024):F0} MiB | 磁碟：{disk} | {DateTime.Now:HH:mm:ss}";
         if (AppLog.WriteFailures != 0) _systemStatus.Text += $" | Log 寫入異常：{AppLog.WriteFailures}";
         _systemStatus.ForeColor = AppLog.WriteFailures != 0 || _runtime.State == RuntimeState.Faulted ||
-            capacityLevel is StorageCapacityLevel.Critical or StorageCapacityLevel.Unknown ? Color.Firebrick :
-            capacityLevel == StorageCapacityLevel.Warning ? Color.DarkOrange : Color.DarkSlateGray;
+            capacityLevel is StorageCapacityLevel.Critical or StorageCapacityLevel.Unknown ? Color.FromArgb(255, 132, 140) :
+            capacityLevel == StorageCapacityLevel.Warning ? Color.FromArgb(255, 193, 102) : Color.FromArgb(210, 224, 237);
     }
 
     private void Require(SecurityPermission permission)
@@ -1079,11 +1076,13 @@ internal sealed partial class MainForm : Form, IMessageFilter
         {
             if (toUser && previous is not null) ClearLockedData();
             ApplySession();
+            if (!toUser && _tabs.TabPages.Contains(_enginePage)) _tabs.SelectedTab = _enginePage;
             RefreshRecipes();
             RefreshHistory();
         }
         SetFooter(toUser ? "已切回 user。" : "已切換為管理員。");
     }
+    /// <summary>記錄草稿修改時間並同步左側專案摘要，供既有自動儲存流程使用。</summary>
     private void MarkDirty()
     {
         if (_loading) return;
@@ -1093,10 +1092,15 @@ internal sealed partial class MainForm : Form, IMessageFilter
         UpdateVersion();
     }
 
-    private void UpdateVersion() => _version.Text = $"草稿 v{_recipe.Version} / {_recipe.Id.ToString("N")[..8]}" +
-        (_recipe.Calibration is { } calibration ? $" · 內參 v{calibration.Version}" : "") +
-        (_recipe.CalibrationReference is { } reference ? $" · 綁定 v{reference.Version}" : "") +
-        (_recipe.PlanarCalibration is { } planar ? $" · 平面 v{planar.Version}" : "") + (_dirty ? " · 未儲存" : "");
+    /// <summary>同步草稿版本與校正摘要，並更新參照同一配方的左側導覽。</summary>
+    private void UpdateVersion()
+    {
+        _version.Text = $"草稿 v{_recipe.Version} / {_recipe.Id.ToString("N")[..8]}" +
+            (_recipe.Calibration is { } calibration ? $" · 內參 v{calibration.Version}" : "") +
+            (_recipe.CalibrationReference is { } reference ? $" · 綁定 v{reference.Version}" : "") +
+            (_recipe.PlanarCalibration is { } planar ? $" · 平面 v{planar.Version}" : "") + (_dirty ? " · 未儲存" : "");
+        SyncWorkspaceLabels();
+    }
     private Recipe Snapshot() => _recipe with { Product = _product.Text.Trim(), PartNumber = _part.Text.Trim(), Tools = _tools.ToArray() };
 
     private Recipe Stamp(Recipe recipe)
@@ -1127,11 +1131,11 @@ internal sealed partial class MainForm : Form, IMessageFilter
             _tools.AddRange(recipe.Tools);
             _toolUndo.Clear();
             _toolRedo.Clear();
-            _golden = golden?.ToArray();
+            using var goldenImage = golden is null ? null : NativeInspector.Open(golden);
+            SetGoldenSample(golden?.ToArray(), goldenImage);
             _previewSource = null;
             _engineImage.SetImage(null);
             _sourceLabel.Text = "請載入測試影像。";
-            UpdateGoldenLabel();
             RefreshToolGrid();
             _previewImage.SetImage(null);
             _engineResult.Clear();
@@ -1518,6 +1522,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         RefreshToolGrid(target);
         MarkDirty();
     });
+    /// <summary>重建工具表格與以工具 Guid 為參照的專案樹，再同步 ROI 選取。</summary>
     private void RefreshToolGrid(int selection = -1)
     {
         _toolTitle.Text = _recipe.FlowParallelism is { } parallelism ? $"檢測流程 · DAG（最多 {parallelism} 工具平行）" : "檢測流程 · 線性";
@@ -1538,6 +1543,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             selection = Math.Clamp(selection, 0, _tools.Count - 1);
             _toolGrid.CurrentCell = _toolGrid.Rows[selection].Cells[0];
         }
+        RefreshWorkspaceTree();
         ShowSelectedRegion();
     }
 
@@ -1567,6 +1573,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
             _tools[index].Shapes is null &&
             !(_tools[index].Preprocessing is { } preprocessing && PreprocessingRules.WholeImageOnly(preprocessing.Kind));
         UpdateToolHistoryButtons();
+        SyncWorkspaceSelection();
+        SyncWorkspaceCommands();
     }
 
     private void _cameraButton_Click(object? sender, EventArgs e) => Safe(() =>
@@ -1794,6 +1802,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         ShowPreviewImage(file);
         _previewSource = file;
         _sourceLabel.Text = "測試影像：" + Path.GetFileName(file);
+        SyncWorkspaceLabels();
     }
 
     /// <summary>依目前綁定的校正顯示測試影像；綁定時顯示去畸變結果，ROI 才會落在實際檢測的座標上。</summary>
@@ -1811,7 +1820,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _engineImage.SetNativeImage(corrected ?? native, calibration: _recipe.PlanarCalibration,
             plane: plane, planeIdentity: PlaneIdentity(_recipe, plane, resolved));
         _previewImage.SetImage(null);
-        _engineViews.SelectedIndex = 0;
+        _engineViews.SelectedTab = _sourcePage;
         _engineResult.Clear();
         ShowSelectedRegion();
     }
@@ -1918,21 +1927,26 @@ internal sealed partial class MainForm : Form, IMessageFilter
         var bytes = Runtime.ReadImageBytes(file);
         using var native = NativeInspector.Open(bytes);
         EffectiveCalibration(_recipe)?.RequireApplicable(native, DateTimeOffset.UtcNow);
-        _golden = bytes;
-        UpdateGoldenLabel();
+        SetGoldenSample(bytes, native);
+        _engineViews.SelectedTab = _workspaceGoldenPage;
         MarkDirty();
     }
 
     private void ClearGolden()
     {
         if (_golden is null) return;
-        _golden = null;
-        UpdateGoldenLabel();
+        SetGoldenSample(null, null);
         MarkDirty();
     }
 
-    private void UpdateGoldenLabel() => _goldenLabel.Text = _golden is null
-        ? "標準樣本：未設定" : $"標準樣本：已載入 ({_golden.Length:N0} bytes)";
+    /// <summary>同步配方標準樣本、畫布與載入標示，畫布保留自己的原生影像參照。</summary>
+    private void SetGoldenSample(byte[]? bytes, VisionImage? image)
+    {
+        if (image is null) _workspaceGoldenImage.SetImage(null);
+        else _workspaceGoldenImage.SetNativeImage(image);
+        _golden = bytes;
+        _goldenLabel.Text = bytes is null ? "標準樣本：未設定" : $"標準樣本：已載入 ({bytes.Length:N0} bytes)";
+    }
 
     private void BeginJob()
     {
@@ -1950,6 +1964,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         if (_closeRequested && !IsDisposed) BeginInvoke(new Action(Close));
     }
 
+    /// <summary>依工作、角色及授權狀態更新控件與工作台快捷入口。</summary>
     private void UpdateBusy()
     {
         bool idle = _job is null;
@@ -2037,7 +2052,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 _job!.Token, persist: false, render: true, renderToolId: selectedTool);
             Require(SecurityPermission.EditRecipes);
             ShowOutputImage(_previewImage, output, draft);
-            _engineViews.SelectedIndex = 1;
+            _engineViews.SelectedTab = _overlayPage;
             _engineResult.Text = $"{mode} · 離線工程預覽，不代表量產結果\r\n" + FormatRecord(output.Record);
             SetFooter($"{mode}預覽完成：{output.Record.Status}");
         }

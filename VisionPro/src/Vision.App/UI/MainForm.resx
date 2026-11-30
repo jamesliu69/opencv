@@ -17,7 +17,7 @@
   <data name="_batchStop.Text" xml:space="preserve"><value>停止批次</value></data>
   <data name="_recover.Text" xml:space="preserve"><value>異常復原</value></data>
   <data name="_fullscreenButton.Text" xml:space="preserve"><value>全螢幕 (F11)</value></data>
-  <data name="_header.Text" xml:space="preserve"><value>  VISIONPRO    /    自動光學檢測</value></data>
+  <data name="_header.Text" xml:space="preserve"><value>  VisionPro AOI Studio</value></data>
   <data name="_draftLabel.Text" xml:space="preserve"><value>草稿</value></data>
   <data name="_loadDraftButton.Text" xml:space="preserve"><value>載入</value></data>
   <data name="_publishedLabel.Text" xml:space="preserve"><value>已發佈</value></data>
@@ -120,4 +120,38 @@
   <data name="_flowEditorButton.Text" xml:space="preserve"><value>流程／DAG</value></data>
   <data name="_subflowButton.Text" xml:space="preserve"><value>子流程模板</value></data>
   <data name="_acquisitionRequirementsButton.Text" xml:space="preserve"><value>配方取像／光源</value></data>
+  <data name="_workspaceFileMenu.Text" xml:space="preserve"><value>檔案</value></data>
+  <data name="_workspaceEditMenu.Text" xml:space="preserve"><value>編輯</value></data>
+  <data name="_workspaceViewMenu.Text" xml:space="preserve"><value>檢視</value></data>
+  <data name="_workspaceCameraMenu.Text" xml:space="preserve"><value>相機</value></data>
+  <data name="_workspaceToolsMenu.Text" xml:space="preserve"><value>工具</value></data>
+  <data name="_workspaceRecipeMenu.Text" xml:space="preserve"><value>配方</value></data>
+  <data name="_workspaceCommunicationMenu.Text" xml:space="preserve"><value>通訊</value></data>
+  <data name="_workspaceQualityMenu.Text" xml:space="preserve"><value>品質</value></data>
+  <data name="_workspaceSystemMenu.Text" xml:space="preserve"><value>系統</value></data>
+  <data name="_workspaceNewButton.Text" xml:space="preserve"><value>新增專案</value></data>
+  <data name="_workspaceOpenButton.Text" xml:space="preserve"><value>開啟</value></data>
+  <data name="_workspaceSaveButton.Text" xml:space="preserve"><value>儲存</value></data>
+  <data name="_workspaceCaptureButton.Text" xml:space="preserve"><value>取像／開啟影像</value></data>
+  <data name="_workspaceSingleButton.Text" xml:space="preserve"><value>單次執行</value></data>
+  <data name="_workspaceRunButton.Text" xml:space="preserve"><value>開始</value></data>
+  <data name="_workspaceStopButton.Text" xml:space="preserve"><value>停止</value></data>
+  <data name="_workspaceFullscreenButton.Text" xml:space="preserve"><value>全螢幕</value></data>
+  <data name="_workspaceProjectPage.Text" xml:space="preserve"><value>專案</value></data>
+  <data name="_workspaceRecipePage.Text" xml:space="preserve"><value>配方</value></data>
+  <data name="_workspaceGridPage.Text" xml:space="preserve"><value>工具列表</value></data>
+  <data name="_workspacePropertiesTitle.Text" xml:space="preserve"><value>工具參數</value></data>
+  <data name="_workspaceEditButton.Text" xml:space="preserve"><value>編輯工具參數</value></data>
+  <data name="_workspaceUnnamedProject.Text" xml:space="preserve"><value>未命名專案</value></data>
+  <data name="_workspaceOfflineSource.Text" xml:space="preserve"><value>影像來源 · 離線檔案（未載入）</value></data>
+  <data name="_workspaceCalibration.Format" xml:space="preserve"><value>校正 · {0}</value></data>
+  <data name="_workspaceNoTool.Text" xml:space="preserve"><value>尚未選取工具</value></data>
+  <data name="_workspaceEmptySummary.Text" xml:space="preserve"><value>從左側檢測流程選取工具，以檢視與編輯參數。</value></data>
+  <data name="_workspaceToolSummary.Format" xml:space="preserve"><value>類型：{0}
+狀態：{1}
+ROI：{2}
+
+工具 ID
+{3}</value></data>
+  <data name="_workspaceGoldenPage.Text" xml:space="preserve"><value>標準樣本（Golden Sample）</value></data>
 </root>
