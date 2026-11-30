@@ -22,7 +22,7 @@ Windows x64 WinForms，.NET 10 LTS，原生 C++ OpenCV ABI 2，P/Invoke/SafeHand
 
 ## 使用及建置
 
-預設資料根為 `%ProgramData%\VisionPro`，與安裝位置分離。首次啟動使用預設帳號 `admin`，密碼留空即可登入；之後可透過帳號管理重設密碼，不強制立即修改。使用工程設定建立配方，以獨立良/不良品驗證，儲存並發布；離線生產選發布版本、批號及序號，單檔或資料夾重播。History 選擇紀錄查看結果及來源 metadata。詳見 [快速入門](docs/user/QUICK_START.md) 與 [操作手冊](docs/user/USER_GUIDE.md)。
+預設資料根為 `%ProgramData%\VisionPro`，與安裝位置分離。每次啟動直接以 `user`（操作員）進入主畫面。需要工程設定時，按「切換為 admin」；只有已設定管理員密碼時才會詢問。使用工程設定建立配方，以獨立良/不良品驗證，儲存並發布；離線生產選發布版本、批號及序號，單檔或資料夾重播。History 選擇紀錄查看結果及來源 metadata。詳見 [快速入門](docs/user/QUICK_START.md) 與 [操作手冊](docs/user/USER_GUIDE.md)。
 
 PowerShell（從產品根目錄執行）：
 

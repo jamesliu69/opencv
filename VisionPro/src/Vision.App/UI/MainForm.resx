@@ -4,7 +4,7 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
-  <data name="_sessionButton.Text" xml:space="preserve"><value>登出</value></data>
+  <data name="_sessionButton.Text" xml:space="preserve"><value>切換為 admin</value></data>
   <data name="_usersButton.Text" xml:space="preserve"><value>帳號管理</value></data>
   <data name="_enginePage.Text" xml:space="preserve"><value>工程設定</value></data>
   <data name="_productionPage.Text" xml:space="preserve"><value>離線生產</value></data>

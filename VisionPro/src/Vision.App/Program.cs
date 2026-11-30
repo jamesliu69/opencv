@@ -1,5 +1,4 @@
 using VisionPro.Security;
-using VisionPro.UI;
 
 namespace VisionPro;
 
@@ -70,9 +69,8 @@ internal static class Program
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             var license = LicensePolicy.Open(root);
             var security = new SecurityStore(Path.Combine(root, "Config", "Users.xml"));
-            bool firstRun = security.InitializeDefaultAdministrator();
-            var session = SecurityDialogs.Login(null, security, firstRun);
-            if (session is null) return 0;
+            security.InitializeDefaultAdministrator();
+            var session = security.StartUserSession();
             using var form = new MainForm(root, security, session, license);
             Application.Run(form);
             return 0;

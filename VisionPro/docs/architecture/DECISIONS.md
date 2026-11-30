@@ -12,7 +12,7 @@
 | ADR-006 | 不可變 Recipe 發布 | 正式執行綁定版本與 SHA-256；匯入為新草稿、還原不覆寫歷史 |
 | ADR-007 | 單工件 Runtime fail-closed、pause boundary | Busy/Faulted 不接受新工件；持久化失敗不得發正常結果；硬體交握尚未驗收 |
 | ADR-008 | TCP/Modbus 僅 loopback | 8192 byte 訊息上限、版本、RequestId、重試及 ACK；持久化 journal XML，原始 wire payload 可作編碼後證據；Modbus 模擬限定 MBAP/0x03/0x06/0x10、序號/ACK，不提供實機通用 driver |
-| ADR-009 | 本機權限與離線簽章 | 首次啟動預設管理員 `admin` 使用空密碼，不強制修改；帳號管理可重設密碼，新增及重設密碼仍要求至少 12 字元。保留角色、閒置失效與 PBKDF2；編譯內建 DER 公鑰，簽發工具獨立。離線簽章非可信時間/撤銷機制 |
+| ADR-009 | 本機權限與離線簽章 | 每次啟動以內建 `user`（操作員）進入。新建 `admin` 使用空密碼，已設定時切換才提示，帳號管理可將管理員密碼重設為空。管理員工作階段閒置失效時回到 `user`。帳號密碼以 PBKDF2 保存，離線簽章公鑰內建 DER，簽發工具獨立。離線簽章未提供可信時間或撤銷機制 |
 | ADR-010 | Serilog 診斷與正式結果分流 | TXT rolling/bounded async；正式記錄、稽核需獨立提交，不能用診斷 Log 代替結果 |
 | ADR-011 | SPC 明確條件 | 依 Recipe/Tool/measurement/unit 分組；需上下限、樣本數、合理 subgroup 與條件確認，缺項回傳理由，不填假數值 |
 | ADR-012 | 上游唯讀及商用隔離 | 保留本機工作分支；正式產品獨立私有 repository/發行通道仍 PENDING；禁止向官方 OpenCV 發送 AI 內容或 push |
