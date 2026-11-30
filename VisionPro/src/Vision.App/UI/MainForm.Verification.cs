@@ -111,7 +111,7 @@ internal sealed partial class MainForm
             void ClickSwitch()
             {
                 PumpUntil(() => form._sessionButton.Enabled);
-                form._sessionButton.PerformClick();
+                ClickAsync(form._sessionButton);
             }
 
             /// <summary>操作實際切換按鈕並在密碼視窗出現時取消或填入測試密碼。</summary>
@@ -229,7 +229,7 @@ internal sealed partial class MainForm
             form._workspaceTree.SelectedNode = secondToolNode;
             RequireCheck(form.SelectedToolIndex() == 1 && form._workspaceSelectedTool.Text == form._tools[1].Name,
                 "點選流程樹同步工具表格及右側屬性");
-            var preview = form.PreviewSelectedAsync(single: false);
+            var preview = OnUi(() => form.PreviewSelectedAsync(single: false));
             PumpUntil(() => preview.IsCompleted);
             preview.GetAwaiter().GetResult();
             RequireCheck(form._engineResult.Text.Contains("逐步至", StringComparison.Ordinal) &&
@@ -278,6 +278,10 @@ internal sealed partial class MainForm
                 form._workspacePreviewRecord is { Status: InspectionStatus.OK } circleOutput &&
                 circleOutput.Tools.Single().Measurements!.Any(item => item.Name == "圓直徑" && item.Value is >= 22 and <= 25) &&
                 form._workspaceMeasurement.Text.Contains("px", StringComparison.Ordinal), "右欄即時預覽顯示實際圓直徑與 OK");
+            RequireCheck(form._workspaceSteps.Visible &&
+                form._workspaceSteps.Items.Cast<ToolResult>().Single() == form._workspacePreviewRecord?.Tools.Single() &&
+                form._workspaceSteps.GetItemText(form._workspaceSteps.Items[0])?.Contains("圓孔量測 · OK", StringComparison.Ordinal) == true &&
+                form._workspaceSteps.Bottom <= form._engineResult.Top, "底部工作台判定卡對應工程實際紀錄並保留詳細文字");
             form.Size = new Size(1366, 768);
             Application.DoEvents();
             var inspectorTable = FindControl<TableLayoutPanel>(inspector, "_table");
@@ -291,25 +295,40 @@ internal sealed partial class MainForm
             RequireCheck(form._workspacePreviewRecord?.Status == InspectionStatus.NG &&
                 form._workspaceMeasurement.Text.Contains("NG", StringComparison.Ordinal) && form._results.Count(new()).Total == 0,
                 "右欄套用新公差後真實量測 NG 且不寫入量產歷史");
+            RequireCheck(form._workspaceSteps.Items[0] is ToolResult { Status: InspectionStatus.NG },
+                "同一工具新結果更新工程判定卡");
             form._workspaceSaveButton.PerformClick();
             RequireCheck(form._recipes.LoadDraft(circleRecipe.Id).Recipe.Tools.Single() is { Region.X: 19, Advanced.Minimum: 29 },
                 "工具與 ROI 由上方儲存進入現有配方草稿");
+            var skippedTool = tool with { Id = Guid.NewGuid(), Name = "停用項目", Enabled = false };
+            var production = form._recipes.Publish(recipe.Recipe with { Tools = [tool, skippedTool] }, null);
+            ClickAsync(form._sessionButton);
+            RequireCheck(form._session is { Username: "user" } && !form._tabs.TabPages.Contains(form._enginePage) &&
+                form._inspectSimulatorButton.Enabled,
+                $"操作員進入離線生產且無工程編輯權限：{form._session?.Username}/{form._runtime.State}/{form._inspectSimulatorButton.Enabled}");
             form._tabs.SelectedTab = form._productionPage;
             Application.DoEvents();
             var source = new FolderReplayImageSource(frames);
-            var batch = form.RunProductionAsync(recipe, source, source.Paths.ToArray(), "UI", "UI-VERIFY", TimeSpan.FromSeconds(30));
+            var batch = OnUi(() => form.RunProductionAsync(production, source, source.Paths.ToArray(), "UI", "UI-VERIFY", TimeSpan.FromSeconds(30)));
             form._batchPause.PerformClick();
-            /// <summary>讓 UI 測試的非同步點擊與正式 WinForms 訊息迴圈使用相同的續行執行緒。</summary>
+            /// <summary>以實際按鈕啟動工作並等候狀態收尾。</summary>
             void ClickAsync(Button button)
+            {
+                OnUi(() =>
+                {
+                    button.PerformClick();
+                    return Task.CompletedTask;
+                });
+                PumpUntil(() => form._job is null);
+            }
+
+            /// <summary>讓離線測試的非同步續行與正式 WinForms 訊息迴圈使用同一 UI 執行緒。</summary>
+            Task OnUi(Func<Task> action)
             {
                 var previous = SynchronizationContext.Current;
                 SynchronizationContext.SetSynchronizationContext(previous as WindowsFormsSynchronizationContext
                     ?? new WindowsFormsSynchronizationContext());
-                try
-                {
-                    button.PerformClick();
-                    PumpUntil(() => form._job is null);
-                }
+                try { return action(); }
                 finally { SynchronizationContext.SetSynchronizationContext(previous); }
             }
 
@@ -326,6 +345,8 @@ internal sealed partial class MainForm
             PumpUntil(() => form._runtime.State == RuntimeState.Paused || batch.IsCompleted);
             RequireCheck(form._runtime.State == RuntimeState.Paused && form._progress.Value == 1,
                 "量產 UI 暫停於第一筆工件完成後的邊界");
+            RequireCheck(form._productionSteps.Items.Cast<ToolResult>().Select(item => item.Status)
+                .SequenceEqual([InspectionStatus.OK, InspectionStatus.NOT_INSPECTED]), "暫停時保留已完成工件判定與未檢測狀態");
             form._batchPause.PerformClick();
             RequireCheck(form._pauseGate is null, "量產繼續按鈕解除暫停");
             PumpUntil(() => batch.IsCompleted);
@@ -334,43 +355,53 @@ internal sealed partial class MainForm
             var counts = form._results.Count(new ResultRepository.Filter(Lot: "UI-VERIFY"));
             RequireCheck(counts.Total == 2 && counts.OK == 1 && counts.NG == 1 && form._progress.Value == 2 &&
                 form._runtime.State == RuntimeState.Ready && form._productionStatus.Text == "NG", "量產 UI 繼續、原生 OK/NG、真實紀錄及進度");
+            RequireCheck(form._productionSteps.Visible && form._productionSteps.Items.Cast<ToolResult>()
+                .Select(item => (item.ToolId, item.Status))
+                .SequenceEqual([(tool.Id, InspectionStatus.NG), (skippedTool.Id, InspectionStatus.NOT_INSPECTED)]),
+                "量產全寬判定卡按實際工具順序顯示最新工件");
             Snapshot(form, "production-completed");
             form._tabs.SelectedTab = form._historyPage;
             Application.DoEvents();
             RequireCheck(form._historyGrid.Rows.Count == 2, "歷史 UI 顯示兩筆真實工件紀錄");
             Snapshot(form, "history-completed");
-            var detail = form.LoadHistoryDetailsAsync(showGolden: false);
+            var detail = OnUi(() => form.LoadHistoryDetailsAsync(showGolden: false));
             PumpUntil(() => detail.IsCompleted);
             detail.GetAwaiter().GetResult();
-            RequireCheck(form._historyDetails.Text.Contains(recipe.Hash, StringComparison.Ordinal) &&
+            RequireCheck(form._historyDetails.Text.Contains(production.Hash, StringComparison.Ordinal) &&
                 form._historyDetails.Text.Contains("UI Fixture", StringComparison.Ordinal), "讀取當時鎖定的配方版本與雜湊");
-            var replay = form.ReplayHistoryAsync();
+            var replay = OnUi(form.ReplayHistoryAsync);
             PumpUntil(() => replay.IsCompleted);
             replay.GetAwaiter().GetResult();
             RequireCheck(form._historyDetails.Text.Contains("離線重檢", StringComparison.Ordinal) &&
                 form._results.Count(new()).Total == 2, "歷史原圖重檢且不修改正式結果");
+            form._tabs.SelectedTab = form._productionPage;
+            var stopSource = new FolderReplayImageSource(frames);
+            var stop = OnUi(() => form.RunProductionAsync(production, stopSource, stopSource.Paths.ToArray(), "STOP", "UI-STOP", TimeSpan.FromSeconds(30)));
+            form._batchPause.PerformClick();
+            PumpUntil(() => form._runtime.State == RuntimeState.Paused || stop.IsCompleted);
+            RequireCheck(form._runtime.State == RuntimeState.Paused, "第二批次在首件完成後等待停止");
+            form._batchStop.PerformClick();
+            PumpUntil(() => stop.IsCompleted);
+            stop.GetAwaiter().GetResult();
+            RequireCheck(form._productionStatus.Text == "已停止" && form._runtime.State == RuntimeState.Ready &&
+                form._results.Count(new ResultRepository.Filter(Lot: "UI-STOP")).Total == 1,
+                "停止暫停中的批次只保留完成工件及其判定");
             var settingsStore = new CameraSettingsStore(root);
             settingsStore.Save(new CameraSettings("ui-offline-camera", CameraMode.SimulatorFolder, frames, 30000));
-            var simulator = new SimulatorCameraDevice(settingsStore.Load()!);
-            try
-            {
-                form._tabs.SelectedTab = form._productionPage;
-                var simulatedBatch = form.RunProductionAsync(recipe, simulator, [], "SIM", "UI-SIM", TimeSpan.FromSeconds(30));
-                PumpUntil(() => simulatedBatch.IsCompleted);
-                simulatedBatch.GetAwaiter().GetResult();
-                PumpUntil(() => form._job is null);
-                var simulated = form._results.Query(new ResultRepository.Filter(Lot: "UI-SIM"));
-                RequireCheck(simulated.Count == 2 && simulated.All(record => record.Frame?.CameraId == "ui-offline-camera") &&
-                    simulated.Count(record => record.Status == InspectionStatus.OK) == 1 &&
-                    simulated.Count(record => record.Status == InspectionStatus.NG) == 1 && simulator.State == CameraDeviceState.Disconnected,
-                    "依相機設定量產模擬、真實識別、正確判定及斷線");
-            }
-            finally
-            {
-                var dispose = simulator.DisposeAsync().AsTask();
-                PumpUntil(() => dispose.IsCompleted);
-                dispose.GetAwaiter().GetResult();
-            }
+            form._productionRecipes.SelectedItem = form._productionRecipes.Items.Cast<RecipeChoice>()
+                .Single(choice => choice.Item.Id == production.Recipe.Id && choice.Item.Version == production.Recipe.Version);
+            form._serial.Text = "SIM";
+            form._lot.Text = "UI-SIM";
+            ClickAsync(form._inspectSimulatorButton);
+            var simulated = form._results.Query(new ResultRepository.Filter(Lot: "UI-SIM"));
+            RequireCheck(simulated.Count == 2 &&
+                simulated.All(record => record is { Actor: "user", Frame.CameraId: "ui-offline-camera" }) &&
+                simulated.Count(record => record.Status == InspectionStatus.OK) == 1 &&
+                simulated.Count(record => record.Status == InspectionStatus.NG) == 1 &&
+                form._activeProductionCamera is null && form._systemStatus.Text.Contains("相機：離線檔案", StringComparison.Ordinal),
+                "操作員從模擬相機按鈕檢測、記錄真實身分與相機並結束連線");
+            CheckPasswordPrompt(password);
+            session = form._session ?? throw new InvalidOperationException("UI test administrator switch failed");
             // 以最小支援解析度 1366 × 768 的工作區走各對話框的正式建構流程；尺寸不另由測試強制縮放。
             var workArea = new Rectangle(0, 0, 1366, 728);
             DialogSizing.WorkingAreaOverride = workArea;

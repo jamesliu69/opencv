@@ -143,6 +143,8 @@
   <data name="_workspacePropertiesTitle.Text" xml:space="preserve"><value>工具參數</value></data>
   <data name="_workspacePreviewButton.Text" xml:space="preserve"><value>即時預覽</value></data>
   <data name="_workspaceNoMeasurement.Text" xml:space="preserve"><value>尚無量測結果</value></data>
+  <data name="_workspaceSteps.AccessibleName" xml:space="preserve"><value>工程預覽各工具判定</value></data>
+  <data name="_productionSteps.AccessibleName" xml:space="preserve"><value>量產各工具判定</value></data>
   <data name="_workspaceDiscardTool.Text" xml:space="preserve"><value>工具參數尚未套用。要捨棄變更並切換工具嗎？</value></data>
   <data name="_workspaceUnnamedProject.Text" xml:space="preserve"><value>未命名專案</value></data>
   <data name="_workspaceOfflineSource.Text" xml:space="preserve"><value>影像來源 · 離線檔案（未載入）</value></data>
@@ -155,5 +157,5 @@ ROI：{2}
 
 工具 ID
 {3}</value></data>
-  <data name="_workspaceGoldenPage.Text" xml:space="preserve"><value>標準樣本（Golden Sample）</value></data>
+  <data name="_workspaceGoldenPage.Text" xml:space="preserve"><value>標準樣本</value></data>
 </root>

@@ -947,8 +947,13 @@ internal sealed partial class MainForm : Form, IMessageFilter
             Environment.ProcessorCount * 100, 0, 100);
         _lastCpuTimestamp = now;
         _lastProcessorTime = cpu;
+        bool engineering = _tabs.SelectedTab == _enginePage;
         var recipe = SelectedRecipe(_productionRecipes);
-        string cycle = _lastCycleMs is double ms ? $"{ms:F1} ms" : "—";
+        string version = engineering ? $"草稿 v{_recipe.Version}" : recipe is null ? "—" : $"v{recipe.Version}";
+        var elapsed = engineering ? _workspacePreviewRecord?.ElapsedMs : _lastCycleMs;
+        string cycle = elapsed is double ms ? $"{ms:F1} ms" : "—";
+        string camera = _activeProductionCamera is { } simulator
+            ? $"模擬 {simulator.CameraId} / {simulator.State}" : "離線檔案";
         StorageCapacityLevel capacityLevel = StorageCapacityLevel.Unknown;
         string disk;
         try
@@ -970,7 +975,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         disk += capacityLevel switch { StorageCapacityLevel.Warning => "（預警）", StorageCapacityLevel.Critical => "（不足）",
             StorageCapacityLevel.Unknown => "（禁止接收新工件）", _ => "" };
         string cpuText = percent is double usage ? $"{usage:F1}%" : "—";
-        _systemStatus.Text = $"相機：離線檔案 | PLC/MES：未連接 | Runtime：{_runtime.State} | Recipe：{(recipe is null ? "—" : $"v{recipe.Version}")} | Cycle：{cycle} | 程序 CPU：{cpuText} | RAM：{process.WorkingSet64 / (1024d * 1024):F0} MiB | 磁碟：{disk} | {DateTime.Now:HH:mm:ss}";
+        _systemStatus.Text = $"相機：{camera} | PLC/MES：未連接 | Runtime：{_runtime.State} | Recipe：{version} | Cycle：{cycle} | 程序 CPU：{cpuText} | RAM：{process.WorkingSet64 / (1024d * 1024):F0} MiB | 磁碟：{disk} | {DateTime.Now:HH:mm:ss}";
         if (AppLog.WriteFailures != 0) _systemStatus.Text += $" | Log 寫入異常：{AppLog.WriteFailures}";
         _systemStatus.ForeColor = AppLog.WriteFailures != 0 || _runtime.State == RuntimeState.Faulted ||
             capacityLevel is StorageCapacityLevel.Critical or StorageCapacityLevel.Unknown ? Color.FromArgb(255, 132, 140) :
@@ -1030,6 +1035,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _sourceLabel.Text = "測試影像：未設定";
         _engineImage.SetImage(null);
         _productionImage.SetImage(null);
+        ShowWorkspaceSteps(_productionSteps, null);
         _historyImage.SetImage(null);
         _productionResult.Clear();
         _historyDetails.Clear();
@@ -2072,8 +2078,10 @@ internal sealed partial class MainForm : Form, IMessageFilter
             ShowOutputImage(_previewImage, output, draft);
             _engineViews.SelectedTab = _overlayPage;
             _workspacePreviewRecord = output.Record;
+            ShowWorkspaceSteps(_workspaceSteps, output.Record);
             _engineResult.Text = $"{mode} · 離線工程預覽，不代表量產結果\r\n" + FormatRecord(output.Record);
             SetFooter($"{mode}預覽完成：{output.Record.Status}");
+            UpdateSystemStatus();
         }
         catch (OperationCanceledException) when (_job!.IsCancellationRequested)
         {
@@ -2141,6 +2149,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         string actor = _session!.Username;
         BeginJob();
         _productionJob = true;
+        _activeProductionCamera = source as SimulatorCameraDevice;
         UpdateBusy();
         var token = _job!.Token;
         int ok = 0, ng = 0, error = 0, done = 0;
@@ -2148,7 +2157,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _progress.Value = 0;
         _productionImage.SetImage(null);
         _productionResult.Clear();
-        _productionStatus.ForeColor = Color.DarkSlateGray;
+        ShowWorkspaceSteps(_productionSteps, null);
+        _productionStatus.ForeColor = Color.FromArgb(165, 209, 255);
         _productionStatus.Text = "檢測中";
         try
         {
@@ -2170,7 +2180,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                     try
                     {
                         _productionStatus.Text = "已暫停";
-                        _productionStatus.ForeColor = Color.DarkOrange;
+                        _productionStatus.ForeColor = WorkspaceStatusStyle(InspectionStatus.TIMEOUT).Text;
                         UpdateSystemStatus();
                         await gate.Task.WaitAsync(token);
                     }
@@ -2184,8 +2194,10 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 var fileSerial = string.IsNullOrEmpty(serialPrefix) ? Path.GetFileNameWithoutExtension(files[i])
                     : files.Length == 1 ? serialPrefix : $"{serialPrefix}-{i + 1:D6}";
                 _productionImage.SetImage(null);
+                _productionResult.Clear();
+                ShowWorkspaceSteps(_productionSteps, null);
                 _productionStatus.Text = "檢測中";
-                _productionStatus.ForeColor = Color.DarkSlateGray;
+                _productionStatus.ForeColor = Color.FromArgb(165, 209, 255);
                 using var output = await _runtime.InspectAsync(recipe, source, files[i], fileSerial, lot, timeout, token,
                     persist: true, render: true, actor: actor);
                 done++;
@@ -2196,8 +2208,9 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 else error++;
                 ShowOutputImage(_productionImage, output, recipe);
                 _productionResult.Text = FormatRecord(output.Record);
+                ShowWorkspaceSteps(_productionSteps, output.Record);
                 _productionStatus.Text = status.ToString();
-                _productionStatus.ForeColor = StatusColor(status);
+                _productionStatus.ForeColor = WorkspaceStatusStyle(status).Text;
                 _progress.Value = done;
                 _batchInfo.Text = $"{done}/{files.Length} · OK {ok} / NG {ng} / 錯誤 {error}";
                 if (status is not (InspectionStatus.OK or InspectionStatus.NG))
@@ -2209,7 +2222,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             if (token.IsCancellationRequested)
             {
                 _productionStatus.Text = "已停止";
-                _productionStatus.ForeColor = Color.DarkOrange;
+                _productionStatus.ForeColor = WorkspaceStatusStyle(InspectionStatus.TIMEOUT).Text;
                 SetFooter($"批次已停止，完成 {done}/{files.Length}");
             }
             else if (done == files.Length && error == 0)
@@ -2220,13 +2233,13 @@ internal sealed partial class MainForm : Form, IMessageFilter
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             _productionStatus.Text = "已停止";
-            _productionStatus.ForeColor = Color.DarkOrange;
+            _productionStatus.ForeColor = WorkspaceStatusStyle(InspectionStatus.TIMEOUT).Text;
             SetFooter($"批次已停止，完成 {done}/{files.Length}");
         }
         catch (Exception ex)
         {
             _productionStatus.Text = "ERROR";
-            _productionStatus.ForeColor = Color.Firebrick;
+            _productionStatus.ForeColor = WorkspaceStatusStyle(InspectionStatus.ERROR).Text;
             _productionResult.Text = ex.Message;
             throw;
         }
@@ -2238,10 +2251,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 catch (Exception disconnectError) { ReportError(disconnectError); }
             }
             _productionJob = false;
+            _activeProductionCamera = null;
             _pauseGate = null;
             _batchPause.Text = "暫停";
             _batchInfo.Text = $"{done}/{files.Length} · OK {ok} / NG {ng} / 錯誤 {error}";
             EndJob();
+            UpdateSystemStatus();
             if (_session is not null && !_closeRequested)
             {
                 try { await RefreshHistoryAsync(_appliedFilter, 0, recount: true); }

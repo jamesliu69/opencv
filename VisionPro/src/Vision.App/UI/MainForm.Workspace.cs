@@ -200,12 +200,15 @@ internal sealed partial class MainForm
         _workspaceMeasurement.Text = measurement is { Value: double value }
             ? $"{measurement.Name}  {value:0.###} {measurement.Unit}  ·  {measurement.Result}"
             : result is not null ? result.Status.ToString() : _workspaceResources.GetString("_workspaceNoMeasurement.Text");
+        _workspaceMeasurement.ForeColor = WorkspaceStatusStyle(measurement?.Result ?? result?.Status
+            ?? InspectionStatus.NOT_INSPECTED).Text;
     }
 
     /// <summary>配方或來源變更時移除已不適用的畫面及預覽判定。</summary>
     private void ClearWorkspacePreview()
     {
         _workspacePreviewRecord = null;
+        ShowWorkspaceSteps(_workspaceSteps, null);
         _previewImage.SetImage(null);
         _engineResult.Clear();
         UpdateWorkspaceMeasurement(null);
@@ -229,15 +232,17 @@ internal sealed partial class MainForm
         CheckSession();
     });
 
-    /// <summary>繪製工作模式與影像分頁，使選取狀態在深色工作台保持清楚。</summary>
-    private void WorkspaceTabs_DrawItem(object? sender, DrawItemEventArgs e)
+    /// <summary>延用原生展開圖示，只繪製流程節點的可讀選取背景與文字。</summary>
+    private void WorkspaceTree_DrawNode(object? sender, DrawTreeNodeEventArgs e)
     {
-        if (sender is not TabControl tabs || e.Index < 0) return;
-        bool selected = tabs.SelectedIndex == e.Index;
-        using var background = new SolidBrush(selected ? Color.FromArgb(48, 76, 104) : Color.FromArgb(35, 47, 61));
-        e.Graphics.FillRectangle(background, e.Bounds);
-        TextRenderer.DrawText(e.Graphics, tabs.TabPages[e.Index].Text, e.Font, e.Bounds,
-            Color.FromArgb(229, 236, 243), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        if (e.Node is not { } node) return;
+        bool selected = (e.State & TreeNodeStates.Selected) != 0;
+        using var surface = new SolidBrush(selected ? Color.FromArgb(48, 76, 104) : _workspaceTree.BackColor);
+        var bounds = new Rectangle(e.Bounds.X, e.Bounds.Y, _workspaceTree.ClientSize.Width - e.Bounds.X, e.Bounds.Height);
+        e.Graphics.FillRectangle(surface, bounds);
+        var text = node.ForeColor.IsEmpty ? _workspaceTree.ForeColor : node.ForeColor;
+        TextRenderer.DrawText(e.Graphics, node.Text, node.NodeFont ?? _workspaceTree.Font, bounds, text,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
     }
 
     /// <summary>讓原生選單下拉區沿用工作台的深色背景與選取顏色。</summary>
