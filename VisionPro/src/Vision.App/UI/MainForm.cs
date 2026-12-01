@@ -39,6 +39,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private readonly List<Control> _engineInputs = [];
     private readonly List<Control> _productionInputs = [];
+    /// <summary>同步離線生產的全圖、局部放大與結果區域選取。</summary>
+    private readonly InspectionView _productionView;
+    /// <summary>同步歷史紀錄、原圖及離線重檢的雙視窗。</summary>
+    private readonly InspectionView _historyView;
+    /// <summary>目前生產結果對應的已保存 Request ID，供歷史精確查詢。</summary>
+    private Guid? _lastProductionRequestId;
 
     private readonly List<InspectionRecord> _history = [];
 
@@ -76,11 +82,18 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private long _lastCpuTimestamp;
     private TimeSpan _lastProcessorTime;
 
-    /// <summary>初始化資料服務與主畫面，不在此處載入 SPC 規格檔。</summary>
+    /// <summary>初始化資料服務、主畫面與雙視窗操作；SPC 規格延後載入。</summary>
     internal MainForm(string dataRoot, SecurityStore security, AuthSession session, LicensePolicy license)
     {
         _license = license;
         InitializeComponent();
+        _productionView = new(this, _productionImage, _productionDetailImage, _productionFinding, _productionDetailHint);
+        _historyView = new(this, _historyImage, _historyDetailImage, _historyFinding, _historyDetailHint);
+        _productionHistoryButton.Click += async (_, _) =>
+        {
+            try { await OpenProductionHistoryAsync(); }
+            catch (Exception ex) { ReportError(ex); }
+        };
         Text = "VisionPro | AOI 檢測工作台 | " + _license.Display;
 
         _security = security;
@@ -148,8 +161,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 Require(SecurityPermission.Inspect);
                 Audit("runtime-recover", "runtime", "requested");
                 await Task.Run(_runtime.Recover);
-                _productionStatus.Text = "待命";
-                _productionStatus.ForeColor = Color.DarkSlateGray;
+                _batchInfo.Text = "待命";
                 SetFooter("檢測資料檔及原生影像核心健檢通過。");
             }
             catch (Exception ex) { ReportError(ex); }
@@ -757,7 +769,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 if (Authorized())
                     _security.Audit(session, "automatic-backup", "data-root", result.Succeeded ? "success" : "failed");
                 SetFooter(result.Detail);
-                if (!result.Succeeded) _footer.ForeColor = Color.Firebrick;
+                if (!result.Succeeded) _footer.ForeColor = StatusColor(InspectionStatus.ERROR);
             }
         }
         finally
@@ -924,19 +936,22 @@ internal sealed partial class MainForm : Form, IMessageFilter
         catch (Exception ex) { ReportError(ex); }
     }
 
+    /// <summary>記錄操作錯誤並在深色狀態列提示。</summary>
     private void ReportError(Exception ex)
     {
         AppLog.For("Alarm", nameof(MainForm), "UI_ERROR").Error(ex, "操作失敗");
         SetFooter("錯誤：" + ex.Message);
-        _footer.ForeColor = Color.Firebrick;
+        _footer.ForeColor = StatusColor(InspectionStatus.ERROR);
     }
 
+    /// <summary>更新操作訊息並恢復一般提示色。</summary>
     private void SetFooter(string text)
     {
-        _footer.ForeColor = Color.DarkSlateGray;
+        _footer.ForeColor = StatusColor(InspectionStatus.NOT_INSPECTED);
         _footer.Text = "  " + text;
     }
 
+    /// <summary>更新系統狀態列及可辨識的設備或容量警示。</summary>
     private void UpdateSystemStatus()
     {
         using var process = Process.GetCurrentProcess();
@@ -973,8 +988,9 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _systemStatus.Text = $"相機：離線檔案 | PLC/MES：未連接 | Runtime：{_runtime.State} | Recipe：{(recipe is null ? "—" : $"v{recipe.Version}")} | Cycle：{cycle} | 程序 CPU：{cpuText} | RAM：{process.WorkingSet64 / (1024d * 1024):F0} MiB | 磁碟：{disk} | {DateTime.Now:HH:mm:ss}";
         if (AppLog.WriteFailures != 0) _systemStatus.Text += $" | Log 寫入異常：{AppLog.WriteFailures}";
         _systemStatus.ForeColor = AppLog.WriteFailures != 0 || _runtime.State == RuntimeState.Faulted ||
-            capacityLevel is StorageCapacityLevel.Critical or StorageCapacityLevel.Unknown ? Color.Firebrick :
-            capacityLevel == StorageCapacityLevel.Warning ? Color.DarkOrange : Color.DarkSlateGray;
+            capacityLevel is StorageCapacityLevel.Critical or StorageCapacityLevel.Unknown ? StatusColor(InspectionStatus.ERROR) :
+            capacityLevel == StorageCapacityLevel.Warning ? StatusColor(InspectionStatus.TIMEOUT) :
+                StatusColor(InspectionStatus.NOT_INSPECTED);
     }
 
     private void Require(SecurityPermission permission)
@@ -1023,15 +1039,19 @@ internal sealed partial class MainForm : Form, IMessageFilter
         }
     }
 
+    /// <summary>清除身分失效時的配方、檢測畫布及歷史查詢內容。</summary>
     private void ClearLockedData()
     {
         LoadRecipe(NewRecipe(), null);
         _previewSource = null;
         _sourceLabel.Text = "測試影像：未設定";
         _engineImage.SetImage(null);
-        _productionImage.SetImage(null);
-        _historyImage.SetImage(null);
-        _productionResult.Clear();
+        ClearProductionResult();
+        _productionStatus.Text = "待命";
+        _productionStatus.ForeColor = _batchInfo.ForeColor;
+        _batchInfo.Text = "待命";
+        _historyView.Clear();
+        _historyImageTitle.Text = "全圖";
         _historyDetails.Clear();
         _history.Clear();
         _historyGrid.Rows.Clear();
@@ -1950,6 +1970,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         if (_closeRequested && !IsDisposed) BeginInvoke(new Action(Close));
     }
 
+    /// <summary>依背景工作、授權與角色更新生產、工程和歷史操作狀態。</summary>
     private void UpdateBusy()
     {
         bool idle = _job is null;
@@ -1988,6 +2009,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _historyNextButton.Enabled = history && _historyHasMore;
         _historyCancelButton.Enabled = _historyQueryActive && _job is not null;
         _historyGrid.Enabled = history;
+        _productionHistoryButton.Enabled = history && _lastProductionRequestId.HasValue;
         _refreshHistoryButton.Enabled = history;
         _exportHistoryButton.Enabled = history && _license.Allows(LicenseFeature.ExportResults);
         _dataRootBackupButton.Enabled = history && _session?.Role == SecurityRole.Administrator &&
@@ -2099,12 +2121,14 @@ internal sealed partial class MainForm : Form, IMessageFilter
         if (_session is not null) RefreshHistory();
     }
 
+    /// <summary>逐件保存檢測結果，雙視窗保留最近完成工件，批次進度另列。</summary>
     private async Task RunProductionAsync(PublishedRecipe recipe, IImageSource source, string[] files,
         string serialPrefix, string lot, TimeSpan timeout)
     {
         Require(SecurityPermission.Inspect);
         Audit("inspection-batch", $"{recipe.Recipe.Id:N}/v{recipe.Recipe.Version}", "requested");
-        string actor = _session!.Username;
+        var session = _session!;
+        string actor = session.Username;
         BeginJob();
         _productionJob = true;
         UpdateBusy();
@@ -2112,10 +2136,11 @@ internal sealed partial class MainForm : Form, IMessageFilter
         int ok = 0, ng = 0, error = 0, done = 0;
         _progress.Maximum = files.Length;
         _progress.Value = 0;
-        _productionImage.SetImage(null);
-        _productionResult.Clear();
-        _productionStatus.ForeColor = Color.DarkSlateGray;
-        _productionStatus.Text = "檢測中";
+        ClearProductionResult();
+        _productionStatus.ForeColor = _batchInfo.ForeColor;
+        _productionStatus.Text = "等待結果";
+        _batchInfo.Text = "準備檢測";
+        string batchState = "批次完成";
         try
         {
             if (source is SimulatorCameraDevice camera)
@@ -2135,8 +2160,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                     _runtime.PauseAtBoundary();
                     try
                     {
-                        _productionStatus.Text = "已暫停";
-                        _productionStatus.ForeColor = Color.DarkOrange;
+                        _batchInfo.Text = $"已暫停 · {done}/{files.Length} · OK {ok} / NG {ng} / 錯誤 {error}";
                         UpdateSystemStatus();
                         await gate.Task.WaitAsync(token);
                     }
@@ -2149,9 +2173,6 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 _batchInfo.Text = $"執行 {i + 1}/{files.Length} · {Path.GetFileName(files[i])}";
                 var fileSerial = string.IsNullOrEmpty(serialPrefix) ? Path.GetFileNameWithoutExtension(files[i])
                     : files.Length == 1 ? serialPrefix : $"{serialPrefix}-{i + 1:D6}";
-                _productionImage.SetImage(null);
-                _productionStatus.Text = "檢測中";
-                _productionStatus.ForeColor = Color.DarkSlateGray;
                 using var output = await _runtime.InspectAsync(recipe, source, files[i], fileSerial, lot, timeout, token,
                     persist: true, render: true, actor: actor);
                 done++;
@@ -2160,22 +2181,32 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 if (status == InspectionStatus.OK) ok++;
                 else if (status == InspectionStatus.NG) ng++;
                 else error++;
+                if (!ReferenceEquals(_session, session))
+                {
+                    batchState = "批次已停止";
+                    break;
+                }
                 ShowOutputImage(_productionImage, output, recipe);
-                _productionResult.Text = FormatRecord(output.Record);
+                _productionView.LoadFindings(output.Record, output.Overlay is not null);
+                _lastProductionRequestId = output.Record.RequestId;
+                var record = output.Record;
+                _productionResult.Text = $"序號：{record.Serial}   批號：{record.Lot}   v{record.RecipeVersion}   {record.ElapsedMs:F2} ms" +
+                    Environment.NewLine + string.Join("　", record.Tools.Select(tool => $"{tool.Name} · {tool.Status}")) +
+                    Environment.NewLine + Environment.NewLine + FormatRecord(record);
                 _productionStatus.Text = status.ToString();
                 _productionStatus.ForeColor = StatusColor(status);
                 _progress.Value = done;
                 _batchInfo.Text = $"{done}/{files.Length} · OK {ok} / NG {ng} / 錯誤 {error}";
                 if (status is not (InspectionStatus.OK or InspectionStatus.NG))
                 {
+                    batchState = "檢測異常";
                     SetFooter($"檢測異常，批次已停止：{status}");
                     break;
                 }
             }
             if (token.IsCancellationRequested)
             {
-                _productionStatus.Text = "已停止";
-                _productionStatus.ForeColor = Color.DarkOrange;
+                batchState = "批次已停止";
                 SetFooter($"批次已停止，完成 {done}/{files.Length}");
             }
             else if (done == files.Length && error == 0)
@@ -2185,14 +2216,15 @@ internal sealed partial class MainForm : Form, IMessageFilter
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            _productionStatus.Text = "已停止";
-            _productionStatus.ForeColor = Color.DarkOrange;
+            batchState = "批次已停止";
             SetFooter($"批次已停止，完成 {done}/{files.Length}");
         }
         catch (Exception ex)
         {
+            batchState = "檢測異常";
+            ClearProductionResult();
             _productionStatus.Text = "ERROR";
-            _productionStatus.ForeColor = Color.Firebrick;
+            _productionStatus.ForeColor = StatusColor(InspectionStatus.ERROR);
             _productionResult.Text = ex.Message;
             throw;
         }
@@ -2206,8 +2238,10 @@ internal sealed partial class MainForm : Form, IMessageFilter
             _productionJob = false;
             _pauseGate = null;
             _batchPause.Text = "暫停";
-            _batchInfo.Text = $"{done}/{files.Length} · OK {ok} / NG {ng} / 錯誤 {error}";
+            if (_productionStatus.Text == "等待結果") _productionStatus.Text = "未檢測";
+            _batchInfo.Text = $"{batchState} · {done}/{files.Length} · OK {ok} / NG {ng} / 錯誤 {error}";
             EndJob();
+            Safe(UpdateSystemStatus);
             if (_session is not null && !_closeRequested)
             {
                 try { await RefreshHistoryAsync(_appliedFilter, 0, recount: true); }
@@ -2216,11 +2250,13 @@ internal sealed partial class MainForm : Form, IMessageFilter
         }
     }
 
+    /// <summary>提供深色生產與歷史區域使用的判定前景色，搭配獨立狀態文字。</summary>
     private static Color StatusColor(InspectionStatus status) => status switch
     {
-        InspectionStatus.OK => Color.SeaGreen,
-        InspectionStatus.NG => Color.Firebrick,
-        _ => Color.DarkOrange
+        InspectionStatus.OK => Color.FromArgb(139, 226, 180),
+        InspectionStatus.NG or InspectionStatus.ERROR => Color.FromArgb(255, 177, 170),
+        InspectionStatus.TIMEOUT => Color.FromArgb(244, 206, 144),
+        _ => Color.FromArgb(179, 200, 201)
     };
 
     private static string FormatRecord(InspectionRecord record)
@@ -2307,8 +2343,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 StorageCapacityLevel.Unknown => "磁碟容量無法取得 · 禁止接收新工件",
                 _ => $"磁碟可用 {capacity.FreeBytes / (1024d * 1024 * 1024):F1} GiB"
             };
-            _storageInfo.ForeColor = capacity.Level is StorageCapacityLevel.Critical or StorageCapacityLevel.Unknown
-                ? Color.Firebrick : capacity.Level == StorageCapacityLevel.Warning ? Color.DarkOrange : SystemColors.ControlText;
+            _storageInfo.ForeColor = capacity.Level switch
+            {
+                StorageCapacityLevel.Critical or StorageCapacityLevel.Unknown => StatusColor(InspectionStatus.ERROR),
+                StorageCapacityLevel.Warning => StatusColor(InspectionStatus.TIMEOUT),
+                _ => StatusColor(InspectionStatus.NOT_INSPECTED)
+            };
             _loadingHistory = true;
             try
             {
@@ -2321,7 +2361,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
                     int i = _historyGrid.Rows.Add(record.Timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"), record.Serial,
                         record.Lot, record.RecipeVersion, record.Status, record.ElapsedMs.ToString("F2"));
                     _historyGrid.Rows[i].Tag = record;
-                    _historyGrid.Rows[i].Cells[4].Style.ForeColor = StatusColor(record.Status);
+                    var statusStyle = _historyGrid.Rows[i].Cells[4].Style;
+                    statusStyle.ForeColor = statusStyle.SelectionForeColor = StatusColor(record.Status);
                     if (record.RequestId == selected?.RequestId) index = i;
                 }
                 if (_historyGrid.Rows.Count > 0) _historyGrid.CurrentCell = _historyGrid.Rows[Math.Max(index, 0)].Cells[0];
@@ -2359,7 +2400,15 @@ internal sealed partial class MainForm : Form, IMessageFilter
         ApplyHistoryFilterAsync(filter);
     }
 
+    /// <summary>清除畫面上的查詢條件並重讀所有歷史紀錄。</summary>
     private void ResetHistoryFilter()
+    {
+        ClearHistoryFilterInputs();
+        ApplyHistoryFilterAsync(new());
+    }
+
+    /// <summary>重設歷史查詢欄位，交由呼叫端決定要套用的條件。</summary>
+    private void ClearHistoryFilterInputs()
     {
         _historySerial.Clear();
         _historyLot.Clear();
@@ -2368,7 +2417,6 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _historyRecipe.SelectedIndex = 0;
         _historyFrom.Checked = _historyTo.Checked = false;
         _historyStatus.SelectedIndex = 0;
-        ApplyHistoryFilterAsync(new());
     }
 
     private async void ApplyHistoryFilterAsync(ResultRepository.Filter filter)
@@ -2387,12 +2435,14 @@ internal sealed partial class MainForm : Form, IMessageFilter
             _license.Allows(LicenseFeature.Inspect) && _session?.Role is SecurityRole.Administrator or SecurityRole.Engineer or SecurityRole.Operator;
     }
 
+    /// <summary>載入所選歷史紀錄；只有疊圖的實際來源工具可提供自動定位。</summary>
     private void ShowHistorySelection(bool original)
     {
         UpdateHistorySelectionButtons();
         if (_job is not null || _session is null) return;
         Require(SecurityPermission.View);
-        _historyImage.SetImage(null);
+        _historyView.Clear();
+        _historyImageTitle.Text = "全圖";
         var record = _historyGrid.CurrentRow?.Tag as InspectionRecord;
         if (record is null)
         {
@@ -2406,6 +2456,13 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 throw new InvalidDataException("歷史紀錄已不存在或無法取得封存狀態。");
             _historyDetails.AppendText($"\r\n來源影像：{ArtifactStateText(states.Source)}；檢測 CSV：{ArtifactStateText(states.InspectionCsv)}；量測 CSV：{ArtifactStateText(states.MeasurementCsv)}");
             var bytes = original ? _results.ReadSource(record.RequestId) : _results.ReadOverlay(record.RequestId);
+            if (!original && (bytes is null || bytes.Length == 0))
+            {
+                bytes = _results.ReadSource(record.RequestId);
+                original = true;
+                if (bytes is { Length: > 0 })
+                    _historyDetails.AppendText(Environment.NewLine + "此紀錄沒有儲存疊圖，改顯示原始影像。");
+            }
             if (bytes is null || bytes.Length == 0)
             {
                 _historyDetails.AppendText(Environment.NewLine + "無儲存的影像。");
@@ -2414,6 +2471,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
             using var native = NativeInspector.Open(bytes);
             if (original) _historyImage.SetNativeImage(native);
             else _historyImage.SetImage(NativeInspector.Preview(native));
+            _historyImageTitle.Text = original ? "全圖 · 原始影像" : "全圖 · 檢測疊圖";
+            _historyView.LoadFindings(record, !original);
         }
         catch (Exception ex)
         {
@@ -2430,6 +2489,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _ => "未知狀態"
     };
 
+    /// <summary>載入紀錄鎖定的配方，查看金樣本時同步清除原本的缺陷定位。</summary>
     private async Task LoadHistoryDetailsAsync(bool showGolden)
     {
         Require(SecurityPermission.View);
@@ -2448,7 +2508,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 RecipeReviewService.Describe(details.Recipe);
             if (showGolden)
             {
-                _historyImage.SetImage(null);
+                _historyView.Clear();
+                _historyImageTitle.Text = "全圖 · 金樣本";
                 if (details.GoldenBytes is { } golden)
                 {
                     using var image = NativeInspector.Open(golden);
@@ -2459,6 +2520,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                     var plane = corrected is null ? PlanarImagePlane.Raw : PlanarImagePlane.Undistorted;
                     _historyImage.SetNativeImage(corrected ?? image, calibration: recipe.PlanarCalibration,
                         plane: plane, planeIdentity: PlaneIdentity(recipe, plane, calibration), asOf: details.Record.Timestamp);
+                    _historyView.LoadFindings(details.Record, overlay: false);
                     SetFooter(corrected is null ? "當時 Golden Sample（原圖）。" : "當時 Golden Sample（套用鎖定的內參校正）。");
                 }
                 else SetFooter("該配方沒有 Golden Sample。");
@@ -2468,6 +2530,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         finally { EndJob(); }
     }
 
+    /// <summary>離線重檢所選歷史工件，使用重檢影像更新雙視窗並保留原紀錄。</summary>
     private async Task ReplayHistoryAsync()
     {
         Require(SecurityPermission.View);
@@ -2486,6 +2549,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
             var recipe = _recipes.LoadPublished(original.RecipeId, original.RecipeVersion);
             if (recipe.Hash != original.RecipeHash) throw new InvalidDataException("歷史配方完整性不符。");
             ShowOutputImage(_historyImage, replay.Output, recipe);
+            _historyImageTitle.Text = "全圖 · 離線重檢";
+            _historyView.LoadFindings(replay.Output.Record, replay.Output.Overlay is not null);
             _historyDetails.Text = $"【離線重檢】{replay.Notice}\r\n原始 Request：{original.RequestId} / {original.Status}\r\n" +
                 FormatRecord(replay.Output.Record) + "\r\n\r\n【原始量產紀錄】\r\n" + FormatRecord(original);
             SetFooter($"離線重檢完成：{replay.Output.Record.Status}；未變更歷史紀錄。");

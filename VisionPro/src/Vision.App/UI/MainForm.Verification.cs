@@ -52,6 +52,20 @@ internal sealed partial class MainForm
                 for (int x = 4; x < image.Width - 4; x += 6) colors.Add(image.GetPixel(x, y).ToArgb());
             return colors.Count > 1;
         }
+        // 以真實繪圖中心的灰階值區分試片上的兩處缺陷。
+        int FixtureDetailGray(ImageCanvas canvas)
+        {
+            using var image = new Bitmap(canvas.Width, canvas.Height);
+            canvas.DrawToBitmap(image, canvas.ClientRectangle);
+            var center = image.GetPixel(image.Width / 2, image.Height / 2);
+            return center.R == center.G && center.G == center.B ? center.R : -1;
+        }
+        // 測試用 DoEvents 代替 Application.Run；明確保留 UI 同步內容，讓背景查詢回到表單執行緒。
+        var previousContext = SynchronizationContext.Current;
+        bool autoInstall = WindowsFormsSynchronizationContext.AutoInstall;
+        using var uiContext = new WindowsFormsSynchronizationContext();
+        WindowsFormsSynchronizationContext.AutoInstall = false;
+        SynchronizationContext.SetSynchronizationContext(uiContext);
         try
         {
             SpcSettingsVerification.VerifyUi(root);
@@ -153,6 +167,39 @@ internal sealed partial class MainForm
                         RequireCheck(form._toolActions.Controls.Cast<Control>().All(control => control.Visible &&
                             form._toolActions.ClientRectangle.Contains(control.Bounds)),
                             $"{size.Width}x{size.Height} 全部工具操作按鈕完整可見");
+                        RequireCheck(form._engineImageLayout.RectangleToScreen(form._engineImageLayout.ClientRectangle).Right <=
+                            form._toolLayout.PointToScreen(Point.Empty).X &&
+                            form._engineImageLayout.ClientRectangle.Contains(form._engineViews.Bounds) &&
+                            form._engineViews.DisplayRectangle.Height >= 145 &&
+                            form._engineImageBar.Controls.Cast<Control>().All(control => control.Visible &&
+                                form._engineImageBar.ClientRectangle.Contains(control.Bounds)),
+                            $"{size.Width}x{size.Height} 工程影像與工具列完整位於左側，流程工具在右");
+                    }
+                    if (tab == form._productionPage || tab == form._historyPage)
+                    {
+                        bool production = tab == form._productionPage;
+                        var overview = production ? form._productionImage : form._historyImage;
+                        var detailCanvas = production ? form._productionDetailImage : form._historyDetailImage;
+                        Rectangle overviewBounds = overview.RectangleToScreen(overview.ClientRectangle);
+                        Rectangle detailBounds = detailCanvas.RectangleToScreen(detailCanvas.ClientRectangle);
+                        Rectangle tabBounds = tab.RectangleToScreen(tab.ClientRectangle);
+                        Control rightColumn = production ? form._productionStatusLayout : form._historyListLayout;
+                        RequireCheck(overview.Visible && detailCanvas.Visible && overviewBounds.Width >= 200 &&
+                            detailBounds.Width >= 200 && detailBounds.Height >= 120 && overviewBounds.Right <= detailBounds.Left &&
+                            tabBounds.Contains(overviewBounds) && tabBounds.Contains(detailBounds) &&
+                            detailBounds.Right <= rightColumn.PointToScreen(Point.Empty).X && rightColumn.Width >= 350,
+                            $"{size.Width}x{size.Height} {tab.Text} 左側雙影像與右欄可完整並排顯示");
+                        if (production)
+                        {
+                            RequireCheck(form._productionActions.Controls.Cast<Control>().All(control => control.Visible &&
+                                form._productionActions.ClientRectangle.Contains(control.Bounds)) &&
+                                form._productionResult.Height >= 96 && form._productionHistoryButton.Visible,
+                                $"{size.Width}x{size.Height} 右側檢測操作、工件結果及歷史入口完整可見");
+                            RequireCheck(form._productionBatchBar.PointToScreen(Point.Empty).Y >= overviewBounds.Bottom &&
+                                form._productionBatchBar.Controls.Cast<Control>().All(control => control.Visible &&
+                                    form._productionBatchBar.ClientRectangle.Contains(control.Bounds)),
+                                $"{size.Width}x{size.Height} 底部批次進度、暫停與停止完整可見");
+                        }
                     }
                     Snapshot(form, $"{size.Width}x{size.Height}-{tab.Name}");
                 }
@@ -193,7 +240,12 @@ internal sealed partial class MainForm
                 using (var graphics = Graphics.FromImage(frame))
                 {
                     graphics.Clear(Color.Black);
-                    if (i == 1) graphics.FillRectangle(Brushes.White, 12, 12, 8, 8);
+                    if (i == 1)
+                    {
+                        graphics.FillRectangle(Brushes.White, 12, 12, 8, 8);
+                        using var gray = new SolidBrush(Color.FromArgb(128, 128, 128));
+                        graphics.FillRectangle(gray, 40, 34, 8, 8);
+                    }
                 }
                 frame.Save(Path.Combine(frames, $"{i + 1:D2}.png"), ImageFormat.Png);
             }
@@ -246,12 +298,49 @@ internal sealed partial class MainForm
             PumpUntil(() => form._job is null);
             var counts = form._results.Count(new ResultRepository.Filter(Lot: "UI-VERIFY"));
             RequireCheck(counts.Total == 2 && counts.OK == 1 && counts.NG == 1 && form._progress.Value == 2 &&
-                form._runtime.State == RuntimeState.Ready && form._productionStatus.Text == "NG", "量產 UI 繼續、原生 OK/NG、真實紀錄及進度");
+                form._runtime.State == RuntimeState.Ready && form._productionStatus.Text == "NG" &&
+                form._systemStatus.Text.Contains("Runtime：Ready", StringComparison.Ordinal),
+                "量產 UI 繼續、原生 OK/NG、真實紀錄、進度及底部機台狀態");
+            int firstGray = FixtureDetailGray(form._productionDetailImage);
+            RequireCheck(form._productionFinding is { Enabled: true, SelectedIndex: 0 } &&
+                form._productionFinding.Items.Count == 2 && form._productionFinding.SelectedItem!.ToString()!.Contains("UI test · NG", StringComparison.Ordinal) &&
+                firstGray is 128 or 255,
+                "生產 NG 自動定位同疊圖工具的第一個缺陷");
+            string firstFinding = form._productionDetailHint.Text;
+            form._productionFinding.SelectedIndex = 1;
+            typeof(ComboBox).GetMethod("OnSelectionChangeCommitted", System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic)!.Invoke(form._productionFinding, [EventArgs.Empty]);
+            int secondGray = FixtureDetailGray(form._productionDetailImage);
+            RequireCheck(form._productionDetailHint.Text != firstFinding &&
+                form._productionFinding.SelectedItem!.ToString()!.Contains("區域 2", StringComparison.Ordinal) &&
+                secondGray is 128 or 255 && secondGray != firstGray, "選取第二個缺陷更新右側局部視窗");
             Snapshot(form, "production-completed");
             form._tabs.SelectedTab = form._historyPage;
             Application.DoEvents();
             RequireCheck(form._historyGrid.Rows.Count == 2, "歷史 UI 顯示兩筆真實工件紀錄");
+            form._tabs.SelectedTab = form._productionPage;
+            Guid? productionRequestId = form._lastProductionRequestId;
+            RequireCheck(form._productionHistoryButton.Enabled && productionRequestId.HasValue, "可開啟最近已保存結果");
+            form._productionHistoryButton.PerformClick();
+            PumpUntil(() => form._job is null);
+            RequireCheck(form._tabs.SelectedTab == form._historyPage && form._historyGrid.Rows.Count == 1 &&
+                form._historyGrid.CurrentRow?.Tag is InspectionRecord opened && opened.RequestId == productionRequestId &&
+                form._historyFinding is { Enabled: true, SelectedIndex: 0 }, "生產歷史捷徑按 Request ID 精確選取同一筆並定位疊圖缺陷");
             Snapshot(form, "history-completed");
+            RequireCheck(form._originalImageButton.CanSelect, "歷史原圖按鈕可操作");
+            form._originalImageButton.PerformClick();
+            RequireCheck(form._historyImageTitle.Text == "全圖 · 原始影像" &&
+                form._historyImage.DisplaySize == new Size(64, 64), "切換歷史原圖並顯示原尺寸影像");
+            RequireCheck(!form._historyFinding.Enabled && form._historyDetailHint.Text == "點選左圖放大",
+                "切換原圖清除疊圖定位");
+            RequireCheck(form._historyImage.TryImageToClient(new PointF(15, 15), out PointF manualLocation),
+                "歷史原圖保有影像座標換算");
+            var manualPoint = Point.Round(manualLocation);
+            typeof(Control).GetMethod("OnMouseClick", System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic)!.Invoke(form._historyImage,
+                    [new MouseEventArgs(MouseButtons.Left, 1, manualPoint.X, manualPoint.Y, 0)]);
+            RequireCheck(form._historyDetailHint.Text.StartsWith("手動放大", StringComparison.Ordinal) &&
+                FixtureDetailGray(form._historyDetailImage) == 255, "點擊歷史原圖可手動選取局部");
             var detail = form.LoadHistoryDetailsAsync(showGolden: false);
             PumpUntil(() => detail.IsCompleted);
             detail.GetAwaiter().GetResult();
@@ -284,6 +373,20 @@ internal sealed partial class MainForm
                 PumpUntil(() => dispose.IsCompleted);
                 dispose.GetAwaiter().GetResult();
             }
+            var stopSource = new FolderReplayImageSource(frames);
+            var stoppedBatch = form.RunProductionAsync(recipe, stopSource, stopSource.Paths.ToArray(),
+                "STOP", "UI-STOP", TimeSpan.FromSeconds(30));
+            form._batchPause.PerformClick();
+            PumpUntil(() => form._runtime.State == RuntimeState.Paused || stoppedBatch.IsCompleted);
+            RequireCheck(form._runtime.State == RuntimeState.Paused && form._batchStop.CanSelect,
+                "批次在工件邊界暫停時可操作底部停止按鈕");
+            form._batchStop.PerformClick();
+            PumpUntil(() => stoppedBatch.IsCompleted);
+            stoppedBatch.GetAwaiter().GetResult();
+            RequireCheck(form._results.Count(new ResultRepository.Filter(Lot: "UI-STOP")).Total == 1 &&
+                form._batchInfo.Text.StartsWith("批次已停止", StringComparison.Ordinal) &&
+                form._runtime.State == RuntimeState.Ready && form._productionStatus.Text == "OK",
+                "底部停止按鈕保留已保存的判定且停止下一工件");
             // 以最小支援解析度 1366 × 768 的工作區走各對話框的正式建構流程；尺寸不另由測試強制縮放。
             var workArea = new Rectangle(0, 0, 1366, 728);
             DialogSizing.WorkingAreaOverride = workArea;
@@ -584,6 +687,11 @@ internal sealed partial class MainForm
         {
             report.WriteLine("FAIL " + ex);
             return 1;
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previousContext);
+            WindowsFormsSynchronizationContext.AutoInstall = autoInstall;
         }
     }
 

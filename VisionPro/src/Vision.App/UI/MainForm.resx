@@ -50,6 +50,7 @@
   <data name="_sourcePage.Text" xml:space="preserve"><value>原始影像 / ROI</value></data>
   <data name="_overlayPage.Text" xml:space="preserve"><value>預覽結果</value></data>
   <data name="_productionRecipeLabel.Text" xml:space="preserve"><value>生產配方</value></data>
+  <data name="_productionActionsTitle.Text" xml:space="preserve"><value>檢測操作</value></data>
   <data name="_refreshRecipesButton.Text" xml:space="preserve"><value>重新整理</value></data>
   <data name="_serialLabel.Text" xml:space="preserve"><value>序號 / 前綴</value></data>
   <data name="_lotLabel.Text" xml:space="preserve"><value>批號</value></data>
@@ -61,7 +62,10 @@
   <data name="_modbusButton.Text" xml:space="preserve"><value>Modbus 離線模擬</value></data>
   <data name="_productionFitButton.Text" xml:space="preserve"><value>適合視窗</value></data>
   <data name="_productionActualButton.Text" xml:space="preserve"><value>1:1</value></data>
-  <data name="_productionHint.Text" xml:space="preserve"><value>滾輪縮放／右鍵平移</value></data>
+  <data name="_productionHint.Text" xml:space="preserve"><value>全圖　·　點選放大／滾輪縮放／右鍵平移</value></data>
+  <data name="_productionFindingLabel.Text" xml:space="preserve"><value>局部區域</value></data>
+  <data name="_productionDetailHint.Text" xml:space="preserve"><value>點選左圖放大</value></data>
+  <data name="_productionHistoryButton.Text" xml:space="preserve"><value>查看歷史紀錄</value></data>
   <data name="_historySerialLabel.Text" xml:space="preserve"><value>序號</value></data>
   <data name="_historyLotLabel.Text" xml:space="preserve"><value>批號</value></data>
   <data name="_historyFromLabel.Text" xml:space="preserve"><value>起日</value></data>
@@ -82,6 +86,9 @@
   <data name="_originalImageButton.Text" xml:space="preserve"><value>原始影像</value></data>
   <data name="_historyFitButton.Text" xml:space="preserve"><value>適合視窗</value></data>
   <data name="_historyActualButton.Text" xml:space="preserve"><value>1:1</value></data>
+  <data name="_historyImageTitle.Text" xml:space="preserve"><value>全圖</value></data>
+  <data name="_historyFindingLabel.Text" xml:space="preserve"><value>局部區域</value></data>
+  <data name="_historyDetailHint.Text" xml:space="preserve"><value>點選左圖放大</value></data>
   <data name="_cameraButton.Text" xml:space="preserve"><value>相機設定</value></data>
   <data name="_aiModelsButton.Text" xml:space="preserve"><value>AI 模型管理</value></data>
   <data name="_ocrDataButton.Text" xml:space="preserve"><value>OCR 語言資料</value></data>

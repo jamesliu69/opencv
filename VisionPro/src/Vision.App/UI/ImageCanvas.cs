@@ -34,10 +34,22 @@ internal sealed class ImageCanvas : Control
     private Roi? _dragRegion;
     /// <summary>保存滑鼠按下時要更新或新增的 ROI 索引。</summary>
     private int _drawRegionIndex;
+    /// <summary>以來源畫布的原始影像座標顯示局部檢視。</summary>
+    private ImageCanvas? _reviewSource;
+    /// <summary>保存來源畫布上供局部檢視追焦的 ROI。</summary>
+    private Roi? _focusRegion;
+    /// <summary>保存目前局部檢視對應於來源影像的可見範圍。</summary>
+    private RectangleF? _focusViewport;
+    /// <summary>保存來源影像上的目前檢視位置標記。</summary>
+    private Roi? _focusMarker;
+    /// <summary>指定目前檢視位置是否代表不良判定。</summary>
+    private bool _focusMarkerRejected;
 
     /// <summary>使用者完成拖曳時回報被編輯或新增的 ROI 索引及座標。</summary>
     public event Action<int, Roi>? RegionDrawn;
     internal event Action<PixelProbe?>? PixelChanged;
+    /// <summary>來源畫布影像或檢視標記變動時通知借用其影像的畫布重繪。</summary>
+    internal event Action? DisplayChanged;
     internal sealed record PixelProbe(Point Pixel, PointF Subpixel, ImagePixelSample? Sample,
         PlanarPoint? World, string WorldReason, PlanarImagePlane Plane);
 
@@ -174,8 +186,112 @@ internal sealed class ImageCanvas : Control
         _roiStart = null;
         _panStart = null;
         _cursor = null;
+        _focusMarker = null;
+        _focusMarkerRejected = false;
         Capture = false;
         FitImage();
+        DisplayChanged?.Invoke();
+    }
+
+    /// <summary>取得目前來源影像尺寸，供來源與局部檢視按相同像素座標操作。</summary>
+    internal Size DisplaySize => (_reviewSource?.DisplayImage ?? DisplayImage)?.Size ?? Size.Empty;
+
+    /// <summary>取得畫布實際繪出的原圖或組合疊圖。</summary>
+    private Bitmap? DisplayImage => _overlay ?? _image;
+
+    /// <summary>設定唯讀檢視所借用的來源畫布，並在來源更新時自動重繪。</summary>
+    internal void SetReviewSource(ImageCanvas? source)
+    {
+        if (ReferenceEquals(source, this)) throw new ArgumentException("畫布不能借用自身作為來源。", nameof(source));
+        for (ImageCanvas? ancestor = source; ancestor is not null; ancestor = ancestor._reviewSource)
+            if (ReferenceEquals(ancestor, this)) throw new ArgumentException("唯讀檢視來源不能形成循環。", nameof(source));
+
+        if (_reviewSource is not null) _reviewSource.DisplayChanged -= ReviewSourceChanged;
+        _reviewSource = source;
+        if (_reviewSource is not null) _reviewSource.DisplayChanged += ReviewSourceChanged;
+        _fit = true;
+        Refit();
+        Invalidate();
+    }
+
+    /// <summary>設定來源影像座標的檢視焦點，對越出原圖的有效 ROI 限定至影像範圍。</summary>
+    internal bool SetFocusRegion(Roi? region)
+    {
+        if (region is null)
+        {
+            _focusRegion = null;
+            _focusViewport = null;
+            _fit = true;
+            Refit();
+            Invalidate();
+            return true;
+        }
+
+        if (region.Width <= 0 || region.Height <= 0)
+        {
+            _focusRegion = null;
+            _focusViewport = null;
+            Invalidate();
+            return false;
+        }
+
+        _focusRegion = region;
+        _fit = true;
+        bool valid = UpdateFocusViewport();
+        Refit();
+        Invalidate();
+        return valid;
+    }
+
+    /// <summary>在來源及唯讀檢視上標示目前 ROI，並依判定選擇狀態顏色。</summary>
+    internal void SetFocusMarker(Roi? region, bool rejected)
+    {
+        _focusMarker = region is { Width: > 0, Height: > 0 } ? region : null;
+        _focusMarkerRejected = _focusMarker is not null && rejected;
+        Invalidate();
+        DisplayChanged?.Invoke();
+    }
+
+    /// <summary>來源畫布更換影像或標記時重繪局部檢視。</summary>
+    private void ReviewSourceChanged()
+    {
+        if (_reviewSource?.IsDisposed == true) SetReviewSource(null);
+        else Refit();
+        Invalidate();
+    }
+
+    /// <summary>依焦點 ROI 與檢視尺寸計算原影像座標中的等比例顯示範圍。</summary>
+    private bool UpdateFocusViewport()
+    {
+        _focusViewport = null;
+        Bitmap? source = _reviewSource?.DisplayImage;
+        if (source is null || ClientSize.Width <= 0 || ClientSize.Height <= 0 ||
+            _focusRegion is not { } region || !TryClipRegion(region, source.Size, out RectangleF clipped)) return false;
+
+        double aspect = (double)ClientSize.Width / ClientSize.Height;
+        double width = Math.Min(source.Width, clipped.Width * 1.5);
+        double height = Math.Min(source.Height, clipped.Height * 1.5);
+        if (width / height > aspect) height = Math.Min(source.Height, width / aspect);
+        else width = Math.Min(source.Width, height * aspect);
+        double centerX = clipped.Left + clipped.Width / 2d;
+        double centerY = clipped.Top + clipped.Height / 2d;
+        double left = Math.Clamp(centerX - width / 2d, 0, source.Width - width);
+        double top = Math.Clamp(centerY - height / 2d, 0, source.Height - height);
+        _focusViewport = new RectangleF((float)left, (float)top, (float)width, (float)height);
+        return true;
+    }
+
+    /// <summary>驗證 ROI 尺寸並裁限至來源影像邊界。</summary>
+    private static bool TryClipRegion(Roi region, Size imageSize, out RectangleF clipped)
+    {
+        clipped = default;
+        if (region.Width <= 0 || region.Height <= 0 || imageSize.Width <= 0 || imageSize.Height <= 0) return false;
+        double left = Math.Max(0, (double)region.X), top = Math.Max(0, (double)region.Y);
+        double right = Math.Min(imageSize.Width, (double)region.X + region.Width);
+        double bottom = Math.Min(imageSize.Height, (double)region.Y + region.Height);
+        if (right <= left || bottom <= top) return false;
+        clipped = new RectangleF((float)left, (float)top, (float)(right - left), (float)(bottom - top));
+        return true;
     }
 
     public void FitImage()
@@ -205,6 +321,16 @@ internal sealed class ImageCanvas : Control
 
     private void Refit()
     {
+        if (_reviewSource is not null)
+        {
+            if (!UpdateFocusViewport()) return;
+            RectangleF view = _focusViewport!.Value;
+            _scale = Math.Min((float)ClientSize.Width / view.Width,
+                (float)ClientSize.Height / view.Height);
+            _offset = new PointF((ClientSize.Width - view.Width * _scale) / 2 - view.X * _scale,
+                (ClientSize.Height - view.Height * _scale) / 2 - view.Y * _scale);
+            return;
+        }
         if (_image is null || ClientSize.Width <= 0 || ClientSize.Height <= 0) return;
         _scale = Math.Min((float)ClientSize.Width / _image.Width,
             (float)ClientSize.Height / _image.Height);
@@ -216,9 +342,11 @@ internal sealed class ImageCanvas : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        if (_image is null)
+        Bitmap? image = _reviewSource is null ? DisplayImage : _focusRegion is not null ? _reviewSource.DisplayImage : null;
+        if (image is null || (_reviewSource is not null && _focusViewport is null))
         {
-            TextRenderer.DrawText(e.Graphics, "載入影像後開始操作", Font, ClientRectangle,
+            string hint = _reviewSource is null ? "載入影像後開始操作" : "選取檢測位置後顯示局部影像";
+            TextRenderer.DrawText(e.Graphics, hint, Font, ClientRectangle,
                 ForeColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             return;
         }
@@ -226,8 +354,14 @@ internal sealed class ImageCanvas : Control
         e.Graphics.InterpolationMode = _scale >= 1
             ? InterpolationMode.NearestNeighbor : InterpolationMode.HighQualityBilinear;
         e.Graphics.PixelOffsetMode = PixelOffsetMode.Half;
-        e.Graphics.DrawImage(_overlay ?? _image, new RectangleF(_offset.X, _offset.Y,
-            _image.Width * _scale, _image.Height * _scale));
+        if (_reviewSource is not null && _focusViewport is RectangleF focus)
+        {
+            var destination = new RectangleF(_offset.X + focus.X * _scale,
+                _offset.Y + focus.Y * _scale, focus.Width * _scale, focus.Height * _scale);
+            e.Graphics.DrawImage(image, destination, focus, GraphicsUnit.Pixel);
+        }
+        else e.Graphics.DrawImage(image, new RectangleF(_offset.X, _offset.Y,
+            image.Width * _scale, image.Height * _scale));
         e.Graphics.PixelOffsetMode = PixelOffsetMode.Default;
         for (int i = 0; i < _regions.Length; i++)
             DrawRegion(e.Graphics, _dragRegion is { } drag && i == _drawRegionIndex ? drag : _regions[i],
@@ -235,8 +369,22 @@ internal sealed class ImageCanvas : Control
         if (_dragRegion is { } pending && _drawRegionIndex == _regions.Length)
             DrawRegion(e.Graphics, pending, true);
         DrawRoiShapes(e.Graphics);
+        if (_reviewSource is not null && _reviewSource._focusMarker is { } sourceMarker)
+            DrawFocusMarker(e.Graphics, sourceMarker, _reviewSource._focusMarkerRejected);
+        else if (_reviewSource is null && _focusMarker is { } marker)
+            DrawFocusMarker(e.Graphics, marker, _focusMarkerRejected);
         if (_cursor is Point cursor && _panStart is null && _roiStart is null && TryProbe(cursor, out var probe))
             DrawProbe(e.Graphics, cursor, probe!);
+    }
+
+    /// <summary>依共用來源座標繪製判定位置標記。</summary>
+    private void DrawFocusMarker(Graphics graphics, Roi region, bool rejected)
+    {
+        if (!TryClipRegion(region, DisplaySize, out RectangleF clipped)) return;
+        Color color = rejected ? Color.FromArgb(255, 116, 110) : Color.FromArgb(102, 225, 204);
+        using var pen = new Pen(color, 2);
+        graphics.DrawRectangle(pen, _offset.X + clipped.X * _scale,
+            _offset.Y + clipped.Y * _scale, clipped.Width * _scale, clipped.Height * _scale);
     }
 
     /// <summary>依影像縮放與位移繪製 ROI，並以較亮線條標示目前選取項目。</summary>
@@ -252,11 +400,12 @@ internal sealed class ImageCanvas : Control
 
     private void DrawRoiShapes(Graphics graphics)
     {
-        if (_image is null || _roiShapes.Length == 0) return;
+        Size imageSize = DisplaySize;
+        if (imageSize.IsEmpty || _roiShapes.Length == 0) return;
         var state = graphics.Save();
         try
         {
-            graphics.SetClip(new RectangleF(_offset.X, _offset.Y, _image.Width * _scale, _image.Height * _scale),
+            graphics.SetClip(new RectangleF(_offset.X, _offset.Y, imageSize.Width * _scale, imageSize.Height * _scale),
                 CombineMode.Intersect);
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             PointF Screen(double x, double y) => new(_offset.X + (float)(x + .5) * _scale,
@@ -573,7 +722,14 @@ internal sealed class ImageCanvas : Control
             _native?.Dispose(); _native = null;
             _calibration = null;
             PixelChanged = null;
+            if (_reviewSource is not null) _reviewSource.DisplayChanged -= ReviewSourceChanged;
+            _reviewSource = null;
         }
         base.Dispose(disposing);
+        if (disposing)
+        {
+            DisplayChanged?.Invoke();
+            DisplayChanged = null;
+        }
     }
 }
