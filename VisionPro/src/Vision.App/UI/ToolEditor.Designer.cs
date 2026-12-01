@@ -218,6 +218,8 @@ partial class ToolEditor
     private FlowLayoutPanel _actions = null!;
     private Button _ok = null!;
     private Button _cancel = null!;
+    /// <summary>以舊版 AOI 的藍灰題頭辨識量測參數設定視窗。</summary>
+    private Label _parameterHeader = null!;
 
     /// <summary>建立工具參數、ROI 清單及操作按鈕的固定 WinForms 控制項。</summary>
     private void InitializeComponent()
@@ -495,9 +497,15 @@ partial class ToolEditor
         _actions.SuspendLayout();
         _ok = new Button();
         _cancel = new Button();
+        _parameterHeader = new Label();
         _name.Dock = DockStyle.Fill;
+        _name.BackColor = Color.FromArgb(255, 255, 192);
+        _name.ForeColor = Color.Maroon;
         _name.Name = "_name";
         _kind.Dock = DockStyle.Fill;
+        _kind.BackColor = Color.FromArgb(255, 255, 192);
+        _kind.ForeColor = Color.Maroon;
+        _kind.FlatStyle = FlatStyle.Flat;
         _kind.DropDownStyle = ComboBoxStyle.DropDownList;
         _kind.FormattingEnabled = true;
         _kind.Name = "_kind";
@@ -696,7 +704,7 @@ partial class ToolEditor
         _maximumPx.ThousandsSeparator = true;
         _maximumPx.Name = "_maximumPx";
         _table.Dock = DockStyle.Fill;
-        _table.Padding = new Padding(16);
+        _table.Padding = new Padding(10, 2, 10, 4);
         _table.ColumnCount = 2;
         _table.AutoScroll = true;
         _table.RowCount = 103;
@@ -1735,11 +1743,15 @@ partial class ToolEditor
         _table.Controls.Add(_registrationAcceptLabel, 0, 102);
         _table.Controls.Add(_registrationAccept, 1, 102);
         _regionsLabel.Dock = DockStyle.Fill;
+        _regionsLabel.BackColor = Color.LightSteelBlue;
+        _regionsLabel.ForeColor = Color.Navy;
+        _regionsLabel.BorderStyle = BorderStyle.Fixed3D;
         _regionsLabel.TextAlign = ContentAlignment.MiddleLeft;
         _regionsLabel.Name = "_regionsLabel";
         resources.ApplyResources(_regionsLabel, "_regionsLabel");
         _regionList.Dock = DockStyle.Fill;
         _regionList.IntegralHeight = false;
+        _regionList.BorderStyle = BorderStyle.Fixed3D;
         _regionList.Name = "_regionList";
         _regionList.TabIndex = 36;
         _addRegionButton.AutoSize = true;
@@ -1766,6 +1778,7 @@ partial class ToolEditor
         _regionActions.FlowDirection = FlowDirection.LeftToRight;
         _regionActions.WrapContents = false;
         _regionActions.AutoScroll = false;
+        _regionActions.BackColor = Color.LightSteelBlue;
         _regionActions.Name = "_regionActions";
         _regionActions.TabIndex = 41;
         _regionActions.Controls.AddRange(new Control[] {
@@ -1779,11 +1792,16 @@ partial class ToolEditor
         _actions.Dock = DockStyle.Bottom;
         _actions.FlowDirection = FlowDirection.RightToLeft;
         _actions.Height = 52;
-        _actions.Padding = new Padding(8);
+        _actions.Padding = new Padding(8, 6, 8, 6);
+        _actions.BackColor = Color.LightSteelBlue;
+        _actions.BorderStyle = BorderStyle.Fixed3D;
         _actions.WrapContents = false;
         _actions.Name = "_actions";
         _ok.AutoSize = true;
         _ok.MinimumSize = new Size(90, 30);
+        _ok.BackColor = Color.LightCyan;
+        _ok.ForeColor = Color.Navy;
+        _ok.UseVisualStyleBackColor = false;
         _ok.Name = "_ok";
         resources.ApplyResources(_ok, "_ok");
         _cancel.AutoSize = true;
@@ -1793,6 +1811,16 @@ partial class ToolEditor
         resources.ApplyResources(_cancel, "_cancel");
         _actions.Controls.Add(_ok);
         _actions.Controls.Add(_cancel);
+        _parameterHeader.Dock = DockStyle.Top;
+        _parameterHeader.Height = 28;
+        _parameterHeader.BackColor = Color.LightSteelBlue;
+        _parameterHeader.ForeColor = Color.Navy;
+        _parameterHeader.BorderStyle = BorderStyle.Fixed3D;
+        _parameterHeader.Font = new Font("Microsoft JhengHei UI", 11F);
+        _parameterHeader.Padding = new Padding(8, 0, 0, 0);
+        _parameterHeader.TextAlign = ContentAlignment.MiddleLeft;
+        _parameterHeader.Name = "_parameterHeader";
+        resources.ApplyResources(_parameterHeader, "_parameterHeader");
         resources.ApplyResources(this, "$this");
         Font = new Font("Microsoft JhengHei UI", 10F);
         ClientSize = new Size(620, 720);
@@ -1800,7 +1828,9 @@ partial class ToolEditor
         StartPosition = FormStartPosition.CenterParent;
         MinimizeBox = false;
         MaximizeBox = false;
+        BackColor = SystemColors.Control;
         Controls.Add(_table);
+        Controls.Add(_parameterHeader);
         Controls.Add(_actions);
         AcceptButton = _ok;
         CancelButton = _cancel;

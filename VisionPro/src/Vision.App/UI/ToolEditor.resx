@@ -49,6 +49,7 @@
   <data name="_moveRegionUpButton.Text" xml:space="preserve"><value>上移</value></data>
   <data name="_moveRegionDownButton.Text" xml:space="preserve"><value>下移</value></data>
   <data name="_ok.Text" xml:space="preserve"><value>確定</value></data>
+  <data name="_parameterHeader.Text" xml:space="preserve"><value>AOI 量測參數</value></data>
   <data name="_cancel.Text" xml:space="preserve"><value>取消</value></data>
   <data name="$this.Text" xml:space="preserve"><value>檢測工具設定</value></data>
   <data name="_establishFixtureLabel.Text" xml:space="preserve"><value>建立 Fixture</value></data>

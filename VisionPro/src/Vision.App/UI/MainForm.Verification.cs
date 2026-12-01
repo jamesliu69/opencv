@@ -258,10 +258,14 @@ internal sealed partial class MainForm
                 {
                     var close = (Button)dialog.CancelButton!;
                     RequireCheck(settingsWorkArea.Contains(dialog.Bounds) && close.Visible && close.Enabled &&
-                        dialog.RectangleToScreen(dialog.ClientRectangle).Contains(close.RectangleToScreen(close.ClientRectangle)) &&
-                        form._toolActions.Controls.Cast<Control>().All(control => control.Visible &&
-                            form._toolActions.ClientRectangle.Contains(control.Bounds)),
-                        $"{size.Width}x{size.Height} 工程設定視窗、返回按鈕與全部工具操作完整可見");
+                        dialog.RectangleToScreen(dialog.ClientRectangle).Contains(close.RectangleToScreen(close.ClientRectangle)),
+                        $"{size.Width}x{size.Height} 工程設定視窗與返回按鈕完整可見");
+                    var clippedToolActions = form._toolActions.Controls.Cast<Control>().Where(control => !control.Visible ||
+                        !form._toolActions.ClientRectangle.Contains(control.Bounds)).ToArray();
+                    if (clippedToolActions.Length > 0)
+                        report.WriteLine($"工具列可用空間 {form._toolActions.ClientRectangle}；" +
+                            string.Join(", ", clippedToolActions.Select(control => $"{control.Name} {control.Bounds}")));
+                    RequireCheck(clippedToolActions.Length == 0, $"{size.Width}x{size.Height} 全部工具操作完整可見");
                     RequireCheck(form._engineImageLayout.RectangleToScreen(form._engineImageLayout.ClientRectangle).Right <=
                         form._toolLayout.PointToScreen(Point.Empty).X &&
                         form._engineImageLayout.ClientRectangle.Contains(form._engineViews.Bounds) &&
@@ -269,7 +273,22 @@ internal sealed partial class MainForm
                         form._engineImageBar.Controls.Cast<Control>().All(control => control.Visible &&
                             form._engineImageBar.ClientRectangle.Contains(control.Bounds)),
                         $"{size.Width}x{size.Height} 工程影像與工具列完整位於左側，流程工具在右");
+                    RequireCheck(form._engineeringSetupTabs.TabCount == 2 && form._enginePublished.Visible &&
+                        form._importRecipeButton.Visible && form._exportRecipeButton.Visible &&
+                        !form._acquisitionRequirementsButton.Visible && form._loadPreviewButton.Visible,
+                        $"{size.Width}x{size.Height} 配方頁同時提供版本、匯入匯出與試片入口");
                     Snapshot(dialog, $"{size.Width}x{size.Height}-engineering-settings");
+                    Rectangle imageArea = form._engineViews.RectangleToScreen(form._engineViews.ClientRectangle);
+                    form._engineeringSetupTabs.SelectedIndex = 1;
+                    Application.DoEvents();
+                    var acquisitionPage = form._engineeringSetupTabs.SelectedTab!;
+                    Rectangle acquisitionBounds = acquisitionPage.RectangleToScreen(acquisitionPage.ClientRectangle);
+                    RequireCheck(form._sourceFlow.Controls.Cast<Control>().Concat(form._transferFlow.Controls.Cast<Control>())
+                            .All(control => control.Visible && acquisitionBounds.Contains(control.RectangleToScreen(control.ClientRectangle))) &&
+                        !form._enginePublished.Visible && form._toolGrid.Visible && form._loadPreviewButton.Visible &&
+                        form._engineViews.RectangleToScreen(form._engineViews.ClientRectangle) == imageArea,
+                        $"{size.Width}x{size.Height} 取像與校正完整顯示，切換頁籤時影像及量測清單仍可操作");
+                    if (size.Width == 1366) Snapshot(dialog, "1366x768-aoi-acquisition-settings");
                     if (size.Width == 1920)
                     {
                         bool ownedBySettings = false;
@@ -282,6 +301,7 @@ internal sealed partial class MainForm
                         form._acquisitionRequirementsButton.PerformClick();
                         RequireCheck(ownedBySettings && dialog.Visible, "取像與光源子視窗關閉後回到工程設定");
                     }
+                    form._engineeringSetupTabs.SelectedIndex = 0;
                 });
                 DialogSizing.WorkingAreaOverride = null;
             }
@@ -358,6 +378,7 @@ internal sealed partial class MainForm
                 RequireCheck(form._engineResult.Text.Contains("單工具", StringComparison.Ordinal) &&
                     form._engineResult.Text.Contains("NG", StringComparison.Ordinal) && form._results.Count(new()).Total == 0,
                     "單工具預覽真實判定且不寫入量產歷史");
+                Snapshot(dialog, "aoi-settings-preview");
             });
             form._tabs.SelectedTab = form._productionPage;
             Application.DoEvents();
@@ -759,6 +780,7 @@ internal sealed partial class MainForm
                 graphics.FillRectangle(Brushes.SteelBlue, 100, 40, 45, 55);
             }
             form._engineImage.SetImage(engineImage);
+            form._engineViews.SelectedTab = form._sourcePage;
             form.WindowState = FormWindowState.Normal;
             form.Size = new Size(1366, 768);
             RunEngineeringDialog(dialog =>
