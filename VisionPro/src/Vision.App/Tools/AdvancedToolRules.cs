@@ -10,13 +10,25 @@ internal enum AdvancedMetric
     DefectCount, MaximumDefectDepth, RotatedMajor, RotatedMinor, RotatedAngle
 }
 
-internal sealed record AdvancedLimits(AdvancedMetric Metric, bool Dark, double Nominal, double Minimum, double Maximum);
+internal sealed record AdvancedLimits(AdvancedMetric Metric, bool Dark, double Nominal, double Minimum, double Maximum)
+{
+    /// <summary>只將面積不超過此值的連通元件納入量測；未設定時沿用既有最小面積篩選。</summary>
+    public int? CandidateMaximumArea { get; init; }
+}
 
 /// <summary>進階工具的量測名稱、單位及允收規格，由 Recipe 固定而非執行時猜測。</summary>
 internal static class AdvancedToolRules
 {
     internal static bool IsAdvanced(ToolKind kind) => kind is ToolKind.BlobAnalysis or ToolKind.LineFit or
         ToolKind.CircleFit or ToolKind.EllipseFit or ToolKind.ColorDifference || CompositeToolRules.IsComposite(kind);
+
+    /// <summary>可共用二值候選篩選、自動 ROI 與階段影像的量測工具。</summary>
+    internal static bool SupportsSegmentation(ToolKind kind) => kind is ToolKind.BlobAnalysis or ToolKind.LineFit or
+        ToolKind.CircleFit or ToolKind.EllipseFit;
+
+    /// <summary>單一矩形檢區可顯示與量測一致的分割階段影像。</summary>
+    internal static bool SupportsSegmentationPreview(InspectionTool tool) =>
+        SupportsSegmentation(tool.Kind) && tool.Regions is null && tool.Shapes is null;
 
     internal static bool IsContourDetail(AdvancedMetric metric) => metric is
         AdvancedMetric.ContourCount or AdvancedMetric.HierarchyDepth or AdvancedMetric.HullVertices or
@@ -91,14 +103,20 @@ internal static class AdvancedToolRules
         _ => throw new ArgumentOutOfRangeException(nameof(metric))
     };
 
+    /// <summary>驗證進階量測的允收範圍及可選候選元件面積上限。</summary>
     internal static void Validate(InspectionTool tool)
     {
+        if (tool.AutomaticRoi && !SupportsSegmentationPreview(tool))
+            throw new ArgumentException($"工具「{tool.Name}」的自動 ROI 僅支援全圖或單一矩形檢區的候選量測。");
         if (!IsAdvanced(tool.Kind))
         {
             if (tool.Advanced is not null) throw new ArgumentException("進階允收設定與工具類型不符。");
             return;
         }
         var value = tool.Advanced;
+        if (value?.CandidateMaximumArea is { } maximumArea &&
+            (!SupportsSegmentation(tool.Kind) || maximumArea < tool.MinArea || maximumArea > 40_000_000))
+            throw new ArgumentException($"工具「{tool.Name}」的候選面積上限無效。");
         if (value is null || !Available(tool.Kind).Contains(value.Metric) ||
             !double.IsFinite(value.Nominal) || !double.IsFinite(value.Minimum) || !double.IsFinite(value.Maximum) ||
             value.Minimum < -1_000_000_000 || value.Maximum > 1_000_000_000 ||

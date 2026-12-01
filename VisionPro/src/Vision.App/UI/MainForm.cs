@@ -125,7 +125,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _engineInputs.Add(_flowEditorButton);
         _engineInputs.Add(_subflowButton);
         _engineInputs.AddRange([_copyToolButton, _undoToolButton, _redoToolButton, _previewThroughButton, _previewSingleButton, _geometricRoiButton,
-            _copyRecipeButton, _compareRecipeButton, _autoSaveDraft]);
+            _copyRecipeButton, _compareRecipeButton, _autoSaveDraft, _toolPreviewStage]);
         _productionInputs.Add(_modbusButton);
         _productionInputs.Add(_serialPortButton);
         _productionInputs.Add(_opcUaButton);
@@ -889,22 +889,33 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private void _historyActualButton_Click(object? sender, EventArgs e) => Safe(() => { Require(SecurityPermission.View); _historyImage.ActualSize(); });
 
+    /// <summary>記錄目前是否以所在螢幕的完整邊界無框顯示。</summary>
     private bool _fullscreen;
+    /// <summary>退出全螢幕時還原的視窗狀態、框線、位置與最小尺寸。</summary>
     private FormWindowState _previousWindowState;
+    /// <summary>退出全螢幕時還原的框線樣式。</summary>
     private FormBorderStyle _previousBorderStyle;
+    /// <summary>退出全螢幕時還原的一般視窗位置與尺寸。</summary>
     private Rectangle _previousBounds;
+    /// <summary>退出全螢幕時還原的一般視窗最小尺寸。</summary>
+    private Size _previousMinimumSize;
+    /// <summary>記錄一般視窗最小尺寸所使用的 DPI，供跨螢幕還原時換算。</summary>
+    private int _previousDpi;
 
+    /// <summary>切換無框全螢幕與原本的視窗狀態。</summary>
     private void Fullscreen_Click(object? sender, EventArgs e) => SetFullscreen(!_fullscreen);
 
     /// <summary>工程操作的確認和子視窗隨設定視窗置頂，其他入口仍以主視窗為父視窗。</summary>
     private Form EngineeringDialogOwner => _engineeringDialog.Visible ? _engineeringDialog : this;
 
-    /// <summary>在工作台上開啟獨立工程設定，保留原本的草稿和工作台頁籤。</summary>
+    /// <summary>在工作台所在螢幕的完整工作區開啟工程設定，保留草稿和工作台頁籤。</summary>
     private void EngineeringSettings_Click(object? sender, EventArgs e) => Safe(() =>
     {
         Require(SecurityPermission.EditRecipes);
         if (_job is not null) return;
-        DialogSizing.Fit(_engineeringDialog, DialogSizing.WorkingAreaOverride ?? Screen.FromControl(this).WorkingArea);
+        var workArea = DialogSizing.WorkingAreaOverride ?? Screen.FromControl(this).WorkingArea;
+        DialogSizing.Fit(_engineeringDialog, workArea);
+        _engineeringDialog.Bounds = workArea;
         _engineeringDialog.ShowDialog(this);
     });
 
@@ -917,6 +928,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         SetFooter("請先等待預覽完成或取消預覽，再返回工作台。");
     }
 
+    /// <summary>以 F11 切換全螢幕，或以 Esc 還原視窗。</summary>
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         if (keyData == Keys.F11 || (keyData == Keys.Escape && _fullscreen))
@@ -927,6 +939,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
+    /// <summary>保留還原狀態，並讓無框視窗完整覆蓋目前螢幕。</summary>
     private void SetFullscreen(bool enabled)
     {
         if (_fullscreen == enabled) return;
@@ -936,19 +949,46 @@ internal sealed partial class MainForm : Form, IMessageFilter
             _previousWindowState = WindowState;
             _previousBorderStyle = FormBorderStyle;
             _previousBounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            _previousMinimumSize = MinimumSize;
+            _previousDpi = DeviceDpi;
             WindowState = FormWindowState.Normal;
             FormBorderStyle = FormBorderStyle.None;
+            MinimumSize = Size.Empty;
             Bounds = screen.Bounds;
         }
         else
         {
+            _fullscreen = false;
             WindowState = FormWindowState.Normal;
             FormBorderStyle = _previousBorderStyle;
             Bounds = _previousBounds;
+            MinimumSize = new Size((int)Math.Round((double)_previousMinimumSize.Width * DeviceDpi / _previousDpi),
+                (int)Math.Round((double)_previousMinimumSize.Height * DeviceDpi / _previousDpi));
             WindowState = _previousWindowState;
         }
         _fullscreen = enabled;
         _fullscreenButton.Text = enabled ? "離開全螢幕 (Esc)" : "全螢幕 (F11)";
+    }
+
+    /// <summary>第一次顯示前依 Windows 選定的螢幕進入無框全螢幕。</summary>
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        SetFullscreen(true);
+    }
+
+    /// <summary>跨螢幕移動時，讓無框工作台重新覆蓋目的螢幕。</summary>
+    protected override void OnLocationChanged(EventArgs e)
+    {
+        base.OnLocationChanged(e);
+        if (_fullscreen) Bounds = Screen.FromControl(this).Bounds;
+    }
+
+    /// <summary>套用目的螢幕 DPI 後重新對齊實際螢幕邊界。</summary>
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        if (_fullscreen) Bounds = Screen.FromControl(this).Bounds;
     }
 
     private void Safe(Action action)
@@ -1409,10 +1449,11 @@ internal sealed partial class MainForm : Form, IMessageFilter
         SetFooter("草稿已儲存");
     }
 
+    /// <summary>工程設定可編輯且閒置十秒後自動保存有效草稿；模態子視窗停用父窗期間暫緩。</summary>
     private void TryAutoSaveDraft()
     {
         if (!_autoSaveDraft.Checked || !_dirty || !_autoSavePending || _job is not null ||
-            _session is null || Form.ActiveForm != _engineeringDialog ||
+            _session is null || !_engineeringDialog.Visible || !_engineeringDialog.CanFocus ||
             !_license.Allows(LicenseFeature.EditRecipes) ||
             !_security.IsAuthorized(_session, SecurityPermission.EditRecipes, false) ||
             Stopwatch.GetElapsedTime(_draftEditTimestamp) < TimeSpan.FromSeconds(10)) return;
@@ -1590,6 +1631,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private void ShowSelectedRegion()
     {
         var index = SelectedToolIndex();
+        RefreshToolPreviewChoices(index >= 0 && index < _tools.Count ? _tools[index] : null);
         _engineImage.SetRoiShapes(index >= 0 && index < _tools.Count ? _tools[index].Shapes : null);
         if (index >= 0 && index < _tools.Count)
         {
@@ -2050,6 +2092,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         ShowSelectedRegion();
     }
 
+    /// <summary>以選取工具、上游依賴及目前選取的影像階段執行工程預覽。</summary>
     private Task PreviewSelectedAsync(bool single)
     {
         Require(SecurityPermission.EditRecipes);
@@ -2068,27 +2111,33 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 : recipe with { Tools = FlowRules.PreviewThrough(recipe, selected.Id) };
         }
         else recipe = recipe with { Tools = single ? [selected] : _tools.Take(index + 1).ToArray() };
-        return PreviewAsync(recipe, selected.Id, single ? $"單工具 {selected.Name}" : $"逐步至 {selected.Name}");
+        var choice = _toolPreviewStage.SelectedItem as ToolPreviewChoice;
+        return PreviewAsync(recipe, selected.Id, single ? $"單工具 {selected.Name}" : $"逐步至 {selected.Name}", choice);
     }
 
-    private async Task PreviewAsync(Recipe? selectedRecipe = null, Guid? selectedTool = null, string mode = "完整流程")
+    /// <summary>執行唯讀工程預覽並顯示影像及對應的完整量測判定。</summary>
+    private async Task PreviewAsync(Recipe? selectedRecipe = null, Guid? selectedTool = null, string mode = "完整流程",
+        ToolPreviewChoice? choice = null)
     {
         Require(SecurityPermission.EditRecipes);
         _license.Require(LicenseFeature.Inspect);
         if (_previewSource is null) throw new InvalidOperationException("請先載入測試影像。");
         var draft = Bind(RecipeRepository.CreatePreview(selectedRecipe ?? Snapshot(), _golden));
         BeginJob();
-        _engineResult.Text = $"{mode}預覽中（不儲存草稿、不寫入生產歷史）…";
+        string label = choice?.Stage is not null ? $"{mode} · {choice.Name}" : mode;
+        _engineResult.Text = $"{label}預覽中（不儲存草稿、不寫入生產歷史）…";
         _previewImage.SetImage(null);
         try
         {
             using var output = await _runtime.InspectAsync(draft, _previewSource, "PREVIEW", "", TimeSpan.FromSeconds(30),
-                _job!.Token, persist: false, render: true, renderToolId: selectedTool);
+                _job!.Token, persist: false, render: true, renderToolId: selectedTool, toolStage: choice?.Stage);
             Require(SecurityPermission.EditRecipes);
             ShowOutputImage(_previewImage, output, draft);
             _engineViews.SelectedIndex = 1;
-            _engineResult.Text = $"{mode} · 離線工程預覽，不代表量產結果\r\n" + FormatRecord(output.Record);
-            SetFooter($"{mode}預覽完成：{output.Record.Status}");
+            _engineResult.Text = $"{label} · 離線工程預覽，不代表量產結果\r\n" +
+                (choice?.Stage is not null && output.Overlay is null ? "本次執行未產生選取階段的影像。\r\n" : "") +
+                FormatRecord(output.Record);
+            SetFooter($"{label}預覽完成：{output.Record.Status}");
         }
         catch (OperationCanceledException) when (_job!.IsCancellationRequested)
         {
@@ -2148,7 +2197,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         if (_session is not null) RefreshHistory();
     }
 
-    /// <summary>逐件保存檢測結果，雙視窗保留最近完成工件，批次進度另列。</summary>
+    /// <summary>先保存開批計畫，再逐件檢測並依已提交結果結批，雙視窗保留最近完成工件。</summary>
     private async Task RunProductionAsync(PublishedRecipe recipe, IImageSource source, string[] files,
         string serialPrefix, string lot, TimeSpan timeout)
     {
@@ -2169,6 +2218,9 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _productionStatus.Text = "等待結果";
         _batchInfo.Text = "準備檢測";
         string batchState = "批次完成";
+        var batches = new ProductionBatchRepository(_dataRoot, _results);
+        ProductionBatchRepository.Plan? batch = null;
+        var completion = ProductionBatchRepository.State.Completed;
         try
         {
             if (source is SimulatorCameraDevice camera)
@@ -2180,6 +2232,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 _progress.Maximum = files.Length;
             }
             if (files.Length == 0) throw new InvalidOperationException("沒有可檢測的影像。");
+            batch = batches.Begin(recipe, lot, actor, source.CameraId, files, serialPrefix);
+            _security.Audit(session, "production-batch-open", batch.Id.ToString("N"), "success");
             for (int i = 0; i < files.Length; i++)
             {
                 token.ThrowIfCancellationRequested();
@@ -2199,10 +2253,9 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 if (source is SimulatorCameraDevice) _license.Require(LicenseFeature.Camera);
                 _security.Require(_session, SecurityPermission.Inspect, touch: false);
                 _batchInfo.Text = $"執行 {i + 1}/{files.Length} · {Path.GetFileName(files[i])}";
-                var fileSerial = string.IsNullOrEmpty(serialPrefix) ? Path.GetFileNameWithoutExtension(files[i])
-                    : files.Length == 1 ? serialPrefix : $"{serialPrefix}-{i + 1:D6}";
-                using var output = await _runtime.InspectAsync(recipe, source, files[i], fileSerial, lot, timeout, token,
-                    persist: true, render: true, actor: actor);
+                var item = batch.Workpieces[i];
+                using var output = await _runtime.InspectAsync(recipe, source, files[i], item.Serial, lot, timeout, token,
+                    persist: true, render: true, actor: actor, requestId: item.RequestId);
                 done++;
                 _lastCycleMs = output.Record.ElapsedMs;
                 var status = output.Record.Status;
@@ -2212,6 +2265,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 if (!ReferenceEquals(_session, session))
                 {
                     batchState = "批次已停止";
+                    completion = ProductionBatchRepository.State.Stopped;
                     break;
                 }
                 ShowOutputImage(_productionImage, output, recipe);
@@ -2234,6 +2288,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 if (status is not (InspectionStatus.OK or InspectionStatus.NG))
                 {
                     batchState = "檢測異常";
+                    completion = ProductionBatchRepository.State.Faulted;
                     SetFooter($"檢測異常，批次已停止：{status}");
                     break;
                 }
@@ -2241,6 +2296,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             if (token.IsCancellationRequested)
             {
                 batchState = "批次已停止";
+                completion = ProductionBatchRepository.State.Stopped;
                 SetFooter($"批次已停止，完成 {done}/{files.Length}");
             }
             else if (done == files.Length && error == 0)
@@ -2251,11 +2307,13 @@ internal sealed partial class MainForm : Form, IMessageFilter
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             batchState = "批次已停止";
+            completion = ProductionBatchRepository.State.Stopped;
             SetFooter($"批次已停止，完成 {done}/{files.Length}");
         }
         catch (Exception ex)
         {
             batchState = "檢測異常";
+            completion = ProductionBatchRepository.State.Faulted;
             ClearProductionResult();
             _productionStatus.Text = "ERROR";
             _productionStatus.ForeColor = StatusColor(InspectionStatus.ERROR);
@@ -2275,6 +2333,20 @@ internal sealed partial class MainForm : Form, IMessageFilter
             _batchPause.Text = "暫停";
             if (_productionStatus.Text == "等待結果") _productionStatus.Text = "未檢測";
             _batchInfo.Text = $"{batchState} · {done}/{files.Length} · OK {ok} / NG {ng} / 錯誤 {error}";
+            if (batch is not null)
+            {
+                try
+                {
+                    var summary = await Task.Run(() => batches.Close(batch.Id, completion));
+                    _security.Audit(session, "production-batch-close", batch.Id.ToString("N"), completion.ToString());
+                    _batchInfo.Text = $"{batchState} · {summary.Display}";
+                }
+                catch (Exception closeError)
+                {
+                    _batchInfo.Text = $"批次 {batch.Id:N} 結批未完成，保留開批計畫。";
+                    ReportError(closeError);
+                }
+            }
             EndJob();
             Safe(UpdateSystemStatus);
             if (_session is not null && !_closeRequested)
@@ -2587,6 +2659,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             _historyImageTitle.Text = "全圖 · 離線重檢";
             _historyView.LoadFindings(replay.Output.Record, replay.Output.Overlay is not null);
             _historyDetails.Text = $"【離線重檢】{replay.Notice}\r\n原始 Request：{original.RequestId} / {original.Status}\r\n" +
+                "\r\n【逐工具與量測比對】\r\n" + replay.Comparison + "\r\n\r\n" +
                 FormatRecord(replay.Output.Record) + "\r\n\r\n【原始量產紀錄】\r\n" + FormatRecord(original);
             SetFooter($"離線重檢完成：{replay.Output.Record.Status}；未變更歷史紀錄。");
         }

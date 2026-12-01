@@ -5,7 +5,7 @@
 | Gate | 可接受條件 | 現況（2026-11-29，HEAD b48fa91e 與其後之本輪續作） |
 |---|---|---|
 | G1 建置 | Release C#/C++、ABI、依賴、鎖定版本、0 未處理建置錯誤 | **PASS**：build.ps1 0 warning/0 error、CTest 3/3、pin 全核對；self-contained publish PASS。本輪基線 `dist/build-20261129-160600-261-dca71fee`（CTest 3/3、29/0） |
-| G2 UI | 所有固定 Form Designer 開啟及固定控件可編輯、所有操作、1366×768/1920×1080 等、DPI/多螢幕/F11/Esc、保存截圖 | **部分 PASS**：本輪自動化 UI 183 PASS（11 個對話框於 1366×768 工作區完整顯示、截圖含控制項內容；`.build/evidence/ui-20261129-191724-721-e9babdf5`）；實際 VS Designer、多螢幕 DPI、全部人工操作 NOT_RUN |
+| G2 UI | 所有固定 Form Designer 開啟及固定控件可編輯。啟動依實際螢幕無框全螢幕，雙影像、工具、結果及操作列隨可用空間伸展。工程設定在父窗螢幕工作區展開。現場螢幕、多解析度、跨螢幕 DPI、F11/Esc 與操作流程驗收，保存螢幕邊界、DPI 及截圖 | 新版驗收待同版本報告。自動化逐一檢查本機可用螢幕，另測實際工作區 100%／90%／80% 尺寸。2026-11-29 歷史 UI 183 PASS（`.build/evidence/ui-20261129-191724-721-e9babdf5`）保留；現場螢幕、實際 VS Designer、跨螢幕 DPI 及全部人工操作 NOT_RUN |
 | G3 離線檢測 | 已知真值 OK/NG、錯誤/取消/逾時不假 OK、正確 ROI/配準、唯一 RequestId、結果/影像/Recipe 追溯 | **PASS（離線）**：本輪 self-test 37/0（`.build/evidence/test-20261129-191039-793-c75ff8ed`）；實機 BLOCKED |
 | G4 資料 | XML/CSV 邊界與損壞、鎖、磁碟、權限、中斷、Recovery、備份還原；無重複或無聲遺失 | **PASS（離線）**：本輪全資料根備份/新目錄還原、保留清理、稽核雜湊鏈與僅附加權限、儲存容量不足不回 OK 回歸 PASS；百萬筆已量測（功能 PASS、無預算）；Windows 強制重啟 NOT_RUN |
 | G5 通訊 | TCP/Modbus localhost 真實封包、ACK/去重、重啟/逾時、結果一對一及不重複檢測 | **PASS（localhost 模擬）**：含間歇失敗修正；實機 BLOCKED |

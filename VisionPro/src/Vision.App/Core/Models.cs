@@ -38,6 +38,12 @@ internal sealed record InspectionTool(Guid Id, string Name, ToolKind Kind, bool 
     public bool UseFixture { get; init; }
     public AdvancedLimits? Advanced { get; init; }
     public PreprocessingSettings? Preprocessing { get; init; }
+    /// <summary>量測前依序套用的局部工具影像設定，輸出只供此工具使用。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PreprocessingSettings[]? PreprocessingSteps { get; init; }
+    /// <summary>在搜尋區內以符合候選條件的物件外框建立量測 ROI。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AutomaticRoi { get; init; }
     public AiInspectionLimits? Ai { get; init; }
     public BarcodeLimits? Barcode { get; init; }
     public OcrInspectionLimits? Ocr { get; init; }
@@ -183,6 +189,9 @@ internal sealed record InspectionRecord(Guid RequestId, string Serial, string Lo
     Guid RecipeId, int RecipeVersion, string RecipeHash, string Source, string SourceHash,
     InspectionStatus Status, double ElapsedMs, string Detail, ToolResult[] Tools)
 {
+    /// <summary>識別實際保存疊圖的來源工具；舊紀錄缺值時由檢視端保留原有定位方式。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? OverlayToolId { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Actor { get; init; }
     public string? CameraId { get; init; }

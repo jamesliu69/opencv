@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace VisionPro;
 
 internal sealed record HistoryReviewPage(IReadOnlyList<InspectionRecord> Records, int Offset, int Limit, bool HasMore);
@@ -10,9 +12,12 @@ internal sealed record HistoryReviewDetails(InspectionRecord Record, PublishedRe
     internal bool CanReplay => ReplayBlockedReason is null;
 }
 
-/// <summary>Explicitly non-production output. The caller owns and must dispose Output.</summary>
+/// <summary>Explicitly non-production output. The caller owns and must dispose Output.
+/// 攜帶唯讀歷史重檢結果及逐工具比對文字，由呼叫端釋放影像。</summary>
 internal sealed record HistoryReplayResult(Guid OriginalRequestId, InspectionOutput Output) : IDisposable
 {
+    /// <summary>由服務重新載入原始紀錄後產生的工具與量測差異。</summary>
+    internal string Comparison { get; init; } = "";
     internal bool IsProduction => false;
     internal string Notice => "歷史離線重檢；未保存為量產紀錄、不計入品質統計、不發送 MES。";
     public void Dispose() => Output.Dispose();
@@ -110,6 +115,7 @@ internal sealed class HistoryReviewService
         return new(record, recipe, source, overlay, blocked);
     }
 
+    /// <summary>以歷史配方及驗證原圖進行唯讀重檢，並按 Tool ID 產生逐工具比較。</summary>
     internal async Task<HistoryReplayResult> ReplayAsync(Guid originalRequestId, TimeSpan timeout,
         CancellationToken token = default, bool render = true, string? actor = null)
     {
@@ -137,10 +143,52 @@ internal sealed class HistoryReviewService
                 (output.Record.Status is InspectionStatus.OK or InspectionStatus.NG &&
                  output.Record.SourceHash != original.SourceHash))
                 throw new InvalidDataException("歷史重檢回傳的工件或配方識別不符。");
-            return new HistoryReplayResult(originalRequestId, output);
+            return new HistoryReplayResult(originalRequestId, output)
+            { Comparison = Compare(original, output.Record) };
         }
         catch { output.Dispose(); throw; }
     }
+
+    /// <summary>按不可變 Tool ID、量測名稱及單位配對，重複識別只顯示歧義並保留原值。</summary>
+    internal static string Compare(InspectionRecord original, InspectionRecord replay)
+    {
+        var lines = new List<string> { $"工件判定　原始 {original.Status} → 重檢 {replay.Status}" };
+        foreach (Guid id in original.Tools.Concat(replay.Tools).Select(tool => tool.ToolId).Distinct())
+        {
+            var before = original.Tools.Where(tool => tool.ToolId == id).ToArray();
+            var after = replay.Tools.Where(tool => tool.ToolId == id).ToArray();
+            string name = before.FirstOrDefault()?.Name ?? after[0].Name;
+            lines.Add($"工具 {name} [{id:N}]");
+            if (before.Length != 1 || after.Length != 1)
+            {
+                lines.Add($"  Tool ID 無法唯一配對　原始 {before.Length} 筆／重檢 {after.Length} 筆");
+                continue;
+            }
+            lines.Add($"  判定　{before[0].Status} → {after[0].Status}　區域數　{before[0].Findings.Length} → {after[0].Findings.Length}");
+            var oldMeasurements = before[0].Measurements ?? [];
+            var newMeasurements = after[0].Measurements ?? [];
+            foreach (var key in oldMeasurements.Concat(newMeasurements).Select(value => (value.Name, value.Unit)).Distinct())
+            {
+                var oldValues = oldMeasurements.Where(value => value.Name == key.Name && value.Unit == key.Unit).ToArray();
+                var newValues = newMeasurements.Where(value => value.Name == key.Name && value.Unit == key.Unit).ToArray();
+                string status = oldValues.Length == 1 && newValues.Length == 1
+                    ? oldValues[0] == newValues[0] ? "一致" : "有異動"
+                    : "缺少或重複，無法唯一配對";
+                lines.Add($"  {key.Name} ({key.Unit})　{status}");
+                lines.Add("    原始　" + DescribeMeasurements(oldValues));
+                lines.Add("    重檢　" + DescribeMeasurements(newValues));
+            }
+        }
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    /// <summary>完整列出量測值、判定及當時保存的名目值與允收上下限。</summary>
+    private static string DescribeMeasurements(ImageMeasurement[] values) => values.Length == 0 ? "無紀錄" :
+        string.Join(" ／ ", values.Select(value => $"值 {Number(value.Value)}　判定 {value.Result?.ToString() ?? "未記錄"}" +
+            $"　名目 {Number(value.Nominal)}　下限 {Number(value.LowerLimit)}　上限 {Number(value.UpperLimit)}"));
+
+    /// <summary>以可往返的數值格式保留微小差異，未保存的規格顯示缺值。</summary>
+    private static string Number(double? value) => value?.ToString("R", CultureInfo.InvariantCulture) ?? "未記錄";
 
     // Current-time validation matches Runtime's unchanged semantics. Viewing the original
     // record and its historical settings remains possible after calibration expiry.

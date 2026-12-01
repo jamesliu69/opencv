@@ -76,8 +76,8 @@ internal sealed partial class MainForm
             ResetFindings();
             if (!overlay || _overview.DisplaySize.IsEmpty) return;
 
-            // 儲存紀錄的 Detail 末尾記下疊圖來源工具。名稱有歧義時保留手動定位。
-            var tools = record.Tools.Where(tool =>
+            // 舊紀錄的 Detail 末尾記下疊圖來源工具。名稱有歧義時保留手動定位。
+            var tools = record.Tools.Where(tool => record.OverlayToolId is { } id ? tool.ToolId == id :
                 record.Detail.EndsWith($" 疊圖：{tool.Name}。", StringComparison.Ordinal)).Take(2).ToArray();
             if (tools.Length != 1) return;
             var tool = tools[0];

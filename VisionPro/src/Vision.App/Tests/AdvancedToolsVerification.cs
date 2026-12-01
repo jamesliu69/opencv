@@ -7,6 +7,7 @@ namespace VisionPro;
 /// <summary>獨立驗證 ABI2 進階工具的 managed struct、SafeHandle 與原圖座標。</summary>
 internal static class AdvancedToolsVerification
 {
+    /// <summary>以已知像素真值驗證進階量測、候選階段預覽及無效輸入拒絕。</summary>
     internal static void Run()
     {
         const int width = 40, height = 30, stride = width * 2 + 4;
@@ -45,6 +46,57 @@ internal static class AdvancedToolsVerification
         ExpectInvalid(() => NativeAdvancedTools.MeasureShape(image, roi, 30000.5, false, 2,
             AdvancedShapeKind.Line));
         ExpectInvalid(() => NativeAdvancedTools.AnalyzeBlobs(image, new Roi(39, 0, 2, 2), 30000, false, 1));
+
+        using (var filtered = NativeAdvancedTools.SegmentCandidates(image, roi, 30000.5, false, 2, 20, out var automatic))
+        {
+            Require(filtered.Width == width && filtered.Height == height && filtered.BitDepth == 8 && filtered.Channels == 1 &&
+                automatic == new Roi(19, 19, 6, 5), "候選篩選影像或自動 ROI 不符。");
+            var qualified = NativeAdvancedTools.AnalyzeBlobs(filtered, automatic, 127, false, 2);
+            Require(qualified.Count == 1 && qualified.TotalAreaPx == 12 && qualified.X == 20 && qualified.Y == 20,
+                "候選篩選未沿用原圖座標或面積上下限。");
+        }
+        foreach (var stage in Enum.GetValues<SegmentationPreviewStage>())
+        {
+            using var preview = NativeAdvancedTools.PreviewSegmentation(image, roi, 30000.5, false, 2, stage, 20);
+            var foreground = NativeAdvancedTools.AnalyzeBlobs(preview, null, 127, false, 1);
+            Require(foreground.TotalAreaPx == (stage == SegmentationPreviewStage.BinaryMask ? 72 :
+                stage == SegmentationPreviewStage.FilteredMask ? 12 : 10), "候選階段預覽像素真值不符。");
+        }
+        ExpectInvalid(() => NativeAdvancedTools.PreviewSegmentation(image, roi, 30000.5, false, 2,
+            (SegmentationPreviewStage)99).Dispose());
+        var tool = new InspectionTool(Guid.NewGuid(), "候選面積", ToolKind.BlobAnalysis, true, roi,
+            30000, 2, 0, -1, -1, AlignmentMode.Fixed, Morphology.None, 3)
+        {
+            AutomaticRoi = true,
+            Advanced = new AdvancedLimits(AdvancedMetric.TotalArea, false, 12, 12, 12) { CandidateMaximumArea = 20 }
+        };
+        var measuredCandidates = ToolExecutor.Execute(image, null, tool, false);
+        Require(measuredCandidates.Passed && measuredCandidates.Overlay is null &&
+            measuredCandidates.Measurements!.Single(m => m.Name == "總面積").Value == 12,
+            "自動 ROI 與候選篩選未接到工具執行或非預覽仍產生疊圖。");
+        foreach (var stage in Enum.GetValues<SegmentationPreviewStage>())
+        {
+            var preview = ToolExecutor.Execute(image, null, tool, true, previewStage: stage);
+            using var overlay = preview.Overlay;
+            Require(preview.Passed && overlay is not null && overlay.Width == width && overlay.Height == height &&
+                overlay.GetPixel(20, 20).R == 255 && overlay.GetPixel(6, 8).R ==
+                (stage == SegmentationPreviewStage.BinaryMask ? 255 : 0), "執行階段預覽與同次量測不符。");
+        }
+        ExpectInvalid(() => ToolExecutor.Execute(image, null, tool with { Regions = [roi, roi] }, true,
+            previewStage: SegmentationPreviewStage.BinaryMask));
+        ExpectInvalid(() => ToolExecutor.Execute(image, null, tool, false, previewStage: SegmentationPreviewStage.BinaryMask));
+        var ambiguousShape = tool with
+        {
+            Kind = ToolKind.LineFit,
+            Advanced = new AdvancedLimits(AdvancedMetric.Major, false, 5, 0, 100)
+        };
+        ExpectInvalid(() => ToolExecutor.Execute(image, null, ambiguousShape, false));
+        var failedPreview = ToolExecutor.Execute(image, null, ambiguousShape, true,
+            previewStage: SegmentationPreviewStage.FilteredContours);
+        using (failedPreview.Overlay)
+            Require(!failedPreview.Passed && failedPreview.StatusOverride == InspectionStatus.ERROR &&
+                failedPreview.Note.Contains("exactly one qualifying component", StringComparison.Ordinal) &&
+                failedPreview.Overlay is not null, "形狀量測 ERROR 未保留錯誤訊息與真實輪廓預覽。");
 
         var linePixels = new byte[40 * 20];
         for (int x = 6; x <= 30; x++) linePixels[9 * 40 + x] = 255;

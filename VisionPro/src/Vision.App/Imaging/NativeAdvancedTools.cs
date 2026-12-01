@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 namespace VisionPro;
 
 internal enum AdvancedShapeKind { Line = 0, Circle = 1, Ellipse = 2 }
+internal enum SegmentationPreviewStage { BinaryMask = 0, FilteredMask = 1, FilteredContours = 2 }
 
 /// <summary>前景像素數，以及最大物件的外框、中心及外輪廓特徵；無物件時各值為零。</summary>
 internal sealed record BlobAnalysis(int Count, int TotalAreaPx, int LargestAreaPx, int X, int Y,
@@ -23,6 +24,35 @@ internal sealed record ContourDetails(int ContourCount, int HierarchyDepth, bool
 
 internal static class NativeAdvancedTools
 {
+    /// <summary>輸出與實際量測共用分割條件的原圖尺寸 8-bit 遮罩或輪廓，呼叫端須釋放影像。</summary>
+    internal static VisionImage PreviewSegmentation(VisionImage image, Roi? roi, double threshold,
+        bool dark, int minimumArea, SegmentationPreviewStage stage, int maximumArea = int.MaxValue) =>
+        SegmentCandidates(image, roi, threshold, dark, minimumArea, maximumArea, out _, stage);
+
+    /// <summary>篩選候選元件並回傳帶一像素邊距的自動檢區；影像與座標皆維持原圖大小。</summary>
+    internal static VisionImage SegmentCandidates(VisionImage image, Roi? roi, double threshold,
+        bool dark, int minimumArea, int maximumArea, out Roi detectedRegion,
+        SegmentationPreviewStage stage = SegmentationPreviewStage.FilteredMask)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        _ = NativeInspector.AbiVersion;
+        var region = GetRegion(image, roi);
+        int status = AdvancedMethods.SegmentationPreview(image.Handle, in region, threshold,
+            dark ? 1 : 0, minimumArea, maximumArea, (int)stage, out var detected, out ImageHandle handle);
+        try
+        {
+            NativeMethods.Check(status);
+            if (handle.IsInvalid) throw new InvalidDataException("原生分割預覽回傳無效影像。");
+            detectedRegion = new Roi(detected.X, detected.Y, detected.Width, detected.Height);
+            return new VisionImage(handle);
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
+        }
+    }
+
     public static BlobAnalysis AnalyzeBlobs(VisionImage image, Roi? roi, double threshold, bool dark, int minimumArea)
     {
         ArgumentNullException.ThrowIfNull(image);
@@ -107,6 +137,11 @@ internal static class AdvancedMethods
     {
         public double MeanDeltaE, MaximumDeltaE;
     }
+
+    /// <summary>由原生候選分割取得可釋放影像及原圖座標的自動檢區。</summary>
+    [DllImport(Library, EntryPoint = "vp_segmentation_preview", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern int SegmentationPreview(ImageHandle image, in NativeMethods.Rect roi, double threshold,
+        int dark, int minimumArea, int maximumArea, int stage, out NativeMethods.Rect detectedRegion, out ImageHandle output);
 
     [DllImport(Library, EntryPoint = "vp_analyze_blobs", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     internal static extern int Analyze(ImageHandle image, in NativeMethods.Rect roi, double threshold,

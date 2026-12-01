@@ -34,13 +34,17 @@ internal static class FlowExecutor
         internal VisionImage? Display { get; set; }
         internal bool Processed { get; set; }
         internal string OverlayName { get; set; } = "";
+        /// <summary>與目前選中的疊圖及顯示影像同時更新的來源工具識別。</summary>
+        internal Guid? OverlayToolId { get; set; }
         public void Dispose() { Overlay?.Dispose(); Display?.Dispose(); }
     }
 
+    /// <summary>依 DAG 依賴平行執行隔離影像階段，將選中疊圖及其來源工具識別一起回傳。</summary>
     internal static async Task<Output> RunAsync(Recipe recipe, VisionImage candidate, VisionImage? reference,
         List<ToolResult> rows, bool render, Guid? renderToolId, AiModelRepository? models,
         OcrDataRepository? ocr, string serial, string lot, CancellationToken deadlineToken,
-        Action checkBoundary, Action<ToolResult> report, CalibrationVersion? calibration = null)
+        Action checkBoundary, Action<ToolResult> report, CalibrationVersion? calibration = null,
+        ToolStagePreview? toolStage = null)
     {
         FlowRules.Validate(recipe, false);
         int parallelism = recipe.FlowParallelism!.Value;
@@ -52,7 +56,9 @@ internal static class FlowExecutor
         int stageCount = recipe.Tools.Count(t => t.Enabled && t.Kind == ToolKind.Preprocess);
         long pairBytes = PairBytes(candidate, reference);
         long displayBytes = (long)candidate.Width * candidate.Height * 4;
-        if (checked(pairBytes * stageCount + (pairBytes + displayBytes) * parallelism) > MaximumStageBytes)
+        int workingPairs = recipe.Tools.Any(t => t.Enabled && t.PreprocessingSteps is not null) ? 3 : 1;
+        long previewBytes = toolStage?.PreprocessingIndex is not null ? pairBytes : 0;
+        if (checked(pairBytes * stageCount + (pairBytes * workingPairs + displayBytes) * parallelism + previewBytes) > MaximumStageBytes)
             throw new InvalidDataException("DAG 影像階段預估保留空間超過 512 MiB；請減少前處理階段或平行數。");
 
         var completed = new Dictionary<Guid, NodeOutput>();
@@ -117,6 +123,7 @@ internal static class FlowExecutor
                             output.Display = result.Display;
                             output.Processed = result.Processed;
                             output.OverlayName = wave[i].Name;
+                            output.OverlayToolId = wave[i].Id;
                             result.Overlay = null;
                             result.Display = null;
                             overlayNg = failed;
@@ -138,7 +145,7 @@ internal static class FlowExecutor
             {
                 Status = ng ? InspectionStatus.NG : judged ? InspectionStatus.OK : InspectionStatus.NOT_INSPECTED,
                 Overlay = output.Overlay, Display = output.Display, Processed = output.Processed,
-                OverlayName = output.OverlayName
+                OverlayName = output.OverlayName, OverlayToolId = output.OverlayToolId
             };
             transfer = true;
             return finished;
@@ -183,26 +190,32 @@ internal static class FlowExecutor
                     effective = Runtime.TranslateFixture(tool, offset, source.Width, source.Height);
                 }
                 bool renderStep = render && (!renderToolId.HasValue || renderToolId == tool.Id);
-                bool processed = input is not null || tool.Kind == ToolKind.Preprocess;
+                var requestedStage = renderStep ? toolStage : null;
+                bool processed = input is not null || tool.Kind == ToolKind.Preprocess || tool.PreprocessingSteps is not null;
+                using var pipeline = new InspectionImagePipeline(source, sourceReference);
+                using var stepImage = pipeline.ApplySequence(effective.PreprocessingSteps,
+                    requestedStage?.PreprocessingIndex, checkBoundary);
                 if (tool.Kind == ToolKind.Preprocess)
                 {
-                    using var pipeline = new InspectionImagePipeline(source, sourceReference);
                     pipeline.Apply(tool.Preprocessing!, effective.Region, tool.Region);
                     stage = NativePixelAccess.Retain(pipeline.Candidate);
                     stageReference = pipeline.Reference is { } r ? NativePixelAccess.Retain(r) : null;
                     native = new NativeToolResult(true, "DAG 前處理完成（不單獨判定工件）。", [],
                         renderStep ? NativeInspector.Preview(stage) : null);
                 }
-                else native = ToolExecutor.Execute(source, sourceReference, effective, renderStep,
-                    models, deadlineToken, recipe.PlanarCalibration, ocr, serial, lot, calibration: calibration);
+                else native = ToolExecutor.Execute(pipeline.Candidate, pipeline.Reference, effective, renderStep && stepImage is null,
+                    models, deadlineToken, recipe.PlanarCalibration, ocr, serial, lot, calibration: calibration,
+                    previewStage: requestedStage?.Segmentation);
+                if (stepImage is not null)
+                    native = native with { Overlay = NativeInspector.Preview(stepImage) };
                 if (native.FixtureOffset.HasValue &&
                     (!native.Passed || tool.Template?.EstablishFixture != true ||
                      tool.Template.Pattern is { IsTranslationOnly: false }))
                     throw new InvalidDataException("DAG Fixture 必須為有效整像素平移。");
                 checkBoundary();
-                if (native.Overlay is not null && !(tool.Kind == ToolKind.GoldenDifference &&
-                    tool.Alignment == AlignmentMode.Translation))
-                    display = NativePixelAccess.Retain(stage ?? source);
+                if (native.Overlay is not null && requestedStage?.Segmentation is null &&
+                    (stepImage is not null || tool.Kind != ToolKind.GoldenDifference || tool.Alignment != AlignmentMode.Translation))
+                    display = NativePixelAccess.Retain(stepImage ?? pipeline.Candidate);
                 var result = new NodeOutput
                 {
                     Result = new ToolResult(tool.Id, tool.Name, native.StatusOverride ??

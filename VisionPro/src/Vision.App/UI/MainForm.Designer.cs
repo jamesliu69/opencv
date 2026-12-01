@@ -166,6 +166,7 @@ partial class MainForm
     private Button _redoToolButton = null!;
     private Button _previewThroughButton = null!;
     private Button _previewSingleButton = null!;
+    private ComboBox _toolPreviewStage = null!;
     private FlowLayoutPanel _engineImageBar = null!;
     private TabPage _sourcePage = null!;
     private TabPage _overlayPage = null!;
@@ -407,6 +408,7 @@ partial class MainForm
         _redoToolButton = new Button();
         _previewThroughButton = new Button();
         _previewSingleButton = new Button();
+        _toolPreviewStage = new ComboBox();
         _engineImageBar = new FlowLayoutPanel();
         _engineImageBar.SuspendLayout();
         _sourcePage = new TabPage();
@@ -1224,6 +1226,12 @@ partial class MainForm
         _previewSingleButton.Margin = new Padding(3);
         _previewSingleButton.Name = "_previewSingleButton";
         resources.ApplyResources(_previewSingleButton, "_previewSingleButton");
+        _toolPreviewStage.Name = "_toolPreviewStage";
+        _toolPreviewStage.DropDownStyle = ComboBoxStyle.DropDownList;
+        _toolPreviewStage.Width = 150;
+        _toolPreviewStage.DropDownWidth = 320;
+        _toolPreviewStage.Margin = new Padding(3, 5, 3, 3);
+        resources.ApplyResources(_toolPreviewStage, "_toolPreviewStage");
         _engineImageBar.Dock = DockStyle.Top;
         _engineImageBar.AutoSize = true;
         _engineImageBar.AutoSizeMode = AutoSizeMode.GrowAndShrink;
@@ -1232,7 +1240,7 @@ partial class MainForm
         _engineImageBar.BackColor = Color.LightSteelBlue;
         _engineImageBar.ForeColor = SystemColors.ControlText;
         _engineImageBar.Name = "_engineImageBar";
-        _engineImageBar.Controls.AddRange(new Control[] { _loadPreviewButton, _engineFitButton, _engineActualButton, _histogramButton, _imageGeometryButton, _previewButton, _previewThroughButton, _previewSingleButton, _previewStop, _engineImageHint });
+        _engineImageBar.Controls.AddRange(new Control[] { _loadPreviewButton, _engineFitButton, _engineActualButton, _histogramButton, _imageGeometryButton, _previewButton, _toolPreviewStage, _previewThroughButton, _previewSingleButton, _previewStop, _engineImageHint });
         _engineImageBar.SetFlowBreak(_imageGeometryButton, true);
         _sourcePage.Name = "_sourcePage";
         resources.ApplyResources(_sourcePage, "_sourcePage");
@@ -1259,7 +1267,7 @@ partial class MainForm
         _engineSplit.SplitterDistance = 692;
         _engineSplit.Panel1MinSize = 440;
         _engineSplit.Panel2MinSize = 420;
-        _engineSplit.FixedPanel = FixedPanel.Panel2;
+        _engineSplit.FixedPanel = FixedPanel.None;
         _engineSplit.SplitterWidth = 6;
         _engineSplit.BackColor = SystemColors.ControlDark;
         _engineSplit.BorderStyle = BorderStyle.Fixed3D;
@@ -1362,7 +1370,7 @@ partial class MainForm
         _engineeringDialog.AutoScaleMode = AutoScaleMode.Dpi;
         _engineeringDialog.Font = new Font("Microsoft JhengHei UI", 10F);
         _engineeringDialog.BackColor = SystemColors.Control;
-        _engineeringDialog.StartPosition = FormStartPosition.CenterParent;
+        _engineeringDialog.StartPosition = FormStartPosition.Manual;
         _engineeringDialog.ShowInTaskbar = false;
         _engineeringDialog.MinimizeBox = false;
         _engineeringDialog.MinimumSize = new Size(1024, 660);
@@ -1555,8 +1563,8 @@ partial class MainForm
         _productionLayout.BackColor = SystemColors.Control;
         _productionLayout.ForeColor = SystemColors.ControlText;
         _productionLayout.Name = "_productionLayout";
-        _productionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        _productionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 382F));
+        _productionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 72F));
+        _productionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 28F));
         _productionLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         _productionLayout.Controls.Add(_productionRecipeFlow, 0, 0);
         _productionLayout.SetColumnSpan(_productionRecipeFlow, 2);
@@ -1800,7 +1808,7 @@ partial class MainForm
         _historySplit.SplitterDistance = 736;
         _historySplit.Panel1MinSize = 560;
         _historySplit.Panel2MinSize = 430;
-        _historySplit.FixedPanel = FixedPanel.Panel2;
+        _historySplit.FixedPanel = FixedPanel.None;
         _historySplit.SplitterWidth = 6;
         _historySplit.Name = "_historySplit";
         _historySplit.Panel1.Controls.Add(_historyImageLayout);

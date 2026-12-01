@@ -37,6 +37,10 @@ VisionPro/
 
 **Recipe**：RecipeXml XML envelope 含配方 payload、工具參數、可選 Base64 GoldenSample、SHA-256；以 `recipe-schema.xsd` 驗證結構。保存草稿使用暫存、Flush、替換並留 .bak；發布單調版本、不可覆寫，匯出 .vrecipe 為 XML，匯入建立新 Recipe/Tool GUID。舊 JSON 格式不作正式相容路徑。
 
+工具內多步前處理、自動 ROI 或候選面積上限以配方 XML v3 保存，包含每步運算、參數、順序及基準圖是否同步處理。v1 單 ROI 與 v2 多 ROI 配方可沿原格式讀寫。
+
+批次計畫和摘要保存於 `ProductionBatches/<BatchId>/`，並納入全資料根備份。開批先寫 `Plan.xml`，固定批次識別、發布配方版本及雜湊、預定工件序號和 RequestId。結批從 `Results` 核對已提交的工件後寫入 `Closure.xml`，記錄完成、操作停止或故障及各狀態件數。只有 `Plan.xml` 代表尚未結批。
+
 **校正**：Calibration XML envelope 內含模型、每張樣本檔名/SHA-256/重投影誤差、建立及到期時間、版本；原圖不內嵌。不可變版本以雜湊驗證；payload `format` 維持 1，另含兩個選擇性元素：`<MetricScale>`（`MillimetersPerPixel`、`KnownLengthMillimeters`、`MeasuredLengthPixels`、選擇性 `Note`）與 `<FixtureFrame>`（`OriginXPixels`、`OriginYPixels`、選擇性 `Note`）。SHA-256 涵蓋這些元素。
 
 Recipe payload 在所有工具皆為單一 ROI 時維持 SchemaVersion 1（XML 位元組與 hash 不變）；任一工具含 2 個以上 ROI 時整份 payload 寫成 SchemaVersion 2，該工具以 `<Regions><Region/>…</Regions>`（依序 2–64 個）取代 `<Region>`，兩者不得並存；讀取器接受 1/2，v2 必須至少含一個多 ROI 工具，且不得默默只取第一個 ROI。payload 另以選擇性 `<Calibration id="N 格式 GUID" version="整數"/>` 參照校正版本；草稿可帶參照，發布時必須解析成功且版本於效期內，否則拒絕；載入已發布配方時同樣 fail-closed。綁定後 Runtime 對候選影像與 GoldenSample 皆先去畸變再執行全部工具（只允許同尺寸 8-bit）；過期、未生效、尺寸或位元深度不符時該次檢測為 ERROR，不回 OK。TemplateLocation 與 Caliper 的量測在 px 之外並陳 mm 與夾具座標（=(像素−原點)×尺度，Y 向下），OK/NG 門檻仍以 px 判定。持久化的 Source 為原始影格、Overlay 為去畸變後幾何，對齊顯示需以配方綁定的校正重建。mm 值只是尺度換算，不代表微米級實際量測精度。

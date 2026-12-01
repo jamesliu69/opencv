@@ -12,22 +12,55 @@ internal static class ToolExecutor
         _ => $"ABI2/{kind}/1"
     };
 
-    internal static string Version(InspectionTool tool) =>
-        tool.Kind == ToolKind.BlobAnalysis && tool.Advanced is { } a && AdvancedToolRules.IsContourDetail(a.Metric)
+    /// <summary>以既有工具版本加上已啟用的候選分割與工具內多步前處理版本供結果追溯。</summary>
+    internal static string Version(InspectionTool tool)
+    {
+        bool segmentation = tool.AutomaticRoi || tool.Advanced?.CandidateMaximumArea is not null;
+        bool preprocessing = tool.PreprocessingSteps is not null;
+        if (segmentation || preprocessing)
+        {
+            var original = tool with
+            {
+                AutomaticRoi = false, PreprocessingSteps = null,
+                Advanced = tool.Advanced is { } settings ? settings with { CandidateMaximumArea = null } : null
+            };
+            return Version(original) + (segmentation ? "/Segmentation1" : "") + (preprocessing ? "/Preprocessing1" : "");
+        }
+        return tool.Kind == ToolKind.BlobAnalysis && tool.Advanced is { } a && AdvancedToolRules.IsContourDetail(a.Metric)
             ? "ABI2/BlobAnalysis/ContourDetails1" :
         tool.Position is not null ? Version(tool with { Position = null }) + "/Position1" :
         tool.Shapes is not null ? $"ABI2/{tool.Kind}/Mask1" :
         tool.Kind == ToolKind.TemplateLocation && tool.Template?.Pattern is not null
             ? "ABI2/TemplateLocation/3" : Version(tool.Kind);
+    }
 
-    /// <summary>依序執行工具的各 ROI，彙總結果並可附加已發布校正的公制量測。</summary>
+    /// <summary>依序執行工具的各 ROI，彙總結果與校正量測；單一分割工具可選擇階段影像。</summary>
     internal static NativeToolResult Execute(VisionImage candidate, VisionImage? reference,
         InspectionTool tool, bool render, AiModelRepository? models = null, CancellationToken token = default,
         PlanarCalibrationVersion? planar = null, OcrDataRepository? ocr = null, string serial = "", string lot = "",
-        CalibrationVersion? calibration = null)
+        CalibrationVersion? calibration = null, SegmentationPreviewStage? previewStage = null)
     {
         ArgumentNullException.ThrowIfNull(candidate);
         ArgumentNullException.ThrowIfNull(tool);
+        if (tool.AutomaticRoi && !AdvancedToolRules.SupportsSegmentationPreview(tool))
+            throw new InvalidDataException("自動 ROI 僅支援單一矩形檢區的候選量測工具。");
+        if (previewStage is { } stage)
+        {
+            if (!render || !Enum.IsDefined(stage) || !AdvancedToolRules.SupportsSegmentationPreview(tool))
+                throw new InvalidDataException("分割階段預覽僅支援單一矩形檢區的候選量測工具。");
+            var settings = tool.Advanced ?? throw new InvalidDataException("缺少進階量測規格。");
+            token.ThrowIfCancellationRequested();
+            using var preview = NativeAdvancedTools.PreviewSegmentation(candidate, tool.Region, tool.Threshold,
+                settings.Dark, tool.MinArea, stage, settings.CandidateMaximumArea ?? int.MaxValue);
+            NativeToolResult result;
+            try { result = Execute(candidate, reference, tool, false, models, token, planar, ocr, serial, lot, calibration); }
+            catch (InvalidDataException error)
+            {
+                result = new NativeToolResult(false, error.Message, [], null) { StatusOverride = InspectionStatus.ERROR };
+            }
+            token.ThrowIfCancellationRequested();
+            return result with { Overlay = NativeInspector.Preview(preview) };
+        }
         if (tool.Shapes is { } shapes)
         {
             if (tool.Regions is not null)
@@ -455,9 +488,24 @@ internal static class ToolExecutor
             [], overlay) { Measurements = metrics.ToArray() };
     }
 
+    /// <summary>共用候選分割、可選自動檢區與面積篩選後執行量測，疊圖保留輸入影像。</summary>
     private static NativeToolResult Advanced(VisionImage candidate, VisionImage? reference, InspectionTool tool, bool render)
     {
         var settings = tool.Advanced ?? throw new InvalidDataException("缺少進階量測規格。");
+        var displayCandidate = candidate;
+        var detectedRegion = tool.Region ?? new Roi(0, 0, candidate.Width, candidate.Height);
+        using var segmented = tool.AutomaticRoi || settings.CandidateMaximumArea is not null
+            ? NativeAdvancedTools.SegmentCandidates(candidate, tool.Region, tool.Threshold, settings.Dark,
+                tool.MinArea, settings.CandidateMaximumArea ?? int.MaxValue, out detectedRegion)
+            : null;
+        if (segmented is not null)
+        {
+            if (!AdvancedToolRules.SupportsSegmentation(tool.Kind))
+                throw new InvalidDataException("此工具不支援候選元件面積篩選。");
+            candidate = segmented;
+            tool = tool with { Threshold = 127, Region = tool.AutomaticRoi ? detectedRegion : tool.Region };
+            settings = settings with { Dark = false };
+        }
         var metrics = new List<ImageMeasurement>();
         var findings = new List<Finding>();
         RectangleF? bounds = null;
@@ -527,7 +575,7 @@ internal static class ToolExecutor
             Bitmap? shapeOverlay = null;
             if (render)
             {
-                shapeOverlay = NativeInspector.Preview(candidate);
+                shapeOverlay = NativeInspector.Preview(displayCandidate);
                 try
                 {
                     using var graphics = Graphics.FromImage(shapeOverlay);
@@ -551,7 +599,7 @@ internal static class ToolExecutor
         Bitmap? overlay = null;
         if (render)
         {
-            overlay = NativeInspector.Preview(candidate);
+            overlay = NativeInspector.Preview(displayCandidate);
             try
             {
                 using var graphics = Graphics.FromImage(overlay);

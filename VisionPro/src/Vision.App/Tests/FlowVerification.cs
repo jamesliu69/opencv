@@ -4,6 +4,7 @@ namespace VisionPro;
 
 internal static class FlowVerification
 {
+    /// <summary>驗證 DAG 分支隔離、結果保存及實際疊圖來源工具識別。</summary>
     internal static void Run(string parent)
     {
         string root = Path.Combine(parent, "dag-" + Guid.NewGuid().ToString("N"));
@@ -63,7 +64,9 @@ internal static class FlowVerification
             Require(byId[ok.Id].Status == InspectionStatus.OK && byId[ng.Id].Status == InspectionStatus.NOT_INSPECTED,
                 "Conditional branches");
             var stored = results.Query(new ResultRepository.Filter(RequestId: output.Record.RequestId)).Single();
-            Require(stored.Tools.Select(x => x.Status).SequenceEqual(output.Record.Tools.Select(x => x.Status)),
+            Require(stored.Tools.Select(x => x.Status).SequenceEqual(output.Record.Tools.Select(x => x.Status)) &&
+                stored.OverlayToolId == output.Record.OverlayToolId && stored.OverlayToolId.HasValue &&
+                output.Record.Detail.EndsWith($" 疊圖：{recipe.Tools.Single(tool => tool.Id == stored.OverlayToolId).Name}。", StringComparison.Ordinal),
                 "DAG persisted results");
         }
         var ancestors = FlowRules.PreviewThrough(recipe, bright.Id);

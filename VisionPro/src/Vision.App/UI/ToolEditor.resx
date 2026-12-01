@@ -131,7 +131,15 @@
   <data name="_preprocessPage.Text" xml:space="preserve"><value>影像前處理</value></data>
   <data name="_thresholdPage.Text" xml:space="preserve"><value>二值化</value></data>
   <data name="_measurementPage.Text" xml:space="preserve"><value>量測與判定</value></data>
-  <data name="_preprocessUnavailable.Text" xml:space="preserve"><value>目前工具沒有前處理參數。可在檢驗流程新增影像前處理工具。</value></data>
+  <data name="_preprocessUnavailable.Text" xml:space="preserve"><value>尚未加入工具專用前處理。選擇下方運算與參數後按「新增步驟」，依清單順序執行。切換步驟或確認時會保存目前編輯。</value></data>
+  <data name="_preprocessingListLabel.Text" xml:space="preserve"><value>工具專用前處理（最多 16 步）</value></data>
+  <data name="_addPreprocessing.Text" xml:space="preserve"><value>新增步驟</value></data>
+  <data name="_applyPreprocessing.Text" xml:space="preserve"><value>套用修改</value></data>
+  <data name="_removePreprocessing.Text" xml:space="preserve"><value>刪除步驟</value></data>
+  <data name="_movePreprocessingUp.Text" xml:space="preserve"><value>上移</value></data>
+  <data name="_movePreprocessingDown.Text" xml:space="preserve"><value>下移</value></data>
+  <data name="_automaticRoiLabel.Text" xml:space="preserve"><value>自動 ROI</value></data>
+  <data name="_candidateMaximumAreaLabel.Text" xml:space="preserve"><value>候選物件最大面積 (px²，-1 不限)</value></data>
   <data name="_thresholdUnavailable.Text" xml:space="preserve"><value>目前工具沒有二值化參數。</value></data>
   <data name="_measurementUnavailable.Text" xml:space="preserve"><value>請在「影像前處理」頁籤設定處理方式。</value></data>
 </root>

@@ -111,6 +111,7 @@
     <xs:restriction base="xs:int">
       <xs:enumeration value="1"/>
       <xs:enumeration value="2"/>
+      <xs:enumeration value="3"/>
     </xs:restriction>
   </xs:simpleType>
   <xs:simpleType name="KernelSize">
@@ -399,6 +400,16 @@
       <xs:element name="Nominal" type="xs:double"/>
       <xs:element name="Minimum" type="xs:double"/>
       <xs:element name="Maximum" type="xs:double"/>
+      <xs:element name="CandidateMaximumArea" type="PositiveInt" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="PreprocessingStep">
+    <xs:sequence>
+      <xs:element name="Kind" type="PreprocessingKind"/>
+      <xs:element name="Parameter1" type="xs:double"/>
+      <xs:element name="Parameter2" type="xs:double"/>
+      <xs:element name="Kernel" type="xs:nonNegativeInteger"/>
+      <xs:element name="ApplyToGolden" type="xs:boolean" minOccurs="0"/>
     </xs:sequence>
   </xs:complexType>
   <xs:complexType name="Tool">
@@ -425,18 +436,16 @@
       <xs:element name="Morphology" type="Morphology"/>
       <xs:element name="KernelSize" type="KernelSize"/>
       <xs:element name="UseFixture" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="AutomaticRoi" type="xs:boolean" minOccurs="0"/>
       <xs:element name="Quality" type="Quality" minOccurs="0"/>
       <xs:element name="Qr" type="Qr" minOccurs="0"/>
       <xs:element name="Template" type="Template" minOccurs="0"/>
       <xs:element name="Caliper" type="Caliper" minOccurs="0"/>
       <xs:element name="Advanced" type="Advanced" minOccurs="0"/>
-      <xs:element name="Preprocessing" minOccurs="0">
+      <xs:element name="Preprocessing" type="PreprocessingStep" minOccurs="0"/>
+      <xs:element name="PreprocessingSteps" minOccurs="0">
         <xs:complexType><xs:sequence>
-          <xs:element name="Kind" type="PreprocessingKind"/>
-          <xs:element name="Parameter1" type="xs:double"/>
-          <xs:element name="Parameter2" type="xs:double"/>
-          <xs:element name="Kernel" type="xs:nonNegativeInteger"/>
-          <xs:element name="ApplyToGolden" type="xs:boolean" minOccurs="0"/>
+          <xs:element name="Step" type="PreprocessingStep" minOccurs="1" maxOccurs="16"/>
         </xs:sequence></xs:complexType>
       </xs:element>
       <xs:element name="Ai" minOccurs="0">

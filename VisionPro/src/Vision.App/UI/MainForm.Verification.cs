@@ -6,7 +6,7 @@ namespace VisionPro;
 
 internal sealed partial class MainForm
 {
-    /// <summary>在隔離資料根執行主畫面、對話框及固定尺寸 UI 驗證。</summary>
+    /// <summary>在隔離資料根執行實際螢幕、相對尺寸與對話框 UI 驗證。</summary>
     internal static int VerifyUi(string reportPath)
     {
         string reportFile = Path.GetFullPath(reportPath);
@@ -109,6 +109,8 @@ internal sealed partial class MainForm
             RequireCheck(true, "影像控件原始 DN、放大鏡、座標、校正及 8 種 ROI 疊圖");
             RoiEditorDialog.VerifyUi();
             RequireCheck(true, "多形狀 ROI 固定介面、群組變換、鎖定、複製及 Undo/Redo");
+            ToolEditor.VerifyPreprocessingEditor();
+            RequireCheck(true, "量測工具獨立保存前處理步驟、自動 ROI 與候選上限");
             FlowEditorDialog.VerifyUi();
             SubflowTemplateVerification.VerifyUi(root);
             RequireCheck(true, "DAG 輸入、分支、群組及線性切換設定");
@@ -202,8 +204,29 @@ internal sealed partial class MainForm
                 RequireCheck(passwordOnly, "切換 admin 的視窗只顯示密碼欄");
             }
             PumpUntil(() => form._job is null);
-            RequireCheck(form.WindowState == FormWindowState.Maximized, "主畫面預設最大化");
-            foreach (var size in new[] { new Size(1920, 1080), new Size(1366, 768) })
+            RequireCheck(form._fullscreen && form.FormBorderStyle == FormBorderStyle.None &&
+                form.Bounds == Screen.FromControl(form).Bounds, "啟動即依實際螢幕無框全螢幕顯示");
+            foreach (var screen in Screen.AllScreens)
+            {
+                form.Bounds = screen.Bounds;
+                Application.DoEvents();
+                RequireCheck(form._fullscreen && form.Bounds == screen.Bounds,
+                    $"實際螢幕 {screen.DeviceName} 全螢幕邊界 {screen.Bounds}，DPI={form.DeviceDpi}");
+                RunEngineeringDialog(dialog =>
+                {
+                    RequireCheck(dialog.Bounds == screen.WorkingArea && Screen.FromControl(dialog).DeviceName == screen.DeviceName,
+                        $"工程設定跟隨父視窗螢幕 {screen.DeviceName} 展開至完整工作區");
+                });
+                Snapshot(form, $"screen-{screen.Bounds.X}-{screen.Bounds.Y}-fullscreen");
+            }
+            form.SetFullscreen(false);
+            var actualArea = Screen.FromControl(form).WorkingArea;
+            var layoutSizes = new[] { actualArea.Size,
+                new Size((int)(actualArea.Width * .9), (int)(actualArea.Height * .9)),
+                new Size((int)(actualArea.Width * .8), (int)(actualArea.Height * .8)) }
+                .Select(size => new Size(Math.Max(form.MinimumSize.Width, size.Width),
+                    Math.Max(form.MinimumSize.Height, size.Height))).Distinct();
+            foreach (var size in layoutSizes)
             {
                 form.WindowState = FormWindowState.Normal;
                 form.Size = size;
@@ -251,8 +274,8 @@ internal sealed partial class MainForm
                     }
                     Snapshot(form, $"{size.Width}x{size.Height}-{tab.Name}");
                 }
-                form._tabs.SelectedTab = size.Width == 1366 ? form._productionPage : form._historyPage;
-                var settingsWorkArea = new Rectangle(0, 0, size.Width, size.Height - 40);
+                form._tabs.SelectedTab = form._productionPage;
+                var settingsWorkArea = new Rectangle(actualArea.Location, size);
                 DialogSizing.WorkingAreaOverride = settingsWorkArea;
                 RunEngineeringDialog(dialog =>
                 {
@@ -288,19 +311,16 @@ internal sealed partial class MainForm
                         !form._enginePublished.Visible && form._toolGrid.Visible && form._loadPreviewButton.Visible &&
                         form._engineViews.RectangleToScreen(form._engineViews.ClientRectangle) == imageArea,
                         $"{size.Width}x{size.Height} 取像與校正完整顯示，切換頁籤時影像及量測清單仍可操作");
-                    if (size.Width == 1366) Snapshot(dialog, "1366x768-aoi-acquisition-settings");
-                    if (size.Width == 1920)
+                    Snapshot(dialog, $"{size.Width}x{size.Height}-aoi-acquisition-settings");
+                    bool ownedBySettings = false;
+                    dialog.BeginInvoke(new Action(() =>
                     {
-                        bool ownedBySettings = false;
-                        dialog.BeginInvoke(new Action(() =>
-                        {
-                            if (Application.OpenForms.OfType<AcquisitionRequirementsDialog>().FirstOrDefault() is not { } child) return;
-                            ownedBySettings = child.Modal && child.Owner == dialog;
-                            child.DialogResult = DialogResult.Cancel;
-                        }));
-                        form._acquisitionRequirementsButton.PerformClick();
-                        RequireCheck(ownedBySettings && dialog.Visible, "取像與光源子視窗關閉後回到工程設定");
-                    }
+                        if (Application.OpenForms.OfType<AcquisitionRequirementsDialog>().FirstOrDefault() is not { } child) return;
+                        ownedBySettings = child.Modal && child.Owner == dialog;
+                        child.DialogResult = DialogResult.Cancel;
+                    }));
+                    form._acquisitionRequirementsButton.PerformClick();
+                    RequireCheck(ownedBySettings && dialog.Visible, "取像與光源子視窗關閉後回到工程設定");
                     form._engineeringSetupTabs.SelectedIndex = 0;
                 });
                 DialogSizing.WorkingAreaOverride = null;
@@ -309,6 +329,16 @@ internal sealed partial class MainForm
             RequireCheck(form.ProcessCmdKey(ref message, Keys.F11) && form._fullscreen && form.FormBorderStyle == FormBorderStyle.None, "F11 進入全螢幕");
             Snapshot(form, "fullscreen");
             RequireCheck(form.ProcessCmdKey(ref message, Keys.Escape) && !form._fullscreen && form.FormBorderStyle != FormBorderStyle.None, "Esc 還原視窗");
+            var restoredBounds = form.Bounds;
+            var restoredMinimum = form.MinimumSize;
+            form.SetFullscreen(true);
+            RequireCheck(form._previousBounds == restoredBounds, "全螢幕還原位置保留實體螢幕座標");
+            // 單螢幕回歸用雙倍 DPI 的保存值驗證換算；實際跨螢幕 DPI 仍另行驗收。
+            form._previousDpi = form.DeviceDpi * 2;
+            form._previousMinimumSize = new Size(restoredMinimum.Width * 2, restoredMinimum.Height * 2);
+            form.SetFullscreen(false);
+            RequireCheck(form.MinimumSize == restoredMinimum && form.Bounds == restoredBounds,
+                "全螢幕還原最小尺寸依目前 DPI 換算且保持實體位置");
             RequireCheck(CapabilitySpecificationDialog.VerifyInputs(), "SPC 規格主從編輯、未確認預設及輸入驗證");
             var tool = new InspectionTool(Guid.NewGuid(), "UI test", ToolKind.Bright, true, null, 40, 4, 0, 0, -1, AlignmentMode.Fixed, Morphology.None, 3);
             var recipe = form._recipes.Publish(new Recipe(Guid.NewGuid(), 1, "UI Fixture", "UI-001", [tool]), null);
@@ -378,6 +408,24 @@ internal sealed partial class MainForm
                 RequireCheck(form._engineResult.Text.Contains("單工具", StringComparison.Ordinal) &&
                     form._engineResult.Text.Contains("NG", StringComparison.Ordinal) && form._results.Count(new()).Total == 0,
                     "單工具預覽真實判定且不寫入量產歷史");
+                form._tools[1] = form._tools[1] with
+                {
+                    Kind = ToolKind.BlobAnalysis,
+                    Threshold = 120,
+                    MaxCount = -1,
+                    PreprocessingSteps = [new(PreprocessingKind.Gray, 0, 0, 0)],
+                    Advanced = new AdvancedLimits(AdvancedMetric.Count, false, 2, 2, 2)
+                };
+                form.RefreshToolGrid(1);
+                RequireCheck(form._toolPreviewStage.Items.Count == 6, "選取量測工具顯示取像原圖、前處理、遮罩、輪廓及最終結果");
+                form._toolPreviewStage.SelectedItem = form._toolPreviewStage.Items.Cast<ToolPreviewChoice>()
+                    .Single(choice => choice.Name == "候選輪廓");
+                preview = form.PreviewSelectedAsync(single: true);
+                PumpUntil(() => preview.IsCompleted);
+                preview.GetAwaiter().GetResult();
+                RequireCheck(form._engineResult.Text.Contains("候選輪廓", StringComparison.Ordinal) &&
+                    form._engineResult.Text.Contains("數量", StringComparison.Ordinal) && form._results.Count(new()).Total == 0,
+                    "工程階段預覽顯示候選輪廓與同次量測結果且不寫入量產歷史");
                 Snapshot(dialog, "aoi-settings-preview");
             });
             form._tabs.SelectedTab = form._productionPage;
@@ -436,6 +484,26 @@ internal sealed partial class MainForm
                     ContrastRatio(style.SelectionForeColor, style.SelectionBackColor) >= 4.5;
             }), "歷史 OK/NG 判定在一般與選中底色上的文字對比至少 4.5:1");
             form._tabs.SelectedTab = form._productionPage;
+            var locatedRecord = form._history.Single(record => record.RequestId == form._lastProductionRequestId);
+            var locatedTool = locatedRecord.Tools.Single(result => result.ToolId == locatedRecord.OverlayToolId);
+            var duplicateToolId = Guid.NewGuid();
+            var duplicateNameRecord = locatedRecord with
+            {
+                Detail = "UI fixture 疊圖：同名工具。",
+                OverlayToolId = duplicateToolId,
+                Tools = [locatedTool with { Name = "同名工具", Findings = [locatedTool.Findings[0]] },
+                    locatedTool with { ToolId = duplicateToolId, Name = "同名工具", Findings = [locatedTool.Findings[1]] }]
+            };
+            form._productionView.LoadFindings(duplicateNameRecord, overlay: true);
+            var identifiedRegion = locatedTool.Findings[1];
+            RequireCheck(form._productionFinding is { Enabled: true, SelectedIndex: 0 } &&
+                form._productionFinding.Items.Count == 1 &&
+                form._productionDetailHint.Text == $"({identifiedRegion.X}, {identifiedRegion.Y}) {identifiedRegion.Width} × {identifiedRegion.Height} px",
+                "同名工具依疊圖 Tool ID 定位至正確缺陷區域");
+            form._productionView.LoadFindings(duplicateNameRecord with { OverlayToolId = null }, overlay: true);
+            RequireCheck(!form._productionFinding.Enabled && form._productionFinding.Items.Count == 0,
+                "舊紀錄缺疊圖 Tool ID 且工具名稱有歧義時保留手動定位");
+            form._productionView.LoadFindings(locatedRecord, overlay: true);
             Guid? productionRequestId = form._lastProductionRequestId;
             RequireCheck(form._productionHistoryButton.Enabled && productionRequestId.HasValue, "可開啟最近已保存結果");
             form._productionHistoryButton.PerformClick();
@@ -505,8 +573,8 @@ internal sealed partial class MainForm
                 form._runtime.State == RuntimeState.Ready && form._productionStatus.Text == "OK" &&
                 form._productionStatus.BackColor == Color.FromArgb(211, 241, 209),
                 "底部停止按鈕保留已保存的判定且停止下一工件");
-            // 以最小支援解析度 1366 × 768 的工作區走各對話框的正式建構流程；尺寸不另由測試強制縮放。
-            var workArea = new Rectangle(0, 0, 1366, 728);
+            // 以目前實際螢幕工作區走各對話框的正式建構流程。
+            var workArea = Screen.FromControl(form).WorkingArea;
             DialogSizing.WorkingAreaOverride = workArea;
             using var wizard = new QuickSetupWizard();
             using var editor = new ToolEditor(tool);
@@ -581,7 +649,7 @@ internal sealed partial class MainForm
                 dialog.CreateControl();
                 RequireCheck(dialog.Controls.Count > 0, dialog.GetType().Name + " 初始化");
                 RequireCheck(dialog.Width <= workArea.Width && dialog.Height <= workArea.Height,
-                    dialog.GetType().Name + " 於 1366x768 工作區可完整顯示");
+                    $"{dialog.GetType().Name} 於實際工作區 {workArea.Size} 可完整顯示");
                 RequireCheck(dialog.MaximumSize == workArea.Size, dialog.GetType().Name + " 不可放大超過工作區");
                 Snapshot(dialog, dialog.GetType().Name);
             }
@@ -592,10 +660,19 @@ internal sealed partial class MainForm
             RunEngineeringDialog(dialog =>
             {
                 RequireCheck(form._dirty && form._product.Text == "Auto draft saved", "關閉並重開工程設定保留未儲存的編輯");
-                dialog.Activate();
-                PumpUntil(() => Form.ActiveForm == dialog);
                 form._autoSaveDraft.Checked = true;
                 form._draftEditTimestamp = Stopwatch.GetTimestamp() - 11 * Stopwatch.Frequency;
+                bool childBlockedSave = false;
+                using var child = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.CenterParent };
+                child.Shown += (_, _) => child.BeginInvoke(new Action(() =>
+                {
+                    form.TryAutoSaveDraft();
+                    childBlockedSave = form._dirty && form._autoSavePending && !form._recipes.HasDraft(form._recipe.Id);
+                    child.DialogResult = DialogResult.Cancel;
+                }));
+                child.ShowDialog(dialog);
+                RequireCheck(childBlockedSave, "模態子視窗開啟期間暫緩自動草稿保存");
+                RequireCheck(dialog.CanFocus, "工程設定已顯示且可編輯，無須取得作業系統前景");
                 form.TryAutoSaveDraft();
                 var autoDraft = form._recipes.LoadDraft(form._recipe.Id);
                 RequireCheck(autoDraft.Recipe.Product == "Auto draft saved" && !form._dirty &&
@@ -670,7 +747,7 @@ internal sealed partial class MainForm
                 [regionList!, regionX!, regionY!, regionWidth!, regionHeight!,
                     addRegion!, removeRegion!, moveRegionUp!, moveRegionDown!];
             RequireCheck(TableContainsControls(regionTable!, multiRegionControls),
-                "1366x728 Bright 多 ROI 清單、座標及操作按鈕不需捲動即可看到");
+                $"{workArea.Size} Bright 多 ROI 清單、座標及操作按鈕不需捲動即可看到");
             Snapshot(multiRoiEditor, "ToolEditor-ROI");
             var thresholdInput = FindControl<NumericUpDown>(multiRoiEditor, "_threshold");
             SelectToolPage(multiRoiEditor, "_thresholdPage");
@@ -752,7 +829,7 @@ internal sealed partial class MainForm
             caliperEditor.PerformLayout();
             RequireCheck(caliperRegionControls.Count == 9 &&
                 TableContainsControls(caliperTable!, caliperRegionControls.ToArray()),
-                "1366x728 Caliper ROI 清單、座標及操作按鈕不需捲動即可看到");
+                $"{workArea.Size} Caliper ROI 清單、座標及操作按鈕不需捲動即可看到");
             caliperEditor.Hide();
             var singleRegionList = FindControl<ListBox>(singleRegionEditor, "_regionList");
             var singleAddRegion = FindControl<Button>(singleRegionEditor, "_addRegionButton");
@@ -879,14 +956,14 @@ internal sealed partial class MainForm
             form._engineImage.SetImage(engineImage);
             form._engineViews.SelectedTab = form._sourcePage;
             form.WindowState = FormWindowState.Normal;
-            form.Size = new Size(1366, 768);
+            form.Size = workArea.Size;
             RunEngineeringDialog(dialog =>
             {
                 RequireCheck(form._engineImage.InspectionRegions.Count == 2 &&
                     form._engineImage.SelectedRegionIndex == 1 &&
                     Equals(form._toolGrid.Rows[0].Cells[4].Value, "2 個 ROI"),
                     "工程設定重開後保留第 2 個高亮 ROI 與 2 個 ROI 工具摘要");
-                Snapshot(dialog, "1366x768-engineering-settings-multi-roi");
+                Snapshot(dialog, "actual-screen-engineering-settings-multi-roi");
             });
             RequireCheck(FindControl<TextBox>(maintenance, "_auditProtectionStatus").ReadOnly,
                 "稽核保護狀態唯讀");
@@ -914,7 +991,7 @@ internal sealed partial class MainForm
             });
             form.Close();
             report.WriteLine("DPI=" + form.DeviceDpi + "; screenshots=" + root);
-            report.WriteLine("NOT_RUN Visual Studio Designer、實際多螢幕 DPI、所有人工操作與設備測試");
+            report.WriteLine("NOT_RUN Visual Studio Designer、現場螢幕與跨螢幕 DPI 人工驗收、所有人工操作與設備測試");
             return 0;
         }
         catch (Exception ex)

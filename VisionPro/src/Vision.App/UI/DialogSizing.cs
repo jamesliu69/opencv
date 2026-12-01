@@ -1,6 +1,6 @@
 namespace VisionPro;
 
-/// <summary>將對話框尺寸限制在螢幕工作區內，避免最小支援解析度（1366 × 768）下操作按鈕被遮蔽。</summary>
+/// <summary>依實際螢幕工作區限制對話框尺寸，避免操作按鈕超出可見範圍。</summary>
 internal static class DialogSizing
 {
     /// <summary>工作區四周保留的邊距，容納標題列、框線及各版 Windows 工作列的高度差異。</summary>

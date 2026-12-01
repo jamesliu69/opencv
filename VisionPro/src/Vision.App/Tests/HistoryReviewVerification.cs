@@ -6,8 +6,10 @@ namespace VisionPro;
 /// <summary>Real native Runtime and committed historical records; no hardware or network transmission.</summary>
 internal static class HistoryReviewVerification
 {
+    /// <summary>執行歷史重檢及工具、量測異動配對回歸。</summary>
     internal static int Run() => Task.Run(RunAsync).GetAwaiter().GetResult();
 
+    /// <summary>使用原生 Runtime 驗證歷史唯讀重檢及對應的差異文字。</summary>
     private static async Task<int> RunAsync()
     {
         string root = Path.Combine(Path.GetTempPath(), "VisionPro-HistoryReview-" + Guid.NewGuid().ToString("N"));
@@ -85,6 +87,25 @@ internal static class HistoryReviewVerification
                     record.RecipeHash == v1.Hash && record.RecipeVersion == 1 &&
                     record.Status == InspectionStatus.NG && record.Tools.Single().Findings.Single().Area == 2 &&
                     replay.Output.Overlay is not null && record.Actor == "reviewer", "historical native replay and independent identity");
+                Check(replay.Comparison.Contains(tool.Id.ToString("N"), StringComparison.Ordinal) &&
+                    replay.Comparison.Contains("NG → NG", StringComparison.Ordinal), "native replay comparison uses immutable Tool ID");
+                var measured = new ImageMeasurement("長度", 1.25, "mm")
+                    { LowerLimit = 1, UpperLimit = 2, Nominal = 1.5, Result = InspectionStatus.OK };
+                var oldTool = original.Tools[0] with { Measurements = [measured] };
+                var changedTool = oldTool with { Name = "更名工具", Status = InspectionStatus.NG,
+                    Measurements = [measured with { Value = 2.25, UpperLimit = 2.1, Result = InspectionStatus.NG }] };
+                string comparison = HistoryReviewService.Compare(original with { Tools = [oldTool] },
+                    record with { Tools = [changedTool] });
+                Check(comparison.Contains("有異動", StringComparison.Ordinal) && comparison.Contains("長度 (mm)", StringComparison.Ordinal) &&
+                    comparison.Contains("值 1.25", StringComparison.Ordinal) && comparison.Contains("值 2.25", StringComparison.Ordinal) &&
+                    comparison.Contains("上限 2.1", StringComparison.Ordinal), "status value and acceptance differences preserve units");
+                string duplicate = HistoryReviewService.Compare(original with { Tools = [oldTool with { Measurements = [measured, measured] }] },
+                    record with { Tools = [changedTool] });
+                Check(duplicate.Contains("缺少或重複，無法唯一配對", StringComparison.Ordinal), "duplicate measurement names are never paired by row");
+                string unitChanged = HistoryReviewService.Compare(original with { Tools = [oldTool] },
+                    record with { Tools = [changedTool with { Measurements = [measured with { Unit = "px" }] }] });
+                Check(unitChanged.Contains("長度 (mm)", StringComparison.Ordinal) && unitChanged.Contains("長度 (px)", StringComparison.Ordinal) &&
+                    unitChanged.Contains("無紀錄", StringComparison.Ordinal), "different units remain separate measurements");
                 Check(results.Query(new ResultRepository.Filter(RequestId: record.RequestId)).Count == 0 &&
                     adapter.Get(record.RequestId) is null, "replay never committed or enqueued MES");
             }

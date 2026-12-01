@@ -387,6 +387,7 @@ internal static class Verification
         Check("歷史分頁、原始資料追溯、鎖定配方離線重檢", () =>
             Require(HistoryReviewVerification.Run() == 0, "歷史重檢驗證失敗"));
         Check("歷史精確識別事件時間軸、MES ACK、通訊證據及權限", () => HistoryTimelineVerification.Run(root));
+        Check("開結批計畫、已保存 RequestId、良率週期、停止故障與重試", () => ProductionBatchVerification.Run(root));
         Check("Serial 本機雙向模擬、分包、工件與持久化 ACK", () => SerialVerification.Run(root));
         Check("OPC UA localhost 真實交握、持久化去重、ACK 與復原", () => OpcUaVerification.Run(root));
         Check("多相機離線同工件群組、原子提交與完整備份", () => MultiCameraGroupVerification.Run(root));

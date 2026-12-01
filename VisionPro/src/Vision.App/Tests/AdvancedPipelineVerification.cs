@@ -102,6 +102,73 @@ internal static class AdvancedPipelineVerification
         }, null);
         using (var result = Run(runtime, rejectedShape, source, "CIRCLE-NG"))
             Require(result.Record.Status == InspectionStatus.NG, "圓直徑超限未 NG");
+
+        VerifyToolPipeline(root, repo, runtime);
+    }
+
+    /// <summary>以可計算的面積和像素確認配方保存、線性及 DAG 路徑共用相同的工具序列。</summary>
+    private static void VerifyToolPipeline(string root, RecipeRepository repo, Runtime runtime)
+    {
+        const int width = 32, height = 24;
+        var pixels = new byte[width * height];
+        for (int y = 8; y < 10; y++)
+            Array.Fill(pixels, (byte)100, y * width + 10, 4);
+        string source = Path.Combine(root, "tool-pipeline.pgm");
+        File.WriteAllBytes(source, Pgm(width, height, pixels));
+        PreprocessingSettings[] steps =
+        [
+            new(PreprocessingKind.BrightnessContrast, 2, 0, 0),
+            new(PreprocessingKind.FixedThreshold, 180, 0, 0),
+            new(PreprocessingKind.Dilate, 0, 0, 3)
+        ];
+        var measurement = Tool(ToolKind.BlobAnalysis, "局部序列", new Roi(4, 4, 24, 16)) with
+        {
+            PreprocessingSteps = steps, AutomaticRoi = true,
+            Advanced = new AdvancedLimits(AdvancedMetric.TotalArea, false, 24, 24, 24) { CandidateMaximumArea = 30 }
+        };
+        var unprocessed = Tool(ToolKind.Bright, "其他工具輸入保持原值", new Roi(4, 4, 24, 16)) with { MaxCount = 0 };
+        Reject(() => repo.Publish(new Recipe(Guid.NewGuid(), 1, "不支援自動 ROI", "",
+            [unprocessed with { AutomaticRoi = true }]), null), "非候選量測不可發布自動 ROI");
+        foreach (bool dag in new[] { false, true })
+        {
+            var recipe = new Recipe(Guid.NewGuid(), 1, "工具前處理真值", "", [measurement, unprocessed]);
+            if (dag)
+                recipe = recipe with { FlowParallelism = 2, Tools = recipe.Tools.Select(tool =>
+                    tool with { Flow = new FlowNode([], null, null, FlowCondition.Always, null, "") }).ToArray() };
+            var published = repo.Publish(recipe, null);
+            string path = Path.Combine(root, "Recipes", "published", recipe.Id.ToString("N"), "00000001.xml");
+            ValidateSchema(path);
+            var payload = XDocument.Load(path).Root!.Element("Payload")!;
+            var read = repo.LoadPublished(recipe.Id, published.Recipe.Version);
+            var tool = read.Recipe.Tools[0];
+            Require((int?)payload.Attribute("schemaVersion") == 3 && tool.PreprocessingSteps!.SequenceEqual(steps) &&
+                tool.AutomaticRoi && tool.Advanced?.CandidateMaximumArea == 30, "XML v3 保存每工具流程及其順序");
+            payload.SetAttributeValue("schemaVersion", 1);
+            try { _ = RecipeXml.ParsePayload(payload); throw new InvalidOperationException("v1 接受了 v3 工具設定。"); }
+            catch (InvalidDataException) { }
+
+            using (var result = runtime.InspectAsync(read, source, dag ? "DAG" : "LINEAR", "", TimeSpan.FromSeconds(10),
+                CancellationToken.None, render: false).GetAwaiter().GetResult())
+                Require(result.Record is { Status: InspectionStatus.OK } && result.Overlay is null &&
+                    result.Record.Tools[0].Measurements!.Single(m => m.Name == "總面積").Value == 24 &&
+                    result.Record.Tools[0].ToolVersion?.EndsWith("/Segmentation1/Preprocessing1", StringComparison.Ordinal) == true,
+                    "每工具前處理、篩選、面積真值及後續工具影像隔離");
+
+            using (var result = Preview(new ToolStagePreview(0, null)))
+                Require(result.Record.Status == InspectionStatus.OK && result.Overlay?.GetPixel(10, 8).R == 200 &&
+                    result.Overlay?.GetPixel(9, 7).R == 0, "前處理單步可取得對應影像及完整量測結果");
+            using (var result = Preview(new ToolStagePreview(null, null, Original: true)))
+                Require(result.Record.Status == InspectionStatus.OK && result.DisplayPlane == PlanarImagePlane.Raw &&
+                    result.Overlay?.GetPixel(10, 8).R == 100 && result.Record.OverlayToolId is null,
+                    "取像原圖顯示實際輸入像素並與同次量測結果並存");
+            using (var result = Preview(new ToolStagePreview(null, SegmentationPreviewStage.BinaryMask)))
+                Require(result.Record.Status == InspectionStatus.OK && result.Overlay?.GetPixel(10, 8).R == 255 &&
+                    result.Overlay?.GetPixel(4, 4).R == 0, "同一工具可預覽實際分割遮罩");
+
+            InspectionOutput Preview(ToolStagePreview stage) => runtime.InspectAsync(read, source, "PREVIEW", "",
+                TimeSpan.FromSeconds(10), CancellationToken.None, persist: false, renderToolId: measurement.Id,
+                toolStage: stage).GetAwaiter().GetResult();
+        }
     }
 
     internal static void ValidateSchema(string path)

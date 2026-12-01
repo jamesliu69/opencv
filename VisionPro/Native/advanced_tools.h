@@ -20,6 +20,10 @@ struct VpContourDetails {
 };
 
 // threshold 為原始灰階 DN；dark=0: > threshold；dark=1: <= threshold。
+// stage: 0=二值遮罩、1=面積篩選遮罩、2=篩選後輪廓；輸出由 vp_image_release 釋放。
+// detected_roi 可為空，否則回傳候選聯集加 1 px 邊距且受搜尋 ROI 限制的外框。
+VP_API int vp_segmentation_preview(const void* image, const VpRect* roi, double threshold,
+    int dark, int minimum_area, int maximum_area, int stage, VpRect* detected_roi, void** output);
 VP_API int vp_analyze_blobs(const void* image, const VpRect* roi, double threshold,
     int dark, int minimum_area, VpBlobAnalysis* output);
 VP_API int vp_analyze_contour_details(const void* image, const VpRect* roi, double threshold,

@@ -156,7 +156,7 @@ internal sealed class SubflowTemplateService
 
     private string FilePath(Guid id)=>Path.Combine(_directory,id.ToString("N")+".xml");
     private static bool RequiresGolden(IEnumerable<InspectionTool> tools)=>tools.Any(t=>
-        RecipeRepository.RequiresGolden(t.Kind)||t.Preprocessing?.ApplyToGolden==true);
+        RecipeRepository.RequiresGolden(t.Kind) || PreprocessingRules.UsesGolden(t));
     private static string GoldenHash(byte[]? golden)
     {
         if(golden is null||golden.Length is <=0 or >RecipeRepository.MaxEncodedBytes)

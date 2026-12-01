@@ -12,8 +12,9 @@ internal static class DataRootBackup
 {
     private const string ManifestName = "DataRootManifest.xml";
     private const string Prefix = "Data/";
+    /// <summary>限定完整資料根備份可包含的產品資料區域。</summary>
     private static readonly HashSet<string> Areas = new(StringComparer.Ordinal)
-        { "Config", "Recipes", "Subflows", "Calibration", "PlanarCalibration", "AI", "OCR", "Camera", "Communication", "Recovery", "Results", "Logs", "Licenses", "MultiCameraGroups" };
+        { "Config", "Recipes", "Subflows", "Calibration", "PlanarCalibration", "AI", "OCR", "Camera", "Communication", "Recovery", "Results", "Logs", "Licenses", "MultiCameraGroups", "ProductionBatches" };
     internal sealed record Item(string Path, bool Directory, long Bytes, string Sha256);
     internal sealed record Inventory(DateTimeOffset CreatedUtc, IReadOnlyList<Item> Items)
     {
@@ -357,6 +358,7 @@ internal static class DataRootBackup
         }
         if (Directory.Exists(Area("MultiCameraGroups")))
             MultiCameraGroupService.ValidateArchive(stage, token);
+        ProductionBatchRepository.ValidateArchive(stage);
         // 封存解壓路徑可能遠長於實際資料根。以 .NET 驗證原始 XML/資料 hash，
         // 再於獨立短路徑初始化原生 OCR；實際來源／還原目的地仍須符合引擎限制。
         var ocrVersions = new OcrDataRepository(Area("OCR")).ListArchiveVersions()

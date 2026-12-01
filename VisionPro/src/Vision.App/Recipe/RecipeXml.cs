@@ -4,19 +4,21 @@ using System.Xml.Linq;
 
 namespace VisionPro;
 
-/// <summary>定義配方 XML v1/v2 的固定欄位順序及 UTF-8 標準化格式。</summary>
+/// <summary>定義配方 XML 的固定欄位順序、版本及 UTF-8 標準化格式。</summary>
 internal static class RecipeXml
 {
     internal const long MaxDocumentBytes = 240L * 1024 * 1024;
     private const int SchemaVersion = 1;
     /// <summary>包含多 ROI 工具清單時使用的 Recipe payload schema 版本。</summary>
     private const int MultiRoiSchemaVersion = 2;
+    /// <summary>保存工具前處理序列、自動 ROI 或候選面積上限時使用的版本。</summary>
+    private const int ToolPipelineSchemaVersion = 3;
 
-    /// <summary>依固定欄位順序建立 v1 單 ROI 或 v2 多 ROI 的配方 payload。</summary>
+    /// <summary>選擇能完整保存工具設定的最低版本並建立配方 payload。</summary>
     internal static XElement CreatePayload(Recipe recipe, byte[]? golden)
     {
-        int schemaVersion = recipe.Tools.Any(tool => tool.Regions is { Count: > 1 })
-            ? MultiRoiSchemaVersion : SchemaVersion;
+        int schemaVersion = recipe.Tools.Any(HasToolPipeline) ? ToolPipelineSchemaVersion :
+            recipe.Tools.Any(tool => tool.Regions is { Count: > 1 }) ? MultiRoiSchemaVersion : SchemaVersion;
         return new XElement("Payload", new XAttribute("schemaVersion", schemaVersion),
             new XElement("Recipe",
                 new XElement("Id", recipe.Id),
@@ -51,7 +53,7 @@ internal static class RecipeXml
         new(name, new XElement("X", roi.X), new XElement("Y", roi.Y),
             new XElement("Width", roi.Width), new XElement("Height", roi.Height));
 
-    /// <summary>依 ROI 數量寫出原有 Region 或 v2 Regions 清單及工具參數。</summary>
+    /// <summary>依 ROI 數量及前處理模式寫出工具參數。</summary>
     private static XElement WriteTool(InspectionTool tool) =>
         new XElement("Tool",
             new XElement("Id", tool.Id),
@@ -71,6 +73,7 @@ internal static class RecipeXml
             new XElement("Morphology", tool.Morphology),
             new XElement("KernelSize", tool.KernelSize),
             tool.UseFixture ? new XElement("UseFixture", true) : null,
+            tool.AutomaticRoi ? new XElement("AutomaticRoi", true) : null,
             tool.Quality is not { } q ? null : new XElement("Quality",
                 new XElement("BitDepth", q.BitDepth), new XElement("MinMean", q.MinMean),
                 new XElement("MaxMean", q.MaxMean), new XElement("MinStdDev", q.MinStdDev),
@@ -99,11 +102,11 @@ internal static class RecipeXml
                     new XElement("Maximum", world.Maximum))),
             tool.Advanced is not { } a ? null : new XElement("Advanced",
                 new XElement("Metric", a.Metric), new XElement("Dark", a.Dark),
-                new XElement("Nominal", a.Nominal), new XElement("Minimum", a.Minimum), new XElement("Maximum", a.Maximum)),
-            tool.Preprocessing is not { } p ? null : new XElement("Preprocessing",
-                new XElement("Kind", p.Kind), new XElement("Parameter1", p.Parameter1),
-                new XElement("Parameter2", p.Parameter2), new XElement("Kernel", p.Kernel),
-                p.ApplyToGolden ? new XElement("ApplyToGolden", true) : null),
+                new XElement("Nominal", a.Nominal), new XElement("Minimum", a.Minimum), new XElement("Maximum", a.Maximum),
+                a.CandidateMaximumArea is { } maxArea ? new XElement("CandidateMaximumArea", maxArea) : null),
+            tool.Preprocessing is not { } p ? null : WritePreprocessing("Preprocessing", p),
+            tool.PreprocessingSteps is not { } steps ? null :
+                new XElement("PreprocessingSteps", steps.Select(step => WritePreprocessing("Step", step))),
             tool.Ai is not { } ai ? null : new XElement("Ai",
                 new XElement("ModelId", ai.ModelId), new XElement("ModelVersion", ai.ModelVersion),
                 new XElement("ManifestSha256", ai.ManifestSha256), new XElement("AcceptedClass", ai.AcceptedClass),
@@ -197,13 +200,29 @@ internal static class RecipeXml
         }
     }
 
-    /// <summary>讀取 v1/v2 payload，並保留有序 ROI、校正參照與基準圖。</summary>
+    /// <summary>判斷工具是否使用 v3 才能讀取的設定。</summary>
+    private static bool HasToolPipeline(InspectionTool tool) => tool.PreprocessingSteps is not null ||
+        tool.AutomaticRoi || tool.Advanced?.CandidateMaximumArea is not null;
+
+    /// <summary>依相同格式寫入獨立前處理或工具序列中的一步。</summary>
+    private static XElement WritePreprocessing(string name, PreprocessingSettings step) => new(name,
+        new XElement("Kind", step.Kind), new XElement("Parameter1", step.Parameter1),
+        new XElement("Parameter2", step.Parameter2), new XElement("Kernel", step.Kernel),
+        step.ApplyToGolden ? new XElement("ApplyToGolden", true) : null);
+
+    /// <summary>讀取單步前處理使用的運算、核與原始參數。</summary>
+    private static PreprocessingSettings ReadPreprocessing(XElement element) => new(
+        ReadEnum<PreprocessingKind>(element, "Kind"), (double)Required(element, "Parameter1"),
+        (double)Required(element, "Parameter2"), (int)Required(element, "Kernel"))
+        { ApplyToGolden = (bool?)element.Element("ApplyToGolden") ?? false };
+
+    /// <summary>讀取配方 payload 並驗證各版本可保存的工具設定。</summary>
     internal static (Recipe Recipe, byte[]? GoldenSample) ParsePayload(XElement payload)
     {
         try
         {
             int schemaVersion = (int?)payload.Attribute("schemaVersion") ?? 0;
-            if (payload.Name != "Payload" || schemaVersion is not (SchemaVersion or MultiRoiSchemaVersion))
+            if (payload.Name != "Payload" || schemaVersion is not (SchemaVersion or MultiRoiSchemaVersion or ToolPipelineSchemaVersion))
                 throw new InvalidDataException("配方 XML Schema 版本不符。");
             var r = Required(payload, "Recipe");
             var tools = Required(r, "Tools").Elements("Tool").Take(257)
@@ -211,6 +230,8 @@ internal static class RecipeXml
             if (schemaVersion == MultiRoiSchemaVersion &&
                 !tools.Any(tool => tool.Regions is { Count: > 1 }))
                 throw new InvalidDataException("配方 XML v2 必須包含多 ROI 工具。");
+            if (schemaVersion == ToolPipelineSchemaVersion && !tools.Any(HasToolPipeline))
+                throw new InvalidDataException("配方 XML v3 必須包含量測流程設定。");
             var calibration = r.Element("Calibration");
             CalibrationReference? calibrationReference = null;
             CalibrationVersion? embeddedCalibration = null;
@@ -310,6 +331,14 @@ internal static class RecipeXml
             : ReadRoi(regionElement);
         var a = t.Element("Advanced");
         var p = t.Element("Preprocessing");
+        var steps = t.Element("PreprocessingSteps");
+        var automaticRoi = t.Element("AutomaticRoi");
+        var maximumArea = a?.Element("CandidateMaximumArea");
+        if (schemaVersion < ToolPipelineSchemaVersion && (steps is not null || automaticRoi is not null || maximumArea is not null))
+            throw new InvalidDataException("工具前處理序列、自動 ROI、候選面積需要配方 XML v3。");
+        if (steps is not null && (steps.HasAttributes || steps.Elements().Any(element => element.Name != "Step") ||
+            t.Elements("PreprocessingSteps").Skip(1).Any()))
+            throw new InvalidDataException("工具前處理序列格式無效。");
         var ai = t.Element("Ai");
         var barcode = t.Element("Barcode");
         var ocr = t.Element("Ocr");
@@ -320,6 +349,7 @@ internal static class RecipeXml
             ReadEnum<Morphology>(t, "Morphology"), (int)Required(t, "KernelSize"))
         {
             UseFixture = (bool?)t.Element("UseFixture") ?? false,
+            AutomaticRoi = (bool?)automaticRoi ?? false,
             Shapes = t.Element("Shapes")?.Elements("Shape").Take(NativeRoiMask.MaximumShapes + 1).Select(ReadShape).ToArray(),
             Regions = regions,
             Quality = q is null ? null : new QualityLimits((int)Required(q, "BitDepth"),
@@ -346,10 +376,10 @@ internal static class RecipeXml
                     (double)Required(world, "Minimum"), (double)Required(world, "Maximum")) : null
             },
             Advanced = a is null ? null : new AdvancedLimits(ReadEnum<AdvancedMetric>(a, "Metric"),
-                (bool)Required(a, "Dark"), (double)Required(a, "Nominal"), (double)Required(a, "Minimum"), (double)Required(a, "Maximum")),
-            Preprocessing = p is null ? null : new PreprocessingSettings(ReadEnum<PreprocessingKind>(p, "Kind"),
-                (double)Required(p, "Parameter1"), (double)Required(p, "Parameter2"), (int)Required(p, "Kernel"))
-                { ApplyToGolden = (bool?)p.Element("ApplyToGolden") ?? false },
+                (bool)Required(a, "Dark"), (double)Required(a, "Nominal"), (double)Required(a, "Minimum"), (double)Required(a, "Maximum"))
+                { CandidateMaximumArea = (int?)maximumArea },
+            Preprocessing = p is null ? null : ReadPreprocessing(p),
+            PreprocessingSteps = steps?.Elements("Step").Take(PreprocessingRules.MaximumSteps + 1).Select(ReadPreprocessing).ToArray(),
             Ai = ai is null ? null : new AiInspectionLimits((Guid)Required(ai, "ModelId"),
                 (int)Required(ai, "ModelVersion"), (string)Required(ai, "ManifestSha256"),
                 (int)Required(ai, "AcceptedClass"), (double)Required(ai, "MinimumConfidence"))

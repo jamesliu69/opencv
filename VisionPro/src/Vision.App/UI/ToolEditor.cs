@@ -142,6 +142,7 @@ internal sealed partial class ToolEditor : Form
         _removeRegionButton.Click += (_, _) => RemoveRegion();
         _moveRegionUpButton.Click += (_, _) => MoveRegion(-1);
         _moveRegionDownButton.Click += (_, _) => MoveRegion(1);
+        InitializePreprocessingSequence(tool);
         _qualityDepth.Items.AddRange([8, 16]);
         _qualityDepth.SelectedIndexChanged += (_, _) =>
         {
@@ -167,6 +168,8 @@ internal sealed partial class ToolEditor : Form
         _alignment.SelectedItem = tool.Alignment;
         _threshold.Value = tool.Threshold;
         _minArea.Value = tool.MinArea;
+        _candidateMaximumArea.Value = tool.Advanced?.CandidateMaximumArea ?? -1;
+        _automaticRoi.Checked = tool.AutomaticRoi;
         _minCount.Value = tool.MinCount;
         _maxCount.Value = tool.MaxCount;
         _maxArea.Value = tool.MaxItemArea;
@@ -272,6 +275,17 @@ internal sealed partial class ToolEditor : Form
         {
             UpdateKind();
             UpdateRegion();
+            return;
+        }
+        if (_previousKind != ToolKind.Preprocess &&
+            (!CommitPreprocessingStep() || kind == ToolKind.Preprocess && _preprocessingSteps.Count > 0))
+        {
+            if (kind == ToolKind.Preprocess && _preprocessingSteps.Count > 0)
+                MessageBox.Show(this, "請先在影像前處理頁明確移除工具自有步驟，再切換為獨立前處理工具。",
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            _restoringKind = true;
+            try { _kind.SelectedItem = _previousKind; }
+            finally { _restoringKind = false; }
             return;
         }
         if (!RecipeRepository.SupportsOrderedRegions(kind) && _regions.Count > 1)
@@ -394,6 +408,7 @@ internal sealed partial class ToolEditor : Form
         bool segmented = advanced && kind is not (ToolKind.ColorDifference or ToolKind.EdgePairMeasurement);
         _thresholdUnavailable.Visible = !(blob || segmented);
         ShowFields(blob || segmented, _threshold, _minArea);
+        ShowFields(AdvancedToolRules.SupportsSegmentation(kind), _candidateMaximumArea);
         ShowFields(blob, _minCount, _maxCount, _maxArea, _morphology, _kernel);
         ShowFields(_kind.SelectedItem is ToolKind.GoldenDifference, _alignment);
         ShowFields(quality, _qualityDepth, _minMean, _maxMean, _minContrast, _minFocus);
@@ -421,9 +436,10 @@ internal sealed partial class ToolEditor : Form
         ShowFields(advanced, _advancedMetric, _advancedNominal, _advancedMinimum, _advancedMaximum);
         ShowFields(segmented, _advancedDark);
         bool preprocessing = kind == ToolKind.Preprocess;
-        _preprocessUnavailable.Visible = !preprocessing;
+        _preprocessUnavailable.Visible = !preprocessing && _preprocessingSteps.Count == 0;
         _measurementUnavailable.Visible = preprocessing;
-        ShowFields(preprocessing, _preprocessKind, _preprocessGolden);
+        ShowFields(true, _preprocessKind, _preprocessGolden);
+        UpdatePreprocessingSequenceControls();
         ConfigurePreprocessing(false);
         bool ai = AiToolRules.IsAi(kind);
         ShowFields(ai, _aiModel, _aiConfidence);
@@ -532,6 +548,7 @@ internal sealed partial class ToolEditor : Form
     /// <summary>依全圖模式與清單選取狀態更新 ROI 欄位及清單操作按鈕。</summary>
     private void UpdateRegion()
     {
+        UpdateAutomaticRoi();
         if (Value.Shapes is { } shapes)
         {
             _wholeImage.Checked = true;
@@ -556,7 +573,7 @@ internal sealed partial class ToolEditor : Form
         _regionList.Enabled = !_wholeImage.Checked;
         bool supportsMultipleRegions = _kind.SelectedItem is ToolKind kind &&
             RecipeRepository.SupportsOrderedRegions(kind);
-        _addRegionButton.Enabled = supportsMultipleRegions && _regions.Count < 64;
+        _addRegionButton.Enabled = supportsMultipleRegions && _regions.Count < 64 && !_automaticRoi.Checked;
         _removeRegionButton.Enabled = _moveRegionUpButton.Enabled = _moveRegionDownButton.Enabled = selected;
         if (selected)
         {
@@ -567,11 +584,12 @@ internal sealed partial class ToolEditor : Form
         if (_wholeImage.Checked) _useFixture.Checked = false;
     }
 
+    /// <summary>依選取運算更新共用前處理參數的範圍、核大小與適用欄位。</summary>
     private void ConfigurePreprocessing(bool reset)
     {
         if (_preprocessKind.SelectedItem is not PreprocessingKind kind) return;
         var definition = PreprocessingRules.Describe(kind);
-        bool visible = _kind.SelectedItem is ToolKind.Preprocess;
+        bool visible = true;
         SetParameter(_preprocessP1, _preprocessP1Label, definition.First);
         SetParameter(_preprocessP2, _preprocessP2Label, definition.Second);
         ShowFields(visible && definition.Kernels is not null, _preprocessKernel);
@@ -772,6 +790,7 @@ internal sealed partial class ToolEditor : Form
     private void Accept()
     {
         var kind = (ToolKind)_kind.SelectedItem!;
+        if (kind != ToolKind.Preprocess && !CommitPreprocessingStep()) return;
         bool blob = kind is ToolKind.Bright or ToolKind.Dark or ToolKind.GoldenDifference;
         bool advanced = AdvancedToolRules.IsAdvanced(kind);
         bool composite = CompositeToolRules.IsComposite(kind);
@@ -835,7 +854,9 @@ internal sealed partial class ToolEditor : Form
             } : null,
             Advanced = advanced ? new AdvancedLimits((AdvancedMetric)_advancedMetric.SelectedItem!,
                 segmented && _advancedDark.Checked, (double)_advancedNominal.Value,
-                (double)_advancedMinimum.Value, (double)_advancedMaximum.Value) : null,
+                (double)_advancedMinimum.Value, (double)_advancedMaximum.Value)
+                { CandidateMaximumArea = AdvancedToolRules.SupportsSegmentation(kind) && _candidateMaximumArea.Value >= 0
+                    ? (int)_candidateMaximumArea.Value : null } : null,
             Composite = composite ? new CompositeSettings(
                 kind != ToolKind.RingMeasurement && _worldLength.Checked,
                 kind == ToolKind.ContourArea ? 0 : (double)_compositeRms.Value,
@@ -847,6 +868,8 @@ internal sealed partial class ToolEditor : Form
             Preprocessing = kind == ToolKind.Preprocess ? new PreprocessingSettings(
                 (PreprocessingKind)_preprocessKind.SelectedItem!, (double)_preprocessP1.Value,
                 (double)_preprocessP2.Value, (int)_preprocessKernel.SelectedItem!) { ApplyToGolden = _preprocessGolden.Checked } : null,
+            PreprocessingSteps = kind != ToolKind.Preprocess && _preprocessingSteps.Count > 0 ? _preprocessingSteps.ToArray() : null,
+            AutomaticRoi = _automaticRoi.Checked,
             Ai = AiToolRules.IsAi(kind) && _aiSelection is { } ai && _aiTask == AiToolRules.Task(kind) &&
                 (kind == ToolKind.AiAnomalyDetection || _aiClass.SelectedItem is ClassChoice)
                 ? ai with { AcceptedClass = kind == ToolKind.AiAnomalyDetection ? 0 : ((ClassChoice)_aiClass.SelectedItem!).Index,

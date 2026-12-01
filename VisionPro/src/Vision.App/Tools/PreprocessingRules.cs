@@ -3,6 +3,8 @@ namespace VisionPro;
 /// <summary>Native 前處理參數契約；實際位元深度與 ROI 仍由原生程式嚴格驗證。</summary>
 internal static class PreprocessingRules
 {
+    /// <summary>限制單一量測工具的前處理步數。</summary>
+    internal const int MaximumSteps = 16;
     internal sealed record Parameter(string Name, decimal Minimum, decimal Maximum, decimal Initial, int Decimals = 3);
     internal sealed record Definition(string Name, Parameter? First = null, Parameter? Second = null, int[]? Kernels = null);
 
@@ -58,14 +60,36 @@ internal static class PreprocessingRules
 
     internal static bool WholeImageOnly(PreprocessingKind kind) => NativePreprocessing.OutputsMono(kind);
 
+    /// <summary>判斷啟用工具是否需要同時處理基準圖。</summary>
+    internal static bool UsesGolden(InspectionTool tool) => tool.Preprocessing?.ApplyToGolden == true ||
+        tool.PreprocessingSteps?.Any(step => step.ApplyToGolden) == true;
+
+    /// <summary>驗證獨立節點與工具自有前處理，維持兩者不同的影像作用範圍。</summary>
     internal static void Validate(InspectionTool tool, byte[]? golden, bool ready)
     {
-        if (tool.Kind != ToolKind.Preprocess)
+        if (tool.Kind == ToolKind.Preprocess)
+        {
+            if (tool.PreprocessingSteps is not null || tool.Preprocessing is null)
+                throw new ArgumentException("獨立前處理工具必須包含單一前處理設定。");
+            ValidateStep(tool.Preprocessing, tool.Region);
+        }
+        else
         {
             if (tool.Preprocessing is not null) throw new ArgumentException("前處理設定與工具類型不符。");
-            return;
+            if (tool.PreprocessingSteps is { } steps)
+            {
+                if (steps.Length is < 1 or > MaximumSteps)
+                    throw new ArgumentException($"工具前處理須包含 1 至 {MaximumSteps} 步。");
+                foreach (var step in steps) ValidateStep(step);
+            }
         }
-        var p = tool.Preprocessing;
+        if (ready && tool.Enabled && golden is null && UsesGolden(tool))
+            throw new ArgumentException($"工具「{tool.Name}」的前處理需要基準圖。");
+    }
+
+    /// <summary>依運算定義檢查參數與核大小，並檢查是否允許局部 ROI。</summary>
+    internal static void ValidateStep(PreprocessingSettings? p, Roi? region = null)
+    {
         if (p is null || !Enum.IsDefined(p.Kind)) throw new ArgumentException("缺少有效的影像前處理設定。");
         var d = Describe(p.Kind);
         static bool Valid(Parameter? parameter, double value) => double.IsFinite(value) &&
@@ -74,9 +98,8 @@ internal static class PreprocessingRules
         if (!Valid(d.First, p.Parameter1) || !Valid(d.Second, p.Parameter2) ||
             (d.Kernels is null ? p.Kernel != 0 : !d.Kernels.Contains(p.Kernel)) ||
             (p.Kind is PreprocessingKind.Normalize or PreprocessingKind.Canny && p.Parameter1 >= p.Parameter2) ||
-            (WholeImageOnly(p.Kind) && tool.Region is not null) ||
-            (ready && tool.Enabled && p.ApplyToGolden && golden is null))
-            throw new ArgumentException($"工具「{tool.Name}」的前處理參數、核大小、ROI 或基準圖設定無效。");
+            (WholeImageOnly(p.Kind) && region is not null))
+            throw new ArgumentException("前處理參數、核大小或 ROI 無效。");
     }
 }
 
@@ -86,6 +109,28 @@ internal sealed class InspectionImagePipeline(VisionImage candidate, VisionImage
     private VisionImage? _candidate, _reference;
     internal VisionImage Candidate => _candidate ?? candidate;
     internal VisionImage? Reference => _reference ?? reference;
+
+    /// <summary>依序處理工具輸入，只有指定預覽索引時才另外持有該步影像。</summary>
+    internal VisionImage? ApplySequence(PreprocessingSettings[]? steps, int? previewIndex, Action checkBoundary)
+    {
+        if (steps is null) return null;
+        VisionImage? selected = null;
+        try
+        {
+            for (int index = 0; index < steps.Length; index++)
+            {
+                checkBoundary();
+                Apply(steps[index], null, null);
+                if (index == previewIndex) selected = NativePixelAccess.Retain(Candidate);
+            }
+            return selected;
+        }
+        catch
+        {
+            selected?.Dispose();
+            throw;
+        }
+    }
 
     internal void Apply(PreprocessingSettings settings, Roi? candidateRegion, Roi? referenceRegion)
     {

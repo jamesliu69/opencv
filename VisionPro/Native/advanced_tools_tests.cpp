@@ -95,6 +95,46 @@ void blobs() {
     check(vp_analyze_contour_details(tiny.get(),nullptr,100,0,1,&detail));
     expect(detail.contour_count==1 && !detail.geometry_valid,"Degenerate contour must not produce geometry.");
 }
+
+// 驗證 16-bit 原始門檻、面積上下限、自動檢區及各階段的全圖像素位置。
+void segmentation_preview() {
+    cv::Mat pixels(30, 40, CV_16UC1, cv::Scalar(30000));
+    pixels(cv::Rect(6, 8, 10, 6)).setTo(30001);
+    pixels(cv::Rect(20, 20, 4, 3)).setTo(30001);
+    pixels.at<uint16_t>(15, 10) = 30001;
+    auto image = raw(pixels, 1);
+    const VpRect search{2, 3, 30, 25};
+    for (int stage = 0; stage <= 2; ++stage) {
+        void* handle = nullptr;
+        VpRect detected{};
+        check(vp_segmentation_preview(image.get(), &search, 30000.5, 0, 2, 20, stage, &detected, &handle));
+        Image preview(handle, vp_image_release);
+        int width, height, depth, channels, stride;
+        check(vp_image_info(preview.get(), &width, &height, &depth, &channels, &stride));
+        expect(width == 40 && height == 30 && depth == 8 && channels == 1, "Segmentation image metadata mismatch.");
+        expect(detected.x == 19 && detected.y == 19 && detected.width == 6 && detected.height == 5,
+            "Automatic ROI must enclose the qualifying candidate with one-pixel margin.");
+        cv::Mat display(height, width, CV_8UC3);
+        check(vp_preview(preview.get(), display.data, static_cast<int>(display.total() * display.elemSize()),
+            static_cast<int>(display.step[0])));
+        cv::Mat gray;
+        cv::cvtColor(display, gray, cv::COLOR_BGR2GRAY);
+        expect(cv::countNonZero(gray) == (stage == 0 ? 73 : stage == 1 ? 12 : 10), "Segmentation stage pixel count mismatch.");
+        expect(gray.at<unsigned char>(20, 20) == 255 && gray.at<unsigned char>(0, 0) == 0,
+            "Segmentation lost original-image coordinates.");
+        expect(gray.at<unsigned char>(8, 6) == (stage == 0 ? 255 : 0), "Maximum-area candidate filtering mismatch.");
+        expect(gray.at<unsigned char>(15, 10) == (stage == 0 ? 255 : 0), "Minimum-area candidate filtering mismatch.");
+    }
+    void* invalid = reinterpret_cast<void*>(1);
+    expect(vp_segmentation_preview(image.get(), &search, 30000.5, 0, 2, 1, 0, nullptr, &invalid) != 0 && !invalid,
+        "Invalid area range did not clear the output handle.");
+    invalid = reinterpret_cast<void*>(1);
+    expect(vp_segmentation_preview(image.get(), &search, 30000.5, 0, 2, 20, 3, nullptr, &invalid) != 0 && !invalid,
+        "Invalid stage did not clear the output handle.");
+    VpBlobAnalysis unchanged{};
+    check(vp_analyze_blobs(image.get(), &search, 30000.5, 0, 2, &unchanged));
+    expect(unchanged.count == 2 && unchanged.total_area_px == 72, "Preview mutated its source image.");
+}
 void shapes() {
     cv::Mat line(100,120,CV_16UC1,cv::Scalar(42000));
     line(cv::Rect(25,38,51,1)).setTo(42001);
@@ -159,7 +199,7 @@ void color() {
 }
 int main() {
     try {
-        blobs(); shapes(); color();
+        blobs(); segmentation_preview(); shapes(); color();
         std::cout << "Native advanced blob, geometry and CIE76 truth checks passed\n";
         return 0;
     } catch (const std::exception& e) {

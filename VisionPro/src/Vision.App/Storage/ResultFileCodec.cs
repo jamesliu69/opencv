@@ -75,6 +75,7 @@ internal static class ResultFileCodec
         Enum.TryParse<InspectionStatus>(value, false, out var status) && Enum.IsDefined(status) && status.ToString() == value
             ? status : throw new InvalidDataException("檢測狀態無效。");
 
+    /// <summary>編碼既有 Results/2 XML，疊圖來源工具採選擇性節點保存。</summary>
     internal static XElement Encode(Stored stored)
     {
         var r = stored.Record;
@@ -96,6 +97,7 @@ internal static class ResultFileCodec
             stored.SourceFile is null ? null : new XElement("SourceFile", stored.SourceFile),
             stored.OverlayFile is null ? null : new XElement("OverlayFile", stored.OverlayFile),
             stored.OverlayHash is null ? null : new XElement("OverlayHash", stored.OverlayHash),
+            r.OverlayToolId is Guid overlayTool ? new XElement("OverlayToolId", overlayTool.ToString("N")) : null,
             new XElement("Tools", r.Tools.Select(t => new XElement("Tool",
                 new XAttribute("id", t.ToolId.ToString("N")), Text("Name", t.Name),
                 t.ToolVersion is null ? null : Text("ToolVersion", t.ToolVersion),
@@ -129,6 +131,7 @@ internal static class ResultFileCodec
                             new XAttribute("x", p.X), new XAttribute("y", p.Y)))))))))));
     }
 
+    /// <summary>讀取檢測紀錄，保留缺少疊圖工具識別的既有資料相容性。</summary>
     internal static Stored Decode(XElement root)
     {
         if (root.Name != "Inspection" || Attr(root, "format") != "2")
@@ -167,7 +170,9 @@ internal static class ResultFileCodec
             Get(root, "RecipeHash"), Get(root, "Source"), Get(root, "SourceHash"),
             Status(Get(root, "Status")), XmlConvert.ToDouble(Get(root, "ElapsedMs")), Get(root, "Detail"), tools)
             { Actor = Optional(root, "Actor"), CameraId = Get(root, "Camera"),
-                TriggerId = Guid.ParseExact(Get(root, "TriggerId"), "N") };
+                TriggerId = Guid.ParseExact(Get(root, "TriggerId"), "N"),
+                OverlayToolId = UniqueOptional(root, "OverlayToolId") is { } overlayTool
+                    ? Guid.ParseExact(overlayTool.Value, "N") : null };
         if (root.Element("Frame") is { } frame)
         {
             if (record.TriggerId is not Guid triggerId || string.IsNullOrWhiteSpace(record.CameraId) ||
@@ -184,11 +189,15 @@ internal static class ResultFileCodec
             Optional(root, "SourceFile"), Optional(root, "OverlayFile"), Optional(root, "OverlayHash"));
     }
 
+    /// <summary>驗證工件與 Frame 關聯，並要求疊圖來源唯一對應已保存工具。</summary>
     internal static void ValidateFrame(InspectionRecord record)
     {
         if (record.RequestId == Guid.Empty || record.TriggerId is not Guid trigger || trigger == Guid.Empty ||
             string.IsNullOrWhiteSpace(record.CameraId))
             throw new InvalidDataException("工件、觸發或影像來源識別不可為空。");
+        if (record.OverlayToolId is Guid overlayTool &&
+            (overlayTool == Guid.Empty || record.Tools.Count(tool => tool.ToolId == overlayTool) != 1))
+            throw new InvalidDataException("疊圖來源工具識別無效或無法唯一配對。");
         if (record.Frame is not { } frame)
         {
             if (record.Status is InspectionStatus.OK or InspectionStatus.NG)

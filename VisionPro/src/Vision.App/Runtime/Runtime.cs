@@ -4,6 +4,10 @@ using System.Globalization;
 
 namespace VisionPro;
 
+/// <summary>指定工程預覽的取像原圖、單步前處理輸出或候選分割階段。</summary>
+internal readonly record struct ToolStagePreview(int? PreprocessingIndex, SegmentationPreviewStage? Segmentation,
+    bool Original = false);
+
 /// <summary>單工件執行，原生呼叫返回後才確認停止或逾時；完成紀錄持久化之前不回傳判定。</summary>
 internal sealed class Runtime
 {
@@ -72,13 +76,14 @@ internal sealed class Runtime
 
     internal Task<InspectionOutput> InspectAsync(PublishedRecipe recipe, string source, string serial, string lot,
         TimeSpan timeout, CancellationToken token, bool persist = true, bool render = true, string? actor = null,
-        Guid? requestId = null, Guid? renderToolId = null) => InspectAsync(recipe, new FileImageSource(source), source, serial, lot,
-            timeout, token, persist, render, actor, requestId, renderToolId: renderToolId);
+        Guid? requestId = null, Guid? renderToolId = null, ToolStagePreview? toolStage = null) =>
+        InspectAsync(recipe, new FileImageSource(source), source, serial, lot,
+            timeout, token, persist, render, actor, requestId, renderToolId: renderToolId, toolStage: toolStage);
 
     internal Task<InspectionOutput> InspectAsync(PublishedRecipe recipe, IImageSource imageSource, string source,
         string serial, string lot, TimeSpan timeout, CancellationToken token, bool persist = true,
         bool render = true, string? actor = null, Guid? requestId = null, Guid? triggerId = null,
-        Guid? renderToolId = null)
+        Guid? renderToolId = null, ToolStagePreview? toolStage = null)
     {
         ArgumentNullException.ThrowIfNull(recipe);
         ArgumentNullException.ThrowIfNull(imageSource);
@@ -94,6 +99,18 @@ internal sealed class Runtime
         if (renderToolId.HasValue && (persist || !render ||
             !recipe.Recipe.Tools.Any(t => t.Id == renderToolId && t.Enabled)))
             throw new ArgumentException("指定工具影像僅限啟用工具的非持久化預覽。", nameof(renderToolId));
+        if (toolStage is { } stage)
+        {
+            var selected = recipe.Recipe.Tools.FirstOrDefault(t => t.Id == renderToolId);
+            if (selected is null || ((stage.PreprocessingIndex, stage.Segmentation, stage.Original) switch
+                {
+                    (null, null, true) => false,
+                    (int index, null, false) => index < 0 || index >= (selected.PreprocessingSteps?.Length ?? 0),
+                    (null, { } segmentation, false) => !Enum.IsDefined(segmentation) || !AdvancedToolRules.SupportsSegmentationPreview(selected),
+                    _ => true
+                }))
+                throw new ArgumentException("工具未提供指定的影像階段。", nameof(toolStage));
+        }
         string cameraId = imageSource.CameraId;
         ArgumentException.ThrowIfNullOrWhiteSpace(cameraId);
         // 無等待佇列：第二個請求必須由呼叫端重試，不會混用影像或覆寫上一個請求。
@@ -114,14 +131,15 @@ internal sealed class Runtime
         var timer = Stopwatch.StartNew();
         var timestamp = DateTimeOffset.UtcNow;
         return Task.Run(() => RunAsync(recipe, imageSource, source, serial, lot, timeout, token,
-            persist, render, actor, new ImageRequest(request, triggerId ?? request), cameraId, timer, timestamp, renderToolId));
+            persist, render, actor, new ImageRequest(request, triggerId ?? request), cameraId, timer, timestamp,
+            renderToolId, toolStage));
     }
 
     /// <summary>取得原始工件、先套用綁定校正，再執行工具並保存完整結果。</summary>
     private async Task<InspectionOutput> RunAsync(PublishedRecipe snapshot, IImageSource imageSource,
         string source, string serial, string lot, TimeSpan timeout, CancellationToken token, bool persist,
         bool render, string? actor, ImageRequest request, string cameraId, Stopwatch timer, DateTimeOffset timestamp,
-        Guid? renderToolId)
+        Guid? renderToolId, ToolStagePreview? toolStage)
     {
         Guid requestId = request.RequestId;
         var log = AppLog.For("Inspection", "Runtime", "INSPECTION")
@@ -143,6 +161,7 @@ internal sealed class Runtime
         string sourceHash = "";
         string detail = "";
         string overlayName = "";
+        Guid? overlayToolId = null;
         Recipe? executionRecipe = null;
         InspectionStatus status = InspectionStatus.NOT_INSPECTED;
         bool transferred = false;
@@ -215,18 +234,19 @@ internal sealed class Runtime
                         corrected is null ? PlanarImagePlane.Raw : PlanarImagePlane.Undistorted, planeIdentity);
                 }
                 using var referenceOriginal = copy.Recipe.Tools.Any(t => t.Enabled &&
-                    (RecipeRepository.RequiresGolden(t.Kind) || t.Preprocessing?.ApplyToGolden == true))
+                    (RecipeRepository.RequiresGolden(t.Kind) || PreprocessingRules.UsesGolden(t)))
                     ? NativeInspector.Open(copy.GoldenSample!) : null;
                 using var referenceCorrected = referenceOriginal is null ? null :
                     PrepareFrame(copy, referenceOriginal, preparationTime);
                 var reference = referenceCorrected ?? referenceOriginal;
+                bool renderTools = render && toolStage?.Original != true;
                 if (copy.Recipe.FlowParallelism.HasValue)
                 {
                     using var graph = await FlowExecutor.RunAsync(copy.Recipe, candidate, reference, tools,
-                        render, renderToolId, _models, _ocr, serial, lot, deadline.Token, CheckBoundary,
+                        renderTools, renderToolId, _models, _ocr, serial, lot, deadline.Token, CheckBoundary,
                         row => log.Information("DAG 工具 {Tool} 判定 {Status}，耗時 {ElapsedMs:F3} ms，缺陷 {Count}",
                             row.Name, row.Status, row.ElapsedMs, row.Findings.Length),
-                        calibration: copy.Calibration ?? copy.Recipe.Calibration).ConfigureAwait(false);
+                        calibration: copy.Calibration ?? copy.Recipe.Calibration, toolStage: toolStage).ConfigureAwait(false);
                     status = graph.Status;
                     overlay = graph.Overlay;
                     displayImage = graph.Display;
@@ -235,6 +255,7 @@ internal sealed class Runtime
                     displayProcessed = graph.Processed;
                     displayPlane = corrected is null ? PlanarImagePlane.Raw : PlanarImagePlane.Undistorted;
                     overlayName = graph.OverlayName;
+                    overlayToolId = graph.OverlayToolId;
                 }
                 else
                 {
@@ -256,13 +277,17 @@ internal sealed class Runtime
                     try
                     {
                         var effectiveTool = tool;
-                        bool renderStep = render && (!renderToolId.HasValue || tool.Id == renderToolId.Value);
+                        bool renderStep = renderTools && (!renderToolId.HasValue || tool.Id == renderToolId.Value);
+                        var requestedStage = renderStep ? toolStage : null;
                         if (tool.UseFixture)
                         {
                             if (fixtureOffset is not { } offset)
                                 throw new InvalidDataException("尚未建立有效 Fixture。");
                             effectiveTool = TranslateFixture(tool, offset, pipeline.Candidate.Width, pipeline.Candidate.Height);
                         }
+                        using var local = new InspectionImagePipeline(pipeline.Candidate, pipeline.Reference);
+                        using var stepImage = local.ApplySequence(effectiveTool.PreprocessingSteps,
+                            requestedStage?.PreprocessingIndex, CheckBoundary);
                         if (tool.Kind == ToolKind.Preprocess)
                         {
                             pipeline.Apply(tool.Preprocessing!, effectiveTool.Region, tool.Region);
@@ -271,9 +296,11 @@ internal sealed class Runtime
                                 renderStep ? NativeInspector.Preview(pipeline.Candidate) : null);
                         }
                         else
-                            native = ToolExecutor.Execute(pipeline.Candidate, pipeline.Reference, effectiveTool, renderStep,
+                            native = ToolExecutor.Execute(local.Candidate, local.Reference, effectiveTool, renderStep && stepImage is null,
                                 _models, deadline.Token, copy.Recipe.PlanarCalibration, _ocr, serial, lot,
-                                calibration: copy.Calibration ?? copy.Recipe.Calibration);
+                                calibration: copy.Calibration ?? copy.Recipe.Calibration, previewStage: requestedStage?.Segmentation);
+                        if (stepImage is not null)
+                            native = native with { Overlay = NativeInspector.Preview(stepImage) };
                         if (native.FixtureOffset is { } established)
                         {
                             if (!native.Passed || tool.Template?.EstablishFixture != true ||
@@ -295,16 +322,18 @@ internal sealed class Runtime
                         {
                             // Translation overlays are drawn in reference coordinates, including
                             // invalid borders. Do not associate candidate samples with them.
-                            var nextDisplay = tool.Kind == ToolKind.GoldenDifference &&
-                                tool.Alignment == AlignmentMode.Translation
-                                ? null : NativePixelAccess.Retain(pipeline.Candidate);
+                            var nextDisplay = requestedStage?.Segmentation is not null ||
+                                (stepImage is null && tool.Kind == ToolKind.GoldenDifference && tool.Alignment == AlignmentMode.Translation)
+                                ? null : NativePixelAccess.Retain(stepImage ??
+                                    (tool.Kind == ToolKind.Preprocess ? pipeline.Candidate : local.Candidate));
                             displayImage?.Dispose();
                             displayImage = nextDisplay;
-                            displayProcessed = processed;
+                            displayProcessed = processed || tool.PreprocessingSteps is not null;
                             displayPlane = corrected is null ? PlanarImagePlane.Raw : PlanarImagePlane.Undistorted;
                             overlay?.Dispose();
                             overlay = native.Overlay;
                             overlayName = tool.Name;
+                            overlayToolId = tool.Id;
                             native = native with { Overlay = null };
                         }
                         if (stepStatus == InspectionStatus.ERROR)
@@ -326,6 +355,13 @@ internal sealed class Runtime
                 }
                 CheckBoundary();
                 if (!judged && status == InspectionStatus.OK) status = InspectionStatus.NOT_INSPECTED;
+                }
+                if (toolStage?.Original == true)
+                {
+                    overlay = NativeInspector.Preview(frame.Image);
+                    displayImage = NativePixelAccess.Retain(frame.Image);
+                    displayPlane = PlanarImagePlane.Raw;
+                    overlayName = "取像原圖";
                 }
                 detail = status == InspectionStatus.OK ? "所有啟用工具均符合允收規則。" :
                     status == InspectionStatus.NOT_INSPECTED ? "只執行影像前處理；未進行工件判定。" :
@@ -394,7 +430,8 @@ internal sealed class Runtime
 
             var record = new InspectionRecord(requestId, serial, lot, timestamp, snapshot.Recipe.Id, snapshot.Recipe.Version,
                 snapshot.Hash, source, sourceHash, status, timer.Elapsed.TotalMilliseconds, detail, tools.ToArray())
-                { Actor = actor, CameraId = cameraId, TriggerId = request.TriggerId, Frame = frameMetadata };
+                { Actor = actor, CameraId = cameraId, TriggerId = request.TriggerId, Frame = frameMetadata,
+                    OverlayToolId = overlay is null ? null : overlayToolId };
             if (persist)
             {
                 try { _results.Insert(record, encoded, overlayBytes); }

@@ -3,6 +3,7 @@
 #include "bridge_support.h"
 #include <opencv2/geometry.hpp>
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -34,11 +35,14 @@ struct Components {
     int count = 0, total = 0, largest = 0;
 };
 
-Components segment(const void* handle, const VpRect* roi, double threshold, int dark, int minimum_area) {
+// 依原始 DN 與連通元件面積建立共用候選集合；上限未指定時保留既有量測行為。
+Components segment(const void* handle, const VpRect* roi, double threshold, int dark, int minimum_area,
+    int maximum_area = INT_MAX) {
     const auto& source = checked_image(handle);
     require(std::isfinite(threshold) && threshold >= 0 &&
         threshold <= (source.depth() == CV_16U ? 65535 : 255) &&
-        (dark == 0 || dark == 1) && minimum_area > 0, "Invalid segmentation threshold, polarity or minimum area.");
+        (dark == 0 || dark == 1) && minimum_area > 0 && maximum_area >= minimum_area,
+        "Invalid segmentation threshold, polarity or area range.");
     Components result;
     result.roi = checked_roi(roi, source.size());
     // 浮點門檻比較採原始 DN，不使用顯示影像或 8-bit 降階。
@@ -49,7 +53,7 @@ Components segment(const void* handle, const VpRect* roi, double threshold, int 
         result.centroids, 8, CV_32S);
     for (int i = 1; i < labels; ++i) {
         const int area = result.stats.at<int>(i, cv::CC_STAT_AREA);
-        if (area < minimum_area) continue;
+        if (area < minimum_area || area > maximum_area) continue;
         ++result.count;
         result.total += area;
         if (!result.largest || area > result.stats.at<int>(result.largest, cv::CC_STAT_AREA) ||
@@ -70,6 +74,21 @@ cv::Rect bounds(const Components& c) {
 cv::Mat component_mask(const Components& c, const cv::Rect& box) {
     cv::Mat mask;
     cv::compare(c.labels(box), c.largest, mask, cv::CMP_EQ);
+    return mask;
+}
+
+// 以與量測相同的連通元件面積條件建立 ROI 遮罩，保留孔洞與物件間的空白。
+cv::Mat filtered_mask(const Components& c, int minimum_area, int maximum_area = INT_MAX) {
+    std::vector<unsigned char> included(static_cast<size_t>(c.stats.rows), 0);
+    for (int i = 1; i < c.stats.rows; ++i)
+        included[i] = c.stats.at<int>(i, cv::CC_STAT_AREA) >= minimum_area &&
+            c.stats.at<int>(i, cv::CC_STAT_AREA) <= maximum_area ? 255 : 0;
+    cv::Mat mask(c.labels.size(), CV_8UC1);
+    for (int y = 0; y < c.labels.rows; ++y) {
+        const auto* labels = c.labels.ptr<int>(y);
+        auto* row = mask.ptr<unsigned char>(y);
+        for (int x = 0; x < c.labels.cols; ++x) row[x] = included[labels[x]];
+    }
     return mask;
 }
 
@@ -199,6 +218,45 @@ VpColorDifference color_difference(const cv::Mat& a, const cv::Mat& b, const std
 }
 }
 
+// 將實際分割與面積篩選步驟輸出為原圖座標的獨立 8-bit 遮罩影像。
+int vp_segmentation_preview(const void* image, const VpRect* roi, double threshold,
+    int dark, int minimum_area, int maximum_area, int stage, VpRect* detected_roi, void** output) {
+    return vw::guard([&] {
+        require(output, "Missing segmentation preview output.");
+        *output = nullptr;
+        if (detected_roi) *detected_roi = {};
+        require(stage >= 0 && stage <= 2, "Invalid segmentation preview stage.");
+        const auto c = segment(image, roi, threshold, dark, minimum_area, maximum_area);
+        cv::Mat mask;
+        if (stage == 0) cv::compare(c.labels, 0, mask, cv::CMP_GT);
+        else mask = filtered_mask(c, minimum_area, maximum_area);
+        if (detected_roi) {
+            cv::Rect detected;
+            for (int i = 1; i < c.stats.rows; ++i) {
+                const int area = c.stats.at<int>(i, cv::CC_STAT_AREA);
+                if (area < minimum_area || area > maximum_area) continue;
+                const cv::Rect box(c.stats.at<int>(i, cv::CC_STAT_LEFT), c.stats.at<int>(i, cv::CC_STAT_TOP),
+                    c.stats.at<int>(i, cv::CC_STAT_WIDTH), c.stats.at<int>(i, cv::CC_STAT_HEIGHT));
+                detected |= box;
+            }
+            if (detected.empty()) detected = c.roi;
+            else {
+                detected += c.roi.tl();
+                detected = cv::Rect(detected.x - 1, detected.y - 1, detected.width + 2, detected.height + 2) & c.roi;
+            }
+            *detected_roi = {detected.x, detected.y, detected.width, detected.height};
+        }
+        cv::Mat preview(checked_image(image).size(), CV_8UC1, cv::Scalar(0));
+        if (stage == 2) {
+            std::vector<std::vector<cv::Point>> contours;
+            cv::findContours(mask, contours, cv::RETR_LIST, cv::CHAIN_APPROX_SIMPLE);
+            cv::drawContours(preview, contours, -1, cv::Scalar(255), 1, cv::LINE_8,
+                cv::noArray(), INT_MAX, c.roi.tl());
+        } else mask.copyTo(preview(c.roi));
+        *output = new cv::Mat(std::move(preview));
+    });
+}
+
 int vp_analyze_blobs(const void* image, const VpRect* roi, double threshold,
     int dark, int minimum_area, VpBlobAnalysis* output) {
     return vw::guard([&] {
@@ -225,6 +283,7 @@ int vp_analyze_blobs(const void* image, const VpRect* roi, double threshold,
     });
 }
 
+// 由通過面積篩選的共用遮罩取得完整輪廓階層，並量測最大元件的幾何細節。
 int vp_analyze_contour_details(const void* image, const VpRect* roi, double threshold,
     int dark, int minimum_area, VpContourDetails* output) {
     return vw::guard([&] {
@@ -232,15 +291,7 @@ int vp_analyze_contour_details(const void* image, const VpRect* roi, double thre
         *output = {};
         const auto c = segment(image, roi, threshold, dark, minimum_area);
         if (!c.count) return;
-        std::vector<unsigned char> included(static_cast<size_t>(c.stats.rows), 0);
-        for (int i=1; i<c.stats.rows; ++i)
-            included[i] = c.stats.at<int>(i, cv::CC_STAT_AREA) >= minimum_area ? 255 : 0;
-        cv::Mat filtered(c.labels.size(), CV_8UC1);
-        for (int y=0; y<c.labels.rows; ++y) {
-            const auto* labels=c.labels.ptr<int>(y);
-            auto* row=filtered.ptr<unsigned char>(y);
-            for (int x=0; x<c.labels.cols; ++x) row[x]=included[labels[x]];
-        }
+        cv::Mat filtered = filtered_mask(c, minimum_area);
         std::vector<std::vector<cv::Point>> contours;
         std::vector<cv::Vec4i> hierarchy;
         cv::findContours(filtered, contours, hierarchy, cv::RETR_TREE, cv::CHAIN_APPROX_SIMPLE);
