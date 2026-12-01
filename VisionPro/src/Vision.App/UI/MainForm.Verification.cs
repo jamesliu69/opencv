@@ -18,6 +18,23 @@ internal sealed partial class MainForm
             if (!condition) throw new InvalidDataException(message);
             report.WriteLine("PASS " + message);
         }
+        /// <summary>依 sRGB 相對亮度檢查實際控制項前景與背景的文字對比。</summary>
+        double ContrastRatio(Color foreground, Color background)
+        {
+            /// <summary>將顏色的線性 RGB 加權為相對亮度。</summary>
+            double Luminance(Color color)
+            {
+                /// <summary>將單一 sRGB 分量轉換為線性值。</summary>
+                double Linear(byte component)
+                {
+                    double value = component / 255d;
+                    return value <= .04045 ? value / 12.92 : Math.Pow((value + .055) / 1.055, 2.4);
+                }
+                return .2126 * Linear(color.R) + .7152 * Linear(color.G) + .0722 * Linear(color.B);
+            }
+            double front = Luminance(foreground), back = Luminance(background);
+            return (Math.Max(front, back) + .05) / (Math.Min(front, back) + .05);
+        }
         // 尚未顯示的表單其子控件沒有視窗控制代碼，直接 DrawToBitmap 只會得到空白客戶區；
         // 因此先移到所有螢幕之外短暫顯示，取得與實際操作相同的外觀後立即隱藏。
         void Snapshot(Form form, string name)
@@ -200,6 +217,17 @@ internal sealed partial class MainForm
                                     form._productionBatchBar.ClientRectangle.Contains(control.Bounds)),
                                 $"{size.Width}x{size.Height} 底部批次進度、暫停與停止完整可見");
                         }
+                        else
+                        {
+                            RequireCheck(form._historyRecipeLabel.Top < form._historyRecipe.Bottom &&
+                                form._historyRequestLabel.Top < form._historyRequest.Bottom &&
+                                form._historyCameraLabel.Top < form._historyCamera.Bottom &&
+                                form._historyRecipe.Left >= form._historyRecipeLabel.Right &&
+                                form._historyRequest.Left >= form._historyRequestLabel.Right &&
+                                form._historyCamera.Left >= form._historyCameraLabel.Right &&
+                                form._historyCancelButton.Top < form._historyCamera.Bottom,
+                                $"{size.Width}x{size.Height} 歷史查詢欄位與標籤維持同列，操作按鈕無須換行");
+                        }
                     }
                     Snapshot(form, $"{size.Width}x{size.Height}-{tab.Name}");
                 }
@@ -301,6 +329,11 @@ internal sealed partial class MainForm
                 form._runtime.State == RuntimeState.Ready && form._productionStatus.Text == "NG" &&
                 form._systemStatus.Text.Contains("Runtime：Ready", StringComparison.Ordinal),
                 "量產 UI 繼續、原生 OK/NG、真實紀錄、進度及底部機台狀態");
+            RequireCheck(form._productionStatus.BackColor == Color.FromArgb(255, 218, 222) &&
+                ContrastRatio(form._productionStatus.ForeColor, form._productionStatus.BackColor) >= 4.5 &&
+                ContrastRatio(form._footer.ForeColor, form._footer.BackColor) >= 4.5 &&
+                ContrastRatio(form._systemStatus.ForeColor, form._systemStatus.BackColor) >= 4.5,
+                "量產 NG 以粉紅底顯示，判定與底部訊息文字對比至少 4.5:1");
             int firstGray = FixtureDetailGray(form._productionDetailImage);
             RequireCheck(form._productionFinding is { Enabled: true, SelectedIndex: 0 } &&
                 form._productionFinding.Items.Count == 2 && form._productionFinding.SelectedItem!.ToString()!.Contains("UI test · NG", StringComparison.Ordinal) &&
@@ -318,6 +351,12 @@ internal sealed partial class MainForm
             form._tabs.SelectedTab = form._historyPage;
             Application.DoEvents();
             RequireCheck(form._historyGrid.Rows.Count == 2, "歷史 UI 顯示兩筆真實工件紀錄");
+            RequireCheck(form._historyGrid.Rows.Cast<DataGridViewRow>().All(row =>
+            {
+                var style = row.Cells[4].InheritedStyle;
+                return ContrastRatio(style.ForeColor, style.BackColor) >= 4.5 &&
+                    ContrastRatio(style.SelectionForeColor, style.SelectionBackColor) >= 4.5;
+            }), "歷史 OK/NG 判定在一般與選中底色上的文字對比至少 4.5:1");
             form._tabs.SelectedTab = form._productionPage;
             Guid? productionRequestId = form._lastProductionRequestId;
             RequireCheck(form._productionHistoryButton.Enabled && productionRequestId.HasValue, "可開啟最近已保存結果");
@@ -385,7 +424,8 @@ internal sealed partial class MainForm
             stoppedBatch.GetAwaiter().GetResult();
             RequireCheck(form._results.Count(new ResultRepository.Filter(Lot: "UI-STOP")).Total == 1 &&
                 form._batchInfo.Text.StartsWith("批次已停止", StringComparison.Ordinal) &&
-                form._runtime.State == RuntimeState.Ready && form._productionStatus.Text == "OK",
+                form._runtime.State == RuntimeState.Ready && form._productionStatus.Text == "OK" &&
+                form._productionStatus.BackColor == Color.FromArgb(211, 241, 209),
                 "底部停止按鈕保留已保存的判定且停止下一工件");
             // 以最小支援解析度 1366 × 768 的工作區走各對話框的正式建構流程；尺寸不另由測試強制縮放。
             var workArea = new Rectangle(0, 0, 1366, 728);

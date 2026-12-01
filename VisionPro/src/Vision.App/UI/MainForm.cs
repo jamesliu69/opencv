@@ -936,7 +936,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         catch (Exception ex) { ReportError(ex); }
     }
 
-    /// <summary>記錄操作錯誤並在深色狀態列提示。</summary>
+    /// <summary>記錄操作錯誤並在狀態列提示。</summary>
     private void ReportError(Exception ex)
     {
         AppLog.For("Alarm", nameof(MainForm), "UI_ERROR").Error(ex, "操作失敗");
@@ -1049,6 +1049,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         ClearProductionResult();
         _productionStatus.Text = "待命";
         _productionStatus.ForeColor = _batchInfo.ForeColor;
+        _productionStatus.BackColor = Color.LemonChiffon;
         _batchInfo.Text = "待命";
         _historyView.Clear();
         _historyImageTitle.Text = "全圖";
@@ -2138,6 +2139,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _progress.Value = 0;
         ClearProductionResult();
         _productionStatus.ForeColor = _batchInfo.ForeColor;
+        _productionStatus.BackColor = Color.LemonChiffon;
         _productionStatus.Text = "等待結果";
         _batchInfo.Text = "準備檢測";
         string batchState = "批次完成";
@@ -2195,6 +2197,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
                     Environment.NewLine + Environment.NewLine + FormatRecord(record);
                 _productionStatus.Text = status.ToString();
                 _productionStatus.ForeColor = StatusColor(status);
+                _productionStatus.BackColor = status switch
+                {
+                    InspectionStatus.OK => Color.FromArgb(211, 241, 209),
+                    InspectionStatus.NG or InspectionStatus.ERROR => Color.FromArgb(255, 218, 222),
+                    _ => Color.LemonChiffon
+                };
                 _progress.Value = done;
                 _batchInfo.Text = $"{done}/{files.Length} · OK {ok} / NG {ng} / 錯誤 {error}";
                 if (status is not (InspectionStatus.OK or InspectionStatus.NG))
@@ -2225,6 +2233,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             ClearProductionResult();
             _productionStatus.Text = "ERROR";
             _productionStatus.ForeColor = StatusColor(InspectionStatus.ERROR);
+            _productionStatus.BackColor = Color.FromArgb(255, 218, 222);
             _productionResult.Text = ex.Message;
             throw;
         }
@@ -2250,13 +2259,13 @@ internal sealed partial class MainForm : Form, IMessageFilter
         }
     }
 
-    /// <summary>提供深色生產與歷史區域使用的判定前景色，搭配獨立狀態文字。</summary>
+    /// <summary>提供淺色生產與歷史區域使用的深色判定文字。</summary>
     private static Color StatusColor(InspectionStatus status) => status switch
     {
-        InspectionStatus.OK => Color.FromArgb(139, 226, 180),
-        InspectionStatus.NG or InspectionStatus.ERROR => Color.FromArgb(255, 177, 170),
-        InspectionStatus.TIMEOUT => Color.FromArgb(244, 206, 144),
-        _ => Color.FromArgb(179, 200, 201)
+        InspectionStatus.OK => Color.FromArgb(0, 80, 0),
+        InspectionStatus.NG or InspectionStatus.ERROR => Color.DarkRed,
+        InspectionStatus.TIMEOUT => Color.FromArgb(112, 64, 0),
+        _ => Color.DarkSlateGray
     };
 
     private static string FormatRecord(InspectionRecord record)
