@@ -8,7 +8,6 @@ namespace VisionPro;
 internal sealed partial class ToolEditor : Form
 {
 
-    private readonly Dictionary<Control, (Label Label, int Row)> _rows = [];
     private readonly string? _dataRoot;
     private readonly string? _actor;
     private readonly Func<bool>? _authorized;
@@ -57,107 +56,6 @@ internal sealed partial class ToolEditor : Form
         _moveRegionUpButton.AccessibleName = _moveRegionUpButton.Text;
         _moveRegionDownButton.AccessibleName = _moveRegionDownButton.Text;
         DialogSizing.FitToWorkingArea(this);
-        _rows.Add(_name, (_nameLabel, 0));
-        _rows.Add(_kind, (_kindLabel, 1));
-        _rows.Add(_enabled, (_enabledLabel, 2));
-        _rows.Add(_alignment, (_alignmentLabel, 10));
-        _rows.Add(_threshold, (_thresholdLabel, 11));
-        _rows.Add(_minArea, (_minAreaLabel, 12));
-        _rows.Add(_minCount, (_minCountLabel, 13));
-        _rows.Add(_maxCount, (_maxCountLabel, 14));
-        _rows.Add(_maxArea, (_maxAreaLabel, 15));
-        _rows.Add(_morphology, (_morphologyLabel, 16));
-        _rows.Add(_kernel, (_kernelLabel, 17));
-        _rows.Add(_qualityDepth, (_qualityDepthLabel, 18));
-        _rows.Add(_minMean, (_minMeanLabel, 19));
-        _rows.Add(_maxMean, (_maxMeanLabel, 20));
-        _rows.Add(_minContrast, (_minContrastLabel, 21));
-        _rows.Add(_minFocus, (_minFocusLabel, 22));
-        _rows.Add(_minDecoded, (_minDecodedLabel, 23));
-        _rows.Add(_maxDecoded, (_maxDecodedLabel, 24));
-        _rows.Add(_expectedText, (_expectedTextLabel, 25));
-        _rows.Add(_referenceX, (_referenceXLabel, 26));
-        _rows.Add(_referenceY, (_referenceYLabel, 27));
-        _rows.Add(_referenceWidth, (_referenceWidthLabel, 28));
-        _rows.Add(_referenceHeight, (_referenceHeightLabel, 29));
-        _rows.Add(_matchScore, (_matchScoreLabel, 30));
-        _rows.Add(_peakGap, (_peakGapLabel, 31));
-        _rows.Add(_caliperAxis, (_caliperAxisLabel, 32));
-        _rows.Add(_edgePolarity, (_edgePolarityLabel, 33));
-        _rows.Add(_minimumGradient, (_minimumGradientLabel, 34));
-        _rows.Add(_measurePair, (_measurePairLabel, 35));
-        _rows.Add(_minimumPx, (_minimumPxLabel, 36));
-        _rows.Add(_maximumPx, (_maximumPxLabel, 37));
-        _rows.Add(_wholeImage, (_wholeImageLabel, 3));
-        _rows.Add(_x, (_xLabel, 5));
-        _rows.Add(_y, (_yLabel, 6));
-        _rows.Add(_width, (_widthLabel, 7));
-        _rows.Add(_height, (_heightLabel, 8));
-        _rows.Add(_establishFixture, (_establishFixtureLabel, 38));
-        _rows.Add(_useFixture, (_useFixtureLabel, 39));
-        _rows.Add(_advancedMetric, (_advancedMetricLabel, 40));
-        _rows.Add(_advancedDark, (_advancedDarkLabel, 41));
-        _rows.Add(_advancedNominal, (_advancedNominalLabel, 42));
-        _rows.Add(_advancedMinimum, (_advancedMinimumLabel, 43));
-        _rows.Add(_advancedMaximum, (_advancedMaximumLabel, 44));
-        _rows.Add(_preprocessKind, (_preprocessKindLabel, 45));
-        _rows.Add(_preprocessP1, (_preprocessP1Label, 46));
-        _rows.Add(_preprocessP2, (_preprocessP2Label, 47));
-        _rows.Add(_preprocessKernel, (_preprocessKernelLabel, 48));
-        _rows.Add(_preprocessGolden, (_preprocessGoldenLabel, 49));
-        _rows.Add(_aiModel, (_aiModelLabel, 50));
-        _rows.Add(_aiClass, (_aiClassLabel, 51));
-        _rows.Add(_aiConfidence, (_aiConfidenceLabel, 52));
-        _rows.Add(_aiMinCount, (_aiMinCountLabel, 53));
-        _rows.Add(_aiMaxCount, (_aiMaxCountLabel, 54));
-        _rows.Add(_aiNms, (_aiNmsLabel, 55));
-        _rows.Add(_aiMinCoverage, (_aiMinCoverageLabel, 56));
-        _rows.Add(_aiMaxCoverage, (_aiMaxCoverageLabel, 57));
-        _rows.Add(_worldLength, (_worldLengthLabel, 58));
-        _rows.Add(_worldNominal, (_worldNominalLabel, 59));
-        _rows.Add(_worldMinimum, (_worldMinimumLabel, 60));
-        _rows.Add(_worldMaximum, (_worldMaximumLabel, 61));
-        _rows.Add(_barcodeKind, (_barcodeKindLabel, 62));
-        _rows.Add(_barcodeMatch, (_barcodeMatchLabel, 63));
-        _rows.Add(_barcodeText, (_barcodeTextLabel, 64));
-        _rows.Add(_ocrData, (_ocrDataLabel, 65));
-        _rows.Add(_ocrLayout, (_ocrLayoutLabel, 66));
-        _rows.Add(_ocrConfidence, (_ocrConfidenceLabel, 67));
-        _rows.Add(_ocrExact, (_ocrExactLabel, 68));
-        _rows.Add(_ocrText, (_ocrTextLabel, 69));
-        _rows.Add(_patternEnabled, (_patternEnabledLabel, 70));
-        _rows.Add(_patternMinAngle, (_patternMinAngleLabel, 71));
-        _rows.Add(_patternMaxAngle, (_patternMaxAngleLabel, 72));
-        _rows.Add(_patternAngleStep, (_patternAngleStepLabel, 73));
-        _rows.Add(_patternMinScale, (_patternMinScaleLabel, 74));
-        _rows.Add(_patternMaxScale, (_patternMaxScaleLabel, 75));
-        _rows.Add(_patternScaleStep, (_patternScaleStepLabel, 76));
-        _rows.Add(_patternAcceptMinAngle, (_patternAcceptMinAngleLabel, 77));
-        _rows.Add(_patternAcceptMaxAngle, (_patternAcceptMaxAngleLabel, 78));
-        _rows.Add(_patternAcceptMinScale, (_patternAcceptMinScaleLabel, 79));
-        _rows.Add(_patternAcceptMaxScale, (_patternAcceptMaxScaleLabel, 80));
-        _rows.Add(_featureDetector, (_featureDetectorLabel, 81));
-        _rows.Add(_featureMatcher, (_featureMatcherLabel, 82));
-        _rows.Add(_featureCount, (_featureCountLabel, 83));
-        _rows.Add(_featureRatio, (_featureRatioLabel, 84));
-        _rows.Add(_featureInliers, (_featureInliersLabel, 85));
-        _rows.Add(_featureInlierRatio, (_featureInlierRatioLabel, 86));
-        _rows.Add(_featureRms, (_featureRmsLabel, 87));
-        _rows.Add(_compositeRms, (_compositeRmsLabel, 88));
-        _rows.Add(_edgeSamples, (_edgeSamplesLabel, 89));
-        _rows.Add(_secondAxis, (_secondAxisLabel, 90));
-        _rows.Add(_secondPolarity, (_secondPolarityLabel, 91));
-        _rows.Add(_positionEnabled, (_positionEnabledLabel, 92));
-        _rows.Add(_positionNominalX, (_positionNominalXLabel, 93));
-        _rows.Add(_positionNominalY, (_positionNominalYLabel, 94));
-        _rows.Add(_positionToleranceX, (_positionToleranceXLabel, 95));
-        _rows.Add(_positionToleranceY, (_positionToleranceYLabel, 96));
-        _rows.Add(_registrationMode, (_registrationModeLabel, 97));
-        _rows.Add(_registrationShift, (_registrationShiftLabel, 98));
-        _rows.Add(_registrationCorrelation, (_registrationCorrelationLabel, 99));
-        _rows.Add(_registrationPeakGap, (_registrationPeakGapLabel, 100));
-        _rows.Add(_registrationResponse, (_registrationResponseLabel, 101));
-        _rows.Add(_registrationAccept, (_registrationAcceptLabel, 102));
         FillChoice<RegistrationMode>(_registrationMode);
         var registration = tool.Registration ?? new RegistrationLimits(RegistrationMode.PhaseCorrelation, 16, .8, .04, .3, 2);
         _registrationMode.SelectedItem = registration.Mode;
@@ -467,16 +365,21 @@ internal sealed partial class ToolEditor : Form
         _ => kind.ToString()
     };
 
+    /// <summary>依欄位所在頁籤收合或展開整列，避免隱藏欄位留下空白。</summary>
     private void ShowFields(bool visible, params Control[] controls)
     {
         foreach (var control in controls)
         {
-            var row = _rows[control];
-            row.Label.Visible = control.Visible = visible;
-            _table.RowStyles[row.Row].Height = visible ? 30 : 0;
+            var table = (TableLayoutPanel)control.Parent!;
+            int row = table.GetRow(control);
+            var label = table.Controls.OfType<Label>().First(label => table.GetRow(label) == row);
+            label.Visible = control.Visible = visible;
+            int height = control is TextBox { Multiline: true } ? 80 : 30;
+            table.RowStyles[row].Height = visible ? height : 0;
         }
     }
 
+    /// <summary>依工具種類更新各頁籤適用的欄位、預設值與操作限制。</summary>
     private void UpdateKind()
     {
         bool quality = _kind.SelectedItem is ToolKind.ImageQuality;
@@ -489,6 +392,7 @@ internal sealed partial class ToolEditor : Form
         bool composite = CompositeToolRules.IsComposite(kind);
         bool edgePair = kind == ToolKind.EdgePairMeasurement;
         bool segmented = advanced && kind is not (ToolKind.ColorDifference or ToolKind.EdgePairMeasurement);
+        _thresholdUnavailable.Visible = !(blob || segmented);
         ShowFields(blob || segmented, _threshold, _minArea);
         ShowFields(blob, _minCount, _maxCount, _maxArea, _morphology, _kernel);
         ShowFields(_kind.SelectedItem is ToolKind.GoldenDifference, _alignment);
@@ -517,6 +421,8 @@ internal sealed partial class ToolEditor : Form
         ShowFields(advanced, _advancedMetric, _advancedNominal, _advancedMinimum, _advancedMaximum);
         ShowFields(segmented, _advancedDark);
         bool preprocessing = kind == ToolKind.Preprocess;
+        _preprocessUnavailable.Visible = !preprocessing;
+        _measurementUnavailable.Visible = preprocessing;
         ShowFields(preprocessing, _preprocessKind, _preprocessGolden);
         ConfigurePreprocessing(false);
         bool ai = AiToolRules.IsAi(kind);
@@ -574,6 +480,7 @@ internal sealed partial class ToolEditor : Form
         _advancedMetric.Refresh();
     }
 
+    /// <summary>依文字辨識工具及比對方式更新可編輯的欄位。</summary>
     private void UpdateTextFields()
     {
         bool barcode = _kind.SelectedItem is ToolKind.Barcode;
@@ -584,8 +491,6 @@ internal sealed partial class ToolEditor : Form
         ShowFields(barcodeLiteral, _barcodeText);
         ShowFields(ocr, _ocrData, _ocrLayout, _ocrConfidence, _ocrExact);
         ShowFields(ocrLiteral, _ocrText);
-        if (barcodeLiteral) _table.RowStyles[_rows[_barcodeText].Row].Height = 80;
-        if (ocrLiteral) _table.RowStyles[_rows[_ocrText].Row].Height = 80;
     }
 
     private void UpdatePatternFields()

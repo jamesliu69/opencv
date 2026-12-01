@@ -592,6 +592,7 @@ internal sealed partial class MainForm
             RunEngineeringDialog(dialog =>
             {
                 RequireCheck(form._dirty && form._product.Text == "Auto draft saved", "關閉並重開工程設定保留未儲存的編輯");
+                dialog.Activate();
                 PumpUntil(() => Form.ActiveForm == dialog);
                 form._autoSaveDraft.Checked = true;
                 form._draftEditTimestamp = Stopwatch.GetTimestamp() - 11 * Stopwatch.Frequency;
@@ -626,10 +627,24 @@ internal sealed partial class MainForm
                 if (control.Name == "_moveRegionUpButton") moveRegionUp = control as Button;
                 if (control.Name == "_moveRegionDownButton") moveRegionDown = control as Button;
                 if (control.Name == "_regionActions") regionActions = control as FlowLayoutPanel;
-                if (control.Name == "_table") regionTable = control as TableLayoutPanel;
                 if (control.Name == "_kind") kindList = control as ComboBox;
                 foreach (Control child in control.Controls) pendingControls.Enqueue(child);
             }
+            regionTable = regionList?.Parent as TableLayoutPanel;
+            var parameterTabs = FindControl<TabControl>(multiRoiEditor, "_parameterTabs");
+            string[] parameterPageNames = ["_generalPage", "_roiPage", "_preprocessPage", "_thresholdPage", "_measurementPage"];
+            string[] parameterPageLabels = ["工具基本", "ROI", "影像前處理", "二值化", "量測與判定"];
+            RequireCheck(parameterTabs.TabPages.Count == parameterPageNames.Length &&
+                parameterTabs.TabPages.Cast<TabPage>().Select(page => page.Name).SequenceEqual(parameterPageNames) &&
+                parameterTabs.TabPages.Cast<TabPage>().Select(page => page.Text).SequenceEqual(parameterPageLabels) &&
+                parameterTabs.SelectedTab?.Name == "_roiPage" &&
+                FindControl<ComboBox>(parameterTabs.TabPages[0], "_kind") == kindList &&
+                FindControl<ListBox>(parameterTabs.TabPages[1], "_regionList") == regionList &&
+                FindControl<ComboBox>(parameterTabs.TabPages[2], "_preprocessKind") is not null &&
+                FindControl<NumericUpDown>(parameterTabs.TabPages[3], "_threshold") is not null &&
+                FindControl<NumericUpDown>(parameterTabs.TabPages[3], "_minArea") is not null &&
+                FindControl<NumericUpDown>(parameterTabs.TabPages[4], "_maxCount") is not null,
+                "ToolEditor 工具基本、ROI、影像前處理、二值化、量測與判定為獨立原生頁籤");
             RequireCheck(regionList is { Items.Count: 2, SelectedIndex: 1 } && regionX is not null &&
                 regionX.Value == secondRegion.X && addRegion is not null && removeRegion is not null &&
                 moveRegionUp is not null && moveRegionDown is not null && kindList is not null &&
@@ -643,6 +658,7 @@ internal sealed partial class MainForm
                 addRegion.TabIndex < removeRegion.TabIndex && removeRegion.TabIndex < moveRegionUp.TabIndex &&
                 moveRegionUp.TabIndex < moveRegionDown.TabIndex,
                 "ToolEditor 多 ROI 清單、像素單位、無障礙名稱及 Tab 順序");
+            SelectToolPage(multiRoiEditor, "_roiPage");
             DialogSizing.Fit(multiRoiEditor, workArea);
             multiRoiEditor.StartPosition = FormStartPosition.Manual;
             multiRoiEditor.Location = new Point(SystemInformation.VirtualScreen.Right + 64,
@@ -655,6 +671,65 @@ internal sealed partial class MainForm
                     addRegion!, removeRegion!, moveRegionUp!, moveRegionDown!];
             RequireCheck(TableContainsControls(regionTable!, multiRegionControls),
                 "1366x728 Bright 多 ROI 清單、座標及操作按鈕不需捲動即可看到");
+            Snapshot(multiRoiEditor, "ToolEditor-ROI");
+            var thresholdInput = FindControl<NumericUpDown>(multiRoiEditor, "_threshold");
+            SelectToolPage(multiRoiEditor, "_thresholdPage");
+            thresholdInput.Value = 73;
+            RequireCheck(thresholdInput.Visible && !regionList!.Visible,
+                "ToolEditor 二值化頁只顯示門檻設定，不混入 ROI 控件");
+            var minimumAreaInput = FindControl<NumericUpDown>(multiRoiEditor, "_minArea");
+            minimumAreaInput.Value = 7;
+            Snapshot(multiRoiEditor, "ToolEditor-Threshold");
+            var maximumCountInput = FindControl<NumericUpDown>(multiRoiEditor, "_maxCount");
+            SelectToolPage(multiRoiEditor, "_measurementPage");
+            maximumCountInput.Value = 5;
+            foreach (string pageName in parameterPageNames.Concat(parameterPageNames.Reverse()))
+                SelectToolPage(multiRoiEditor, pageName);
+            SelectToolPage(multiRoiEditor, "_roiPage");
+            RequireCheck(regionList is { Items.Count: 2, SelectedIndex: 1 } &&
+                regionX!.Value == secondRegion.X && regionY!.Value == secondRegion.Y &&
+                regionWidth!.Value == secondRegion.Width && regionHeight!.Value == secondRegion.Height &&
+                thresholdInput.Value == 73 && minimumAreaInput.Value == 7 && maximumCountInput.Value == 5 &&
+                TableContainsControls(regionTable!, multiRegionControls),
+                "ToolEditor 反覆切換五個頁籤保留 ROI 選取、座標、二值化及量測參數");
+            using (var preprocessEditor = new ToolEditor(tool with
+                {
+                    Kind = ToolKind.Preprocess, Region = firstRegion,
+                    Preprocessing = new PreprocessingSettings(PreprocessingKind.GaussianBlur, 1.25, 0, 5)
+                        { ApplyToGolden = true }
+                }))
+            {
+                SelectToolPage(preprocessEditor, "_preprocessPage");
+                preprocessEditor.StartPosition = FormStartPosition.Manual;
+                preprocessEditor.Location = multiRoiEditor.Location;
+                preprocessEditor.Show();
+                Application.DoEvents();
+                var preprocessKind = FindControl<ComboBox>(preprocessEditor, "_preprocessKind");
+                var preprocessParameter = FindControl<NumericUpDown>(preprocessEditor, "_preprocessP1");
+                var preprocessKernel = FindControl<ComboBox>(preprocessEditor, "_preprocessKernel");
+                var preprocessGolden = FindControl<CheckBox>(preprocessEditor, "_preprocessGolden");
+                RequireCheck(preprocessKind.Visible && preprocessParameter.Visible && preprocessKernel.Visible &&
+                    !FindControl<ListBox>(preprocessEditor, "_regionList").Visible &&
+                    !FindControl<NumericUpDown>(preprocessEditor, "_threshold").Visible,
+                    "ToolEditor 影像前處理參數獨立顯示，不混入 ROI 或二值化控件");
+                preprocessParameter.Value = 1.75m;
+                preprocessKernel.SelectedItem = 7;
+                Snapshot(preprocessEditor, "ToolEditor-Preprocess");
+                foreach (string pageName in parameterPageNames.Concat(parameterPageNames.Reverse()))
+                    SelectToolPage(preprocessEditor, pageName);
+                SelectToolPage(preprocessEditor, "_preprocessPage");
+                RequireCheck(Equals(preprocessKind.SelectedItem, PreprocessingKind.GaussianBlur) &&
+                    preprocessParameter.Value == 1.75m && Equals(preprocessKernel.SelectedItem, 7) &&
+                    preprocessGolden.Checked,
+                    "ToolEditor 反覆切換頁籤保留前處理種類、參數、核大小及基準圖設定");
+                SelectToolPage(preprocessEditor, "_roiPage");
+                FindControl<Button>(preprocessEditor, "_ok").PerformClick();
+                RequireCheck(preprocessEditor.DialogResult == DialogResult.OK &&
+                    preprocessEditor.Value.Region == firstRegion &&
+                    preprocessEditor.Value.Preprocessing is
+                        { Kind: PreprocessingKind.GaussianBlur, Parameter1: 1.75, Parameter2: 0, Kernel: 7, ApplyToGolden: true },
+                    "ToolEditor 從 ROI 頁確認仍完整輸出隱藏頁籤的前處理參數");
+            }
             var caliperControls = new Queue<Control>(caliperEditor.Controls.Cast<Control>());
             var caliperRegionControls = new List<Control>();
             TableLayoutPanel? caliperTable = null;
@@ -664,9 +739,10 @@ internal sealed partial class MainForm
                     "_addRegionButton" or "_removeRegionButton" or "_moveRegionUpButton" or
                     "_moveRegionDownButton")
                     caliperRegionControls.Add(control);
-                if (control.Name == "_table") caliperTable = control as TableLayoutPanel;
+                if (control.Name == "_regionList") caliperTable = control.Parent as TableLayoutPanel;
                 foreach (Control child in control.Controls) caliperControls.Enqueue(child);
             }
+            SelectToolPage(caliperEditor, "_roiPage");
             DialogSizing.Fit(caliperEditor, workArea);
             caliperEditor.StartPosition = FormStartPosition.Manual;
             caliperEditor.Location = new Point(SystemInformation.VirtualScreen.Right + 64,
@@ -681,19 +757,26 @@ internal sealed partial class MainForm
             var singleRegionList = FindControl<ListBox>(singleRegionEditor, "_regionList");
             var singleAddRegion = FindControl<Button>(singleRegionEditor, "_addRegionButton");
             var singleKindList = FindControl<ComboBox>(singleRegionEditor, "_kind");
+            SelectToolPage(singleRegionEditor, "_roiPage");
             RequireCheck(singleRegionList is { Items.Count: 1 } && singleAddRegion?.Enabled == true &&
                 singleKindList is not null, "ToolEditor Bright 單 ROI 可新增");
             var verifiedSingleRegionList = singleRegionList!;
             var verifiedSingleAddRegion = singleAddRegion!;
             var verifiedSingleKindList = singleKindList!;
+            SelectToolPage(singleRegionEditor, "_generalPage");
             verifiedSingleKindList.SelectedItem = ToolKind.Caliper;
+            SelectToolPage(singleRegionEditor, "_roiPage");
             RequireCheck(!verifiedSingleAddRegion.Enabled && verifiedSingleRegionList.Items.Count == 1 &&
                 singleRegionPrompts == 0, "ToolEditor Caliper 單 ROI 不詢問且停用新增");
+            SelectToolPage(singleRegionEditor, "_generalPage");
             verifiedSingleKindList.SelectedItem = ToolKind.Bright;
             verifiedSingleKindList.SelectedItem = ToolKind.TemplateLocation;
+            SelectToolPage(singleRegionEditor, "_roiPage");
             RequireCheck(!verifiedSingleAddRegion.Enabled && verifiedSingleRegionList.Items.Count == 1 &&
                 singleRegionPrompts == 0, "ToolEditor TemplateLocation 單 ROI 不詢問且停用新增");
+            SelectToolPage(singleRegionEditor, "_generalPage");
             verifiedSingleKindList.SelectedItem = ToolKind.Bright;
+            SelectToolPage(singleRegionEditor, "_roiPage");
             RequireCheck(verifiedSingleAddRegion.Enabled && verifiedSingleRegionList.Items.Count == 1 &&
                 singleRegionPrompts == 0, "ToolEditor 切回 Bright 復原新增狀態");
             int wholeImagePrompts = 0;
@@ -702,8 +785,10 @@ internal sealed partial class MainForm
             var wholeKindList = FindControl<ComboBox>(wholeImageEditor, "_kind");
             var wholeRegionList = FindControl<ListBox>(wholeImageEditor, "_regionList");
             var wholeImageCheck = FindControl<CheckBox>(wholeImageEditor, "_wholeImage");
+            SelectToolPage(wholeImageEditor, "_generalPage");
             wholeKindList.SelectedItem = ToolKind.Caliper;
             wholeKindList.SelectedItem = ToolKind.TemplateLocation;
+            SelectToolPage(wholeImageEditor, "_roiPage");
             RequireCheck(wholeImagePrompts == 0 && wholeImageCheck.Checked && wholeRegionList.Items.Count == 0,
                 "ToolEditor 全圖切換至 Caliper／TemplateLocation 不詢問且保留全圖");
 
@@ -716,13 +801,15 @@ internal sealed partial class MainForm
                 var yesKind = FindControl<ComboBox>(yesEditor, "_kind");
                 var yesList = FindControl<ListBox>(yesEditor, "_regionList");
                 var yesX = FindControl<NumericUpDown>(yesEditor, "_x");
+                SelectToolPage(yesEditor, "_generalPage");
                 yesKind.SelectedItem = restrictedKind;
+                SelectToolPage(yesEditor, "_roiPage");
                 RequireCheck(yesPrompts == 1 && Equals(yesKind.SelectedItem, restrictedKind) &&
                     yesList.Items.Count == 1 && yesList.SelectedIndex == 0 && yesX.Value == secondRegion.X,
                     $"ToolEditor {restrictedKind} Yes 保留選取 ROI 並同步清單座標");
                 if (restrictedKind == ToolKind.TemplateLocation)
                 {
-                    // Use a valid template within the retained search ROI, not the unrelated 64x64 default.
+                    // 使用保留搜尋 ROI 內的有效模板尺寸，避免預設 64×64 超出檢區。
                     FindControl<NumericUpDown>(yesEditor, "_referenceWidth").Value = secondRegion.Width;
                     FindControl<NumericUpDown>(yesEditor, "_referenceHeight").Value = secondRegion.Height;
                 }
@@ -744,11 +831,14 @@ internal sealed partial class MainForm
                 var noKind = FindControl<ComboBox>(noEditor, "_kind");
                 var noList = FindControl<ListBox>(noEditor, "_regionList");
                 var noX = FindControl<NumericUpDown>(noEditor, "_x");
+                SelectToolPage(noEditor, "_generalPage");
                 noKind.SelectedItem = restrictedKind;
+                SelectToolPage(noEditor, "_roiPage");
                 RequireCheck(noPrompts == 1 && Equals(noKind.SelectedItem, ToolKind.Bright) &&
                     noList.Items.Count == 2 && noList.SelectedIndex == 1 && noX.Value == secondRegion.X,
                     $"ToolEditor {restrictedKind} No 還原原類型並保留多 ROI");
             }
+            SelectToolPage(multiRoiEditor, "_roiPage");
             regionList!.SelectedIndex = 1;
             RequireCheck(regionX!.Value == secondRegion.X, "ToolEditor 選取 ROI 時座標欄位同步");
             regionList.SelectedIndex = 0;
@@ -762,6 +852,13 @@ internal sealed partial class MainForm
             RequireCheck(regionList.Items.Count == 2 && regionList.SelectedIndex == 1,
                 "ToolEditor 刪除 ROI 並選取相鄰項目");
             Snapshot(multiRoiEditor, "ToolEditor-multi-roi-selected-2");
+            FindControl<Button>(multiRoiEditor, "_ok").PerformClick();
+            RequireCheck(multiRoiEditor.DialogResult == DialogResult.OK &&
+                multiRoiEditor.Value.Regions is { Count: 2 } savedRegions &&
+                savedRegions[0] == secondRegion && savedRegions[1] == firstRegion &&
+                multiRoiEditor.Value.Threshold == 73 && multiRoiEditor.Value.MinArea == 7 &&
+                multiRoiEditor.Value.MaxCount == 5,
+                "ToolEditor 從 ROI 頁確認完整保留 ROI 排序及隱藏頁籤的二值化與量測參數");
             multiRoiEditor.Hide();
             form._tools.Clear();
             var engineMultiRoiTool = tool with
@@ -830,6 +927,15 @@ internal sealed partial class MainForm
             SynchronizationContext.SetSynchronizationContext(previousContext);
             WindowsFormsSynchronizationContext.AutoInstall = autoInstall;
         }
+    }
+
+    /// <summary>切換工具編輯器的實際頁籤並完成版面配置，讓驗證走可見控件的操作流程。</summary>
+    private static void SelectToolPage(ToolEditor editor, string pageName)
+    {
+        var tabs = FindControl<TabControl>(editor, "_parameterTabs");
+        tabs.SelectedTab = FindControl<TabPage>(editor, pageName);
+        editor.PerformLayout();
+        Application.DoEvents();
     }
 
     /// <summary>以螢幕座標轉換檢查所有 ROI 控件完整位於 TableLayoutPanel 可視客戶區。</summary>

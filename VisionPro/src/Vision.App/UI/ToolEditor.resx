@@ -126,4 +126,12 @@
   <data name="_registrationPeakGapLabel.Text" xml:space="preserve"><value>最低峰值差</value></data>
   <data name="_registrationResponseLabel.Text" xml:space="preserve"><value>最低 Phase response</value></data>
   <data name="_registrationAcceptLabel.Text" xml:space="preserve"><value>中心位移允收 ±(px)</value></data>
+  <data name="_generalPage.Text" xml:space="preserve"><value>工具基本</value></data>
+  <data name="_roiPage.Text" xml:space="preserve"><value>ROI</value></data>
+  <data name="_preprocessPage.Text" xml:space="preserve"><value>影像前處理</value></data>
+  <data name="_thresholdPage.Text" xml:space="preserve"><value>二值化</value></data>
+  <data name="_measurementPage.Text" xml:space="preserve"><value>量測與判定</value></data>
+  <data name="_preprocessUnavailable.Text" xml:space="preserve"><value>目前工具沒有前處理參數。可在檢驗流程新增影像前處理工具。</value></data>
+  <data name="_thresholdUnavailable.Text" xml:space="preserve"><value>目前工具沒有二值化參數。</value></data>
+  <data name="_measurementUnavailable.Text" xml:space="preserve"><value>請在「影像前處理」頁籤設定處理方式。</value></data>
 </root>
