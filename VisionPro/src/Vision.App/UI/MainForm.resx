@@ -6,7 +6,10 @@
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <data name="_sessionButton.Text" xml:space="preserve"><value>切換為 admin</value></data>
   <data name="_usersButton.Text" xml:space="preserve"><value>帳號管理</value></data>
-  <data name="_enginePage.Text" xml:space="preserve"><value>工程設定</value></data>
+  <data name="_engineeringSettingsButton.Text" xml:space="preserve"><value>工程設定…</value></data>
+  <data name="_engineeringDialog.Text" xml:space="preserve"><value>VisionPro｜工程設定</value></data>
+  <data name="_engineeringStatus.Text" xml:space="preserve"><value>  就緒</value></data>
+  <data name="engineeringCloseButton.Text" xml:space="preserve"><value>返回工作台</value></data>
   <data name="_productionPage.Text" xml:space="preserve"><value>離線生產</value></data>
   <data name="_historyPage.Text" xml:space="preserve"><value>檢測歷史</value></data>
   <data name="_goldenLabel.Text" xml:space="preserve"><value>標準樣本：未設定</value></data>

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing.Imaging;
 using VisionPro.Security;
 
@@ -121,7 +122,8 @@ internal sealed partial class MainForm
             form.Show();
             Application.DoEvents();
             RequireCheck(form._session is { Username: "user", Role: SecurityRole.Operator } &&
-                !form._usersButton.Visible && form._sessionButton.Text == "切換為 admin", "直接以 user 顯示主畫面");
+                !form._usersButton.Visible && !form._engineeringSettingsButton.Visible &&
+                form._sessionButton.Text == "切換為 admin", "直接以 user 顯示主畫面，工程設定入口依權限隱藏");
             ClickSwitch();
             RequireCheck(form._session is { Username: "admin" } && form._usersButton.Visible,
                 "空密碼直接切換 admin");
@@ -137,6 +139,37 @@ internal sealed partial class MainForm
             CheckPasswordPrompt(password);
             var session = form._session ?? throw new InvalidOperationException("UI test administrator switch failed");
             RequireCheck(session is { Username: "admin" } && form._usersButton.Visible, "管理員密碼正確後切換 admin");
+
+            /// <summary>走真正的工程設定按鈕，在模態訊息循環中操作設定後返回同一個工作台頁籤。</summary>
+            void RunEngineeringDialog(Action<Form> verify)
+            {
+                PumpUntil(() => form._engineeringSettingsButton.Enabled);
+                var selectedTab = form._tabs.SelectedTab;
+                var dialog = form._engineeringDialog;
+                bool opened = false;
+                Exception? failure = null;
+                form.BeginInvoke(new Action(() =>
+                {
+                    if (!dialog.Visible) return;
+                    opened = true;
+                    try
+                    {
+                        RequireCheck(dialog.Modal && dialog.Owner == form && form._engineLayout.FindForm() == dialog,
+                            "工程設定使用獨立模態視窗，並以工作台為父視窗");
+                        verify(dialog);
+                    }
+                    catch (Exception ex) { failure = ex; }
+                    finally
+                    {
+                        if (dialog.Visible && dialog.DialogResult == DialogResult.None)
+                            ((Button)dialog.CancelButton!).PerformClick();
+                    }
+                }));
+                form._engineeringSettingsButton.PerformClick();
+                if (failure is not null) throw new InvalidOperationException("工程設定視窗驗證失敗。", failure);
+                RequireCheck(opened && !dialog.Visible && form._tabs.SelectedTab == selectedTab,
+                    "關閉工程設定後返回原本的工作台頁籤");
+            }
 
             /// <summary>等候歷史查詢完成、切換按鈕恢復可用後觸發實際點擊。</summary>
             void ClickSwitch()
@@ -170,7 +203,7 @@ internal sealed partial class MainForm
             }
             PumpUntil(() => form._job is null);
             RequireCheck(form.WindowState == FormWindowState.Maximized, "主畫面預設最大化");
-            foreach (var size in new[] { new Size(1366, 768), new Size(1920, 1080) })
+            foreach (var size in new[] { new Size(1920, 1080), new Size(1366, 768) })
             {
                 form.WindowState = FormWindowState.Normal;
                 form.Size = size;
@@ -179,19 +212,6 @@ internal sealed partial class MainForm
                     form._tabs.SelectedTab = tab;
                     Application.DoEvents();
                     RequireCheck(tab.Visible && tab.Width > 0 && tab.Height > 0, $"{size.Width}x{size.Height} {tab.Text} 可切換");
-                    if (tab == form._enginePage)
-                    {
-                        RequireCheck(form._toolActions.Controls.Cast<Control>().All(control => control.Visible &&
-                            form._toolActions.ClientRectangle.Contains(control.Bounds)),
-                            $"{size.Width}x{size.Height} 全部工具操作按鈕完整可見");
-                        RequireCheck(form._engineImageLayout.RectangleToScreen(form._engineImageLayout.ClientRectangle).Right <=
-                            form._toolLayout.PointToScreen(Point.Empty).X &&
-                            form._engineImageLayout.ClientRectangle.Contains(form._engineViews.Bounds) &&
-                            form._engineViews.DisplayRectangle.Height >= 145 &&
-                            form._engineImageBar.Controls.Cast<Control>().All(control => control.Visible &&
-                                form._engineImageBar.ClientRectangle.Contains(control.Bounds)),
-                            $"{size.Width}x{size.Height} 工程影像與工具列完整位於左側，流程工具在右");
-                    }
                     if (tab == form._productionPage || tab == form._historyPage)
                     {
                         bool production = tab == form._productionPage;
@@ -231,6 +251,39 @@ internal sealed partial class MainForm
                     }
                     Snapshot(form, $"{size.Width}x{size.Height}-{tab.Name}");
                 }
+                form._tabs.SelectedTab = size.Width == 1366 ? form._productionPage : form._historyPage;
+                var settingsWorkArea = new Rectangle(0, 0, size.Width, size.Height - 40);
+                DialogSizing.WorkingAreaOverride = settingsWorkArea;
+                RunEngineeringDialog(dialog =>
+                {
+                    var close = (Button)dialog.CancelButton!;
+                    RequireCheck(settingsWorkArea.Contains(dialog.Bounds) && close.Visible && close.Enabled &&
+                        dialog.RectangleToScreen(dialog.ClientRectangle).Contains(close.RectangleToScreen(close.ClientRectangle)) &&
+                        form._toolActions.Controls.Cast<Control>().All(control => control.Visible &&
+                            form._toolActions.ClientRectangle.Contains(control.Bounds)),
+                        $"{size.Width}x{size.Height} 工程設定視窗、返回按鈕與全部工具操作完整可見");
+                    RequireCheck(form._engineImageLayout.RectangleToScreen(form._engineImageLayout.ClientRectangle).Right <=
+                        form._toolLayout.PointToScreen(Point.Empty).X &&
+                        form._engineImageLayout.ClientRectangle.Contains(form._engineViews.Bounds) &&
+                        form._engineViews.DisplayRectangle.Height >= 145 &&
+                        form._engineImageBar.Controls.Cast<Control>().All(control => control.Visible &&
+                            form._engineImageBar.ClientRectangle.Contains(control.Bounds)),
+                        $"{size.Width}x{size.Height} 工程影像與工具列完整位於左側，流程工具在右");
+                    Snapshot(dialog, $"{size.Width}x{size.Height}-engineering-settings");
+                    if (size.Width == 1920)
+                    {
+                        bool ownedBySettings = false;
+                        dialog.BeginInvoke(new Action(() =>
+                        {
+                            if (Application.OpenForms.OfType<AcquisitionRequirementsDialog>().FirstOrDefault() is not { } child) return;
+                            ownedBySettings = child.Modal && child.Owner == dialog;
+                            child.DialogResult = DialogResult.Cancel;
+                        }));
+                        form._acquisitionRequirementsButton.PerformClick();
+                        RequireCheck(ownedBySettings && dialog.Visible, "取像與光源子視窗關閉後回到工程設定");
+                    }
+                });
+                DialogSizing.WorkingAreaOverride = null;
             }
             var message = new Message();
             RequireCheck(form.ProcessCmdKey(ref message, Keys.F11) && form._fullscreen && form.FormBorderStyle == FormBorderStyle.None, "F11 進入全螢幕");
@@ -278,7 +331,6 @@ internal sealed partial class MainForm
                 frame.Save(Path.Combine(frames, $"{i + 1:D2}.png"), ImageFormat.Png);
             }
             form.RefreshRecipes();
-            form._tabs.SelectedTab = form._enginePage;
             form.LoadRecipe(recipe.Recipe, null);
             form._autoSaveDraft.Checked = false;
             form.RefreshToolGrid(0);
@@ -290,18 +342,23 @@ internal sealed partial class MainForm
             RequireCheck(form._tools.Count == 2, "流程工具 Redo");
             form._previewSource = Path.Combine(frames, "02.png");
             form.RefreshToolGrid(1);
-            var preview = form.PreviewSelectedAsync(single: false);
-            PumpUntil(() => preview.IsCompleted);
-            preview.GetAwaiter().GetResult();
-            RequireCheck(form._engineResult.Text.Contains("逐步至", StringComparison.Ordinal) &&
-                form._engineResult.Text.Contains("NG", StringComparison.Ordinal) && form._results.Count(new()).Total == 0,
-                "逐步預覽真實判定且不寫入量產歷史");
-            preview = form.PreviewSelectedAsync(single: true);
-            PumpUntil(() => preview.IsCompleted);
-            preview.GetAwaiter().GetResult();
-            RequireCheck(form._engineResult.Text.Contains("單工具", StringComparison.Ordinal) &&
-                form._engineResult.Text.Contains("NG", StringComparison.Ordinal) && form._results.Count(new()).Total == 0,
-                "單工具預覽真實判定且不寫入量產歷史");
+            RunEngineeringDialog(dialog =>
+            {
+                var preview = form.PreviewSelectedAsync(single: false);
+                RequireCheck(form._previewStop.Enabled && !form._engineeringSettingsButton.Enabled,
+                    "預覽期間可在設定視窗取消預覽，不會重開設定入口");
+                PumpUntil(() => preview.IsCompleted);
+                preview.GetAwaiter().GetResult();
+                RequireCheck(form._engineResult.Text.Contains("逐步至", StringComparison.Ordinal) &&
+                    form._engineResult.Text.Contains("NG", StringComparison.Ordinal) && form._results.Count(new()).Total == 0,
+                    "逐步預覽真實判定且不寫入量產歷史");
+                preview = form.PreviewSelectedAsync(single: true);
+                PumpUntil(() => preview.IsCompleted);
+                preview.GetAwaiter().GetResult();
+                RequireCheck(form._engineResult.Text.Contains("單工具", StringComparison.Ordinal) &&
+                    form._engineResult.Text.Contains("NG", StringComparison.Ordinal) && form._results.Count(new()).Total == 0,
+                    "單工具預覽真實判定且不寫入量產歷史");
+            });
             form._tabs.SelectedTab = form._productionPage;
             Application.DoEvents();
             var source = new FolderReplayImageSource(frames);
@@ -510,10 +567,19 @@ internal sealed partial class MainForm
             DataRootBackupVerification.VerifyUi(root);
             RequireCheck(true, "完整資料根備份管理視窗");
             form.LoadRecipe(new Recipe(Guid.NewGuid(), 1, "Auto draft", "AUTO", [tool]), null);
-            form._product.Text = "Auto draft saved";
-            var autoDraft = form.StoreDraft(automatic: true);
-            RequireCheck(autoDraft is not null && form._recipes.LoadDraft(autoDraft.Recipe.Id).Recipe.Product == "Auto draft saved" &&
-                !form._dirty && form._draftBaselineHash == autoDraft.Hash && !autoDraft.IsPublished, "UI 自動草稿原子保存及狀態");
+            RunEngineeringDialog(_ => form._product.Text = "Auto draft saved");
+            RunEngineeringDialog(dialog =>
+            {
+                RequireCheck(form._dirty && form._product.Text == "Auto draft saved", "關閉並重開工程設定保留未儲存的編輯");
+                PumpUntil(() => Form.ActiveForm == dialog);
+                form._autoSaveDraft.Checked = true;
+                form._draftEditTimestamp = Stopwatch.GetTimestamp() - 11 * Stopwatch.Frequency;
+                form.TryAutoSaveDraft();
+                var autoDraft = form._recipes.LoadDraft(form._recipe.Id);
+                RequireCheck(autoDraft.Recipe.Product == "Auto draft saved" && !form._dirty &&
+                    form._draftBaselineHash == autoDraft.Hash && !autoDraft.IsPublished &&
+                    form._engineeringStatus.Text.Contains("已自動儲存", StringComparison.Ordinal), "工程設定自動草稿原子保存及視窗回饋");
+            });
             // The isolated editor fixture intentionally exercises unsaved undo/redo.
             // No user draft is present; close without displaying a discard prompt.
             form._dirty = false;
@@ -693,15 +759,16 @@ internal sealed partial class MainForm
                 graphics.FillRectangle(Brushes.SteelBlue, 100, 40, 45, 55);
             }
             form._engineImage.SetImage(engineImage);
-            form._tabs.SelectedTab = form._enginePage;
             form.WindowState = FormWindowState.Normal;
             form.Size = new Size(1366, 768);
-            Application.DoEvents();
-            RequireCheck(form._engineImage.InspectionRegions.Count == 2 &&
-                form._engineImage.SelectedRegionIndex == 1 &&
-                Equals(form._toolGrid.Rows[0].Cells[4].Value, "2 個 ROI"),
-                "工程頁顯示第 2 個高亮 ROI 與 2 個 ROI 工具摘要");
-            Snapshot(form, "1366x768-_enginePage-multi-roi");
+            RunEngineeringDialog(dialog =>
+            {
+                RequireCheck(form._engineImage.InspectionRegions.Count == 2 &&
+                    form._engineImage.SelectedRegionIndex == 1 &&
+                    Equals(form._toolGrid.Rows[0].Cells[4].Value, "2 個 ROI"),
+                    "工程設定重開後保留第 2 個高亮 ROI 與 2 個 ROI 工具摘要");
+                Snapshot(dialog, "1366x768-engineering-settings-multi-roi");
+            });
             RequireCheck(FindControl<TextBox>(maintenance, "_auditProtectionStatus").ReadOnly,
                 "稽核保護狀態唯讀");
             Snapshot(maintenance, "MaintenanceDialog-audit");
@@ -718,6 +785,14 @@ internal sealed partial class MainForm
             RequireCheck(oversized.MaximumSize == workArea.Size && oversized.Size == new Size(900, 600),
                 "DialogSizing 於表單移動後依工作區重設上限且不放大表單");
             DialogSizing.WorkingAreaOverride = null;
+            RunEngineeringDialog(_ =>
+            {
+                security.Logout(session);
+                form.CheckSession();
+                RequireCheck(form._session is { Role: SecurityRole.Operator } &&
+                    !form._engineeringSettingsButton.Visible && form._engineeringDialog.DialogResult == DialogResult.Cancel,
+                    "設定中登入失效時切回 user 並關閉工程設定");
+            });
             form.Close();
             report.WriteLine("DPI=" + form.DeviceDpi + "; screenshots=" + root);
             report.WriteLine("NOT_RUN Visual Studio Designer、實際多螢幕 DPI、所有人工操作與設備測試");

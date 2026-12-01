@@ -244,7 +244,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         using var dialog = new CalibrationDialog(_dataRoot, session.Username, () =>
             ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.EditRecipes) &&
             _security.IsAuthorized(session, SecurityPermission.EditRecipes), allowRecipeBinding: true);
-        var decision = dialog.ShowDialog(this);
+        var decision = dialog.ShowDialog(EngineeringDialogOwner);
         RefreshCalibrationBindings(_recipe.CalibrationReference, _recipe.Calibration);
         if (decision != DialogResult.OK) return;
         Require(SecurityPermission.EditRecipes);
@@ -308,7 +308,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             plane, identity, _recipe.PlanarCalibration?.Id,
             () => ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.EditRecipes) &&
                 _security.IsAuthorized(session, SecurityPermission.EditRecipes));
-        if (dialog.ShowDialog(this) != DialogResult.OK || dialog.SelectedVersion is not { } planar) return;
+        if (dialog.ShowDialog(EngineeringDialogOwner) != DialogResult.OK || dialog.SelectedVersion is not { } planar) return;
         Require(SecurityPermission.EditRecipes);
         _recipe = _recipe with { PlanarCalibration = planar };
         MarkDirty();
@@ -345,7 +345,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         Require(SecurityPermission.EditRecipes);
         if (_job is not null) return;
         using var dialog = new FlowEditorDialog(Snapshot());
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        if (dialog.ShowDialog(EngineeringDialogOwner) != DialogResult.OK) return;
         Require(SecurityPermission.EditRecipes);
         _recipe = _recipe with { FlowParallelism = dialog.Value.FlowParallelism };
         int selected = SelectedToolIndex();
@@ -367,7 +367,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         using var dialog = new SubflowTemplateDialog(_dataRoot, Snapshot(), _golden, session.Username,
             () => ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.EditRecipes) &&
                 _security.IsAuthorized(session, SecurityPermission.EditRecipes));
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        if (dialog.ShowDialog(EngineeringDialogOwner) != DialogResult.OK) return;
         Require(SecurityPermission.EditRecipes);
         _recipe = _recipe with { FlowParallelism = dialog.Value.FlowParallelism };
         _tools.Clear();
@@ -396,7 +396,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             throw new InvalidOperationException("幾何 ROI 直方圖尚未支援遮罩；請選擇矩形 ROI 或全幅影像。");
         var roi = selected?.Region;
         using var dialog = new HistogramDialog(image, roi);
-        dialog.ShowDialog(this);
+        dialog.ShowDialog(EngineeringDialogOwner);
     });
 
     private void _imageGeometryButton_Click(object? sender, EventArgs e) => Safe(() =>
@@ -406,7 +406,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         if (_job is not null) return;
         using var image = CurrentEngineCanvas().RetainNativeImage();
         using var dialog = new ImageGeometryDialog(image);
-        dialog.ShowDialog(this);
+        dialog.ShowDialog(EngineeringDialogOwner);
     });
 
     private async void _previewButton_Click(object? sender, EventArgs e)
@@ -896,6 +896,27 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private void Fullscreen_Click(object? sender, EventArgs e) => SetFullscreen(!_fullscreen);
 
+    /// <summary>工程操作的確認和子視窗隨設定視窗置頂，其他入口仍以主視窗為父視窗。</summary>
+    private Form EngineeringDialogOwner => _engineeringDialog.Visible ? _engineeringDialog : this;
+
+    /// <summary>在工作台上開啟獨立工程設定，保留原本的草稿和工作台頁籤。</summary>
+    private void EngineeringSettings_Click(object? sender, EventArgs e) => Safe(() =>
+    {
+        Require(SecurityPermission.EditRecipes);
+        if (_job is not null) return;
+        DialogSizing.Fit(_engineeringDialog, DialogSizing.WorkingAreaOverride ?? Screen.FromControl(this).WorkingArea);
+        _engineeringDialog.ShowDialog(this);
+    });
+
+    /// <summary>預覽執行中維持設定視窗，讓操作員可取消預覽或查看結果。</summary>
+    private void EngineeringDialog_FormClosing(object? sender, FormClosingEventArgs e)
+    {
+        if (e.CloseReason is not (CloseReason.UserClosing or CloseReason.None) || _job is null ||
+            !_engineeringSettingsButton.Visible || !_license.Allows(LicenseFeature.EditRecipes)) return;
+        e.Cancel = true;
+        SetFooter("請先等待預覽完成或取消預覽，再返回工作台。");
+    }
+
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         if (keyData == Keys.F11 || (keyData == Keys.Escape && _fullscreen))
@@ -940,15 +961,19 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private void ReportError(Exception ex)
     {
         AppLog.For("Alarm", nameof(MainForm), "UI_ERROR").Error(ex, "操作失敗");
-        SetFooter("錯誤：" + ex.Message);
-        _footer.ForeColor = StatusColor(InspectionStatus.ERROR);
+        SetFooter("錯誤：" + ex.Message, StatusColor(InspectionStatus.ERROR));
     }
 
-    /// <summary>更新操作訊息並恢復一般提示色。</summary>
-    private void SetFooter(string text)
+    /// <summary>更新工作台操作訊息，以及開啟中的設定視窗提示。</summary>
+    private void SetFooter(string text, Color? foreground = null)
     {
-        _footer.ForeColor = StatusColor(InspectionStatus.NOT_INSPECTED);
+        _footer.ForeColor = foreground ?? StatusColor(InspectionStatus.NOT_INSPECTED);
         _footer.Text = "  " + text;
+        if (_engineeringDialog.Visible)
+        {
+            _engineeringStatus.ForeColor = _footer.ForeColor;
+            _engineeringStatus.Text = _footer.Text;
+        }
     }
 
     /// <summary>更新系統狀態列及可辨識的設備或容量警示。</summary>
@@ -1070,13 +1095,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _historySummary.Text = "";
     }
 
-    /// <summary>依目前身分更新頁籤、身分標示與可操作的按鈕。</summary>
+    /// <summary>依目前身分更新設定入口、身分標示與可操作的按鈕。</summary>
     private void ApplySession()
     {
         bool signedIn = _session is not null;
         bool canEdit = signedIn && _license.Allows(LicenseFeature.EditRecipes) && _security.IsAuthorized(_session, SecurityPermission.EditRecipes);
-        if (canEdit && !_tabs.TabPages.Contains(_enginePage)) _tabs.TabPages.Insert(0, _enginePage);
-        else if (!canEdit) _tabs.TabPages.Remove(_enginePage);
+        _engineeringSettingsButton.Visible = canEdit;
         _tabs.Visible = signedIn;
         _account.Text = signedIn ? $"{_session!.Username} · {_session.Role}" : "工作台已鎖定";
         _sessionButton.Text = _session is null or { Role: SecurityRole.Administrator } ? "切換為 user" : "切換為 admin";
@@ -1128,7 +1152,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             ModifiedBy = actor, ModifiedAt = now };
     }
 
-    private bool CanReplaceDraft() => !_dirty || MessageBox.Show(this, "目前有未儲存變更，確定捨棄？",
+    private bool CanReplaceDraft() => !_dirty || MessageBox.Show(EngineeringDialogOwner, "目前有未儲存變更，確定捨棄？",
         "配方編輯", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
 
     private void LoadRecipe(Recipe recipe, byte[]? golden, string? draftHash = null)
@@ -1174,7 +1198,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         var source = Snapshot();
         string product = source.Product.Length <= 196 ? source.Product + " 副本" : source.Product[..196] + " 副本";
         if (string.IsNullOrWhiteSpace(source.Product)) throw new ArgumentException("請先設定產品名稱。");
-        if (MessageBox.Show(this, $"將目前編輯內容複製為獨立產品「{product}」，保留原配方及其版本。確定？",
+        if (MessageBox.Show(EngineeringDialogOwner, $"將目前編輯內容複製為獨立產品「{product}」，保留原配方及其版本。確定？",
             "複製配方", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         Require(SecurityPermission.EditRecipes);
         Audit("recipe-copy", source.Id.ToString("N"), "requested");
@@ -1192,20 +1216,20 @@ internal sealed partial class MainForm : Form, IMessageFilter
         using var dialog = new RecipeReviewDialog(_recipes, snapshot,
             () => ReferenceEquals(_session, session) && _license.IsValid &&
                 _security.IsAuthorized(session, SecurityPermission.View, false));
-        dialog.ShowDialog(this);
+        dialog.ShowDialog(EngineeringDialogOwner);
     }
 
     /// <summary>執行只建立單一 ROI 的快速設定精靈，並先明確告知多 ROI 不會轉入新配方。</summary>
     private void RunWizard()
     {
         if (_tools.Any(tool => tool.Regions is { Count: > 1 }) &&
-            MessageBox.Show(this, "快速設定精靈僅建立單一 ROI；目前多 ROI 工具不會轉入精靈建立的新配方。是否繼續？",
+            MessageBox.Show(EngineeringDialogOwner, "快速設定精靈僅建立單一 ROI；目前多 ROI 工具不會轉入精靈建立的新配方。是否繼續？",
                 "快速設定", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
             return;
         if (!CanReplaceDraft()) return;
         var calibrationReference = _recipe.CalibrationReference;
         using var wizard = new QuickSetupWizard(EffectiveCalibration(_recipe));
-        if (wizard.ShowDialog(this) != DialogResult.OK || wizard.RecipeResult is null) return;
+        if (wizard.ShowDialog(EngineeringDialogOwner) != DialogResult.OK || wizard.RecipeResult is null) return;
         Require(SecurityPermission.EditRecipes);
         // 精靈以綁定校正的前處理產生工具區域，草稿須帶著同一個參照才一致。
         LoadRecipe(wizard.RecipeResult with { CalibrationReference = calibrationReference,
@@ -1218,7 +1242,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     {
         if (!CanReplaceDraft()) return;
         using var dialog = new OpenFileDialog { Filter = "VisionPro 配方|*.vrecipe", CheckFileExists = true };
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        if (dialog.ShowDialog(EngineeringDialogOwner) != DialogResult.OK) return;
         Require(SecurityPermission.EditRecipes);
         Audit("recipe-import", "portable-recipe", "requested");
         var session = _session!;
@@ -1231,7 +1255,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 {
                     if (!ReferenceEquals(_session, session)) return false;
                     Require(SecurityPermission.EditRecipes);
-                    if (MessageBox.Show(this, $"資源：{resource.Path}\r\nSHA-256：{resource.Sha256}\r\n" +
+                    if (MessageBox.Show(EngineeringDialogOwner, $"資源：{resource.Path}\r\nSHA-256：{resource.Sha256}\r\n" +
                         $"原始權利聲明：{resource.LicenseDeclaration}\r\n匯出者聲明：{resource.RedistributionDeclaration}\r\n\r\n" +
                         "完整性驗證不代表授權已獲法律審查。請確認來源、授權及商用使用權，並履行其授權及 NOTICE 義務。\r\n" +
                         "只有您已確認具備合法匯入與使用權時才選擇「是」。",
@@ -1253,7 +1277,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     {
         var item = SelectedRecipe(_enginePublished) ?? throw new InvalidOperationException("請先選擇已發佈版本。");
         using var dialog = new SaveFileDialog { Filter = "VisionPro 配方|*.vrecipe", FileName = $"{item.Id:N}-v{item.Version}.vrecipe", OverwritePrompt = false };
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        if (dialog.ShowDialog(EngineeringDialogOwner) != DialogResult.OK) return;
         Require(SecurityPermission.EditRecipes);
         Audit("recipe-export", $"{item.Id:N}/v{item.Version}", "requested");
         var session = _session!;
@@ -1263,7 +1287,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             {
                 if (!ReferenceEquals(_session, session)) return null;
                 Require(SecurityPermission.EditRecipes);
-                if (MessageBox.Show(this, $"資源：{resource.Path}\r\nSHA-256：{resource.Sha256}\r\n" +
+                if (MessageBox.Show(EngineeringDialogOwner, $"資源：{resource.Path}\r\nSHA-256：{resource.Sha256}\r\n" +
                     $"權利聲明：{resource.LicenseDeclaration}\r\n\r\n" +
                     "請確認此資源的來源及合法商用、再散布權利，並履行授權及 NOTICE 義務。權利不明或受限的資料不得匯出。\r\n" +
                     "選擇「是」即記錄您的明確權利聲明，不代表軟體已代為審查授權。",
@@ -1284,7 +1308,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     {
         var item = SelectedRecipe(_enginePublished) ?? throw new InvalidOperationException("請先選擇已發佈版本。");
         if (!CanReplaceDraft()) return;
-        if (MessageBox.Show(this, "將選定版本保存為同一配方的草稿，可能覆寫現有草稿。所有已發佈版本均會保留。確定？",
+        if (MessageBox.Show(EngineeringDialogOwner, "將選定版本保存為同一配方的草稿，可能覆寫現有草稿。所有已發佈版本均會保留。確定？",
             "還原草稿", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         Require(SecurityPermission.EditRecipes);
         Audit("recipe-restore", $"{item.Id:N}/v{item.Version}", "requested");
@@ -1359,7 +1383,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             string? actualHash = _recipes.HasDraft(recipe.Id) ? _recipes.LoadDraft(recipe.Id).Hash : null;
             if (!string.Equals(expectedHash, actualHash, StringComparison.Ordinal))
             {
-                if (MessageBox.Show(this, "已有另一份草稿或原草稿已變更。確定以目前內容儲存？已發佈版本不受影響。",
+                if (MessageBox.Show(EngineeringDialogOwner, "已有另一份草稿或原草稿已變更。確定以目前內容儲存？已發佈版本不受影響。",
                     "草稿覆寫", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
                     MessageBoxDefaultButton.Button2) != DialogResult.Yes) return null;
                 Require(SecurityPermission.EditRecipes);
@@ -1388,7 +1412,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private void TryAutoSaveDraft()
     {
         if (!_autoSaveDraft.Checked || !_dirty || !_autoSavePending || _job is not null ||
-            _session is null || _tabs.SelectedTab != _enginePage || Form.ActiveForm != this ||
+            _session is null || Form.ActiveForm != _engineeringDialog ||
             !_license.Allows(LicenseFeature.EditRecipes) ||
             !_security.IsAuthorized(_session, SecurityPermission.EditRecipes, false) ||
             Stopwatch.GetElapsedTime(_draftEditTimestamp) < TimeSpan.FromSeconds(10)) return;
@@ -1410,7 +1434,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private void Publish()
     {
         var recipe = Snapshot();
-        if (MessageBox.Show(this, "發佈後此版本將鎖定，後續變更需發佈新版本。確定發佈？",
+        if (MessageBox.Show(EngineeringDialogOwner, "發佈後此版本將鎖定，後續變更需發佈新版本。確定發佈？",
             "發佈配方", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         PublishCore(recipe);
     }
@@ -1599,7 +1623,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         using var dialog = new CameraDialog(_dataRoot, () => ReferenceEquals(_session, session) &&
             _license.Allows(LicenseFeature.Camera) && _license.Allows(LicenseFeature.EditRecipes) &&
             _security.IsAuthorized(session, SecurityPermission.EditRecipes));
-        dialog.ShowDialog(this);
+        dialog.ShowDialog(EngineeringDialogOwner);
     });
 
     private void _acquisitionRequirementsButton_Click(object? sender, EventArgs e) => Safe(() =>
@@ -1613,7 +1637,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             sample = new(null, image.Width, image.Height, AcquisitionRules.FormatOf(image));
         }
         using var dialog = new AcquisitionRequirementsDialog(Snapshot(), sample);
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        if (dialog.ShowDialog(EngineeringDialogOwner) != DialogResult.OK) return;
         Require(SecurityPermission.EditRecipes);
         _recipe = _recipe with { Acquisition = dialog.Acquisition, Lighting = dialog.Lighting };
         MarkDirty();
@@ -1627,7 +1651,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         var session = _session!;
         using var dialog = new AiModelDialog(_dataRoot, session.Username, () => ReferenceEquals(_session, session) &&
             _license.Allows(LicenseFeature.EditRecipes) && _security.IsAuthorized(session, SecurityPermission.EditRecipes));
-        dialog.ShowDialog(this);
+        dialog.ShowDialog(EngineeringDialogOwner);
     });
 
     private void _ocrDataButton_Click(object? sender, EventArgs e) => Safe(() =>
@@ -1637,7 +1661,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         var session = _session!;
         using var dialog = new OcrDataDialog(_ocrData, session.Username, () => ReferenceEquals(_session, session) &&
             _license.Allows(LicenseFeature.EditRecipes) && _security.IsAuthorized(session, SecurityPermission.EditRecipes));
-        dialog.ShowDialog(this);
+        dialog.ShowDialog(EngineeringDialogOwner);
     });
 
     /// <summary>建立工具並載入其 ROI 清單編輯器。</summary>
@@ -1647,7 +1671,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         var tool = new InspectionTool(Guid.NewGuid(), $"工具 {_tools.Count + 1}", ToolKind.Bright,
             true, null, 128, 5, 0, 0, -1, AlignmentMode.Fixed, Morphology.None, 3);
         using var dialog = CreateToolEditor(tool, _engineImage.SelectedRegionIndex);
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        if (dialog.ShowDialog(EngineeringDialogOwner) != DialogResult.OK) return;
         Require(SecurityPermission.EditRecipes);
         RememberToolEdit();
         _tools.Add(_recipe.FlowParallelism.HasValue
@@ -1666,7 +1690,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         int index = SelectedToolIndex();
         if (index < 0 || index >= _tools.Count) return;
         using var dialog = CreateToolEditor(_tools[index], _engineImage.SelectedRegionIndex);
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        if (dialog.ShowDialog(EngineeringDialogOwner) != DialogResult.OK) return;
         Require(SecurityPermission.EditRecipes);
         if (dialog.Value == _tools[index]) return;
         RememberToolEdit();
@@ -1744,7 +1768,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         var plane = calibration is null ? PlanarImagePlane.Raw : PlanarImagePlane.Undistorted;
         using var dialog = new RoiEditorDialog(image, tool.Region, tool.Shapes, _recipe.PlanarCalibration,
             plane, PlaneIdentity(_recipe, plane, calibration));
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        if (dialog.ShowDialog(EngineeringDialogOwner) != DialogResult.OK) return;
         Require(SecurityPermission.EditRecipes);
         var updated = tool with { Region = null, Regions = null, Shapes = dialog.Result };
         RecipeRepository.Validate(new Recipe(Guid.NewGuid(), 1, "ROI 設定", "", [updated]), null, false);
@@ -1809,7 +1833,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private void LoadPreviewImage()
     {
-        var file = SelectImage(this);
+        var file = SelectImage(EngineeringDialogOwner);
         if (file is null) return;
         Require(SecurityPermission.EditRecipes);
         ShowPreviewImage(file);
@@ -1933,7 +1957,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private void LoadGolden()
     {
-        var file = SelectImage(this);
+        var file = SelectImage(EngineeringDialogOwner);
         if (file is null) return;
         Require(SecurityPermission.EditRecipes);
         var bytes = Runtime.ReadImageBytes(file);
@@ -1977,6 +2001,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
         bool idle = _job is null;
         bool canEdit = _license.Allows(LicenseFeature.EditRecipes) && _session?.Role is SecurityRole.Administrator or SecurityRole.Engineer;
         bool canInspect = _license.Allows(LicenseFeature.Inspect) && _session?.Role is SecurityRole.Administrator or SecurityRole.Engineer or SecurityRole.Operator;
+        _engineeringSettingsButton.Enabled = idle && canEdit;
+        if (!canEdit && _engineeringDialog.Visible) _engineeringDialog.DialogResult = DialogResult.Cancel;
         foreach (var control in _engineInputs) control.Enabled = idle && canEdit;
         foreach (var control in _productionInputs) control.Enabled = idle && canInspect && _runtime.State == RuntimeState.Ready;
         _recover.Enabled = idle && canInspect && _runtime.State == RuntimeState.Faulted;
@@ -2019,7 +2045,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             _license.Allows(LicenseFeature.UserManagement) && _runtime.State is RuntimeState.Ready or RuntimeState.Faulted;
         UpdateHistorySelectionButtons();
         _batchPause.Enabled = _productionJob && !idle && _job?.IsCancellationRequested == false;
-        _previewStop.Enabled = !idle && _tabs.SelectedTab == _enginePage;
+        _previewStop.Enabled = !idle && _engineeringDialog.Visible;
         _batchStop.Enabled = !idle;
         ShowSelectedRegion();
     }
@@ -2686,5 +2712,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
             _session = null;
         }
         base.OnFormClosed(e);
+    }
+
+    /// <summary>釋放不在工作台控制項樹內的工程視窗及其影像控制項。</summary>
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _engineeringDialog?.Dispose();
+        base.Dispose(disposing);
     }
 }
