@@ -76,15 +76,15 @@ namespace VisionPro
 
         private static InspectionStatus Status(string value) => Enum.TryParse<InspectionStatus>(value, false, out InspectionStatus status) && Enum.IsDefined(status) && status.ToString() == value ? status : throw new InvalidDataException("檢測狀態無效。");
 
-        /// <summary>編碼既有 Results/2 XML，疊圖來源工具採選擇性節點保存。</summary>
+        /// <summary>編碼 Results/2 XML；疊圖來源與有值的錯誤代碼以選擇性節點保存。</summary>
         internal static XElement Encode(Stored stored)
         {
             InspectionRecord r = stored.Record;
             ValidateFrame(r);
-            return new XElement("Inspection", new XAttribute("format", 2), new XElement("RequestId", r.RequestId.ToString("N")), Text("Serial", r.Serial), Text("Lot", r.Lot), new XElement("Timestamp", r.Timestamp.ToString("O", CultureInfo.InvariantCulture)), new XElement("RecipeId", r.RecipeId.ToString("N")), new XElement("RecipeVersion", r.RecipeVersion), Text("RecipeHash", r.RecipeHash), Text("Source", r.Source), Text("SourceHash", r.SourceHash), new XElement("Status", r.Status), new XElement("ElapsedMs", r.ElapsedMs), Text("Detail", r.Detail), r.Actor is null ? null : Text("Actor", r.Actor), Text("Machine", stored.Machine), Text("Camera", stored.Camera), Text("Algorithm", stored.Algorithm), r.TriggerId is Guid trigger ? new XElement("TriggerId", trigger.ToString("N")) : null, r.Frame is { } frame ? new XElement("Frame", new XAttribute("id", frame.FrameId.ToString("N")), new XAttribute("timestamp", frame.Timestamp.ToString("O", CultureInfo.InvariantCulture)), new XAttribute("pixelFormat", frame.PixelFormat), new XAttribute("width", frame.Width), new XAttribute("height", frame.Height), new XAttribute("stride", frame.Stride)) : null, stored.SourceFile is null ? null : new XElement("SourceFile", stored.SourceFile), stored.OverlayFile is null ? null : new XElement("OverlayFile", stored.OverlayFile), stored.OverlayHash is null ? null : new XElement("OverlayHash", stored.OverlayHash), r.OverlayToolId is Guid overlayTool ? new XElement("OverlayToolId", overlayTool.ToString("N")) : null, new XElement("Tools", r.Tools.Select(t => new XElement("Tool", new XAttribute("id", t.ToolId.ToString("N")), Text("Name", t.Name), t.ToolVersion is null ? null : Text("ToolVersion", t.ToolVersion), new XElement("Status", t.Status), new XElement("ElapsedMs", t.ElapsedMs), Text("Detail", t.Detail), new XElement("Findings", t.Findings.Select(f => new XElement("Finding", new XAttribute("x", f.X), new XAttribute("y", f.Y), new XAttribute("width", f.Width), new XAttribute("height", f.Height), new XAttribute("area", f.Area)))), t.Measurements is null ? null : new XElement("Measurements", t.Measurements.Select(m => new XElement("Measurement", Text("Name", m.Name), new XElement("Value", m.Value), Text("Unit", m.Unit), m.Nominal.HasValue ? new XElement("Nominal", m.Nominal.Value) : null, m.LowerLimit.HasValue ? new XElement("LowerLimit", m.LowerLimit.Value) : null, m.UpperLimit.HasValue ? new XElement("UpperLimit", m.UpperLimit.Value) : null, m.Result.HasValue ? new XElement("Result", m.Result.Value) : null))), t.AiObjects is null ? null : new XElement("AiObjects", t.AiObjects.Select(o => new XElement("Object", new XAttribute("class", o.ClassIndex), Text("Label", o.Label), new XElement("Confidence", o.Confidence), new XElement("X", o.X), new XElement("Y", o.Y), new XElement("Width", o.Width), new XElement("Height", o.Height)))), t.Barcodes is null ? null : new XElement("Barcodes", t.Barcodes.Select(b => new XElement("Barcode", new XAttribute("kind", b.Kind), Text("Text", b.Text), new XElement("Points", b.Points.Select(p => new XElement("Point", new XAttribute("x", p.X), new XAttribute("y", p.Y))))))), t.Ocr is null ? null : new XElement("Ocr", Text("Text", t.Ocr.Text), new XElement("MeanConfidence", t.Ocr.MeanConfidence), new XElement("Words", t.Ocr.Words.Select(w => new XElement("Word", Text("Text", w.Text), new XElement("Confidence", w.Confidence), new XElement("Bounds", new XAttribute("x", w.Bounds.X), new XAttribute("y", w.Bounds.Y), new XAttribute("width", w.Bounds.Width), new XAttribute("height", w.Bounds.Height)))))), t.Codes is null ? null : new XElement("Codes", t.Codes.Select(c => new XElement("Code", c.Text is null ? null : Text("Text", c.Text), new XElement("Corners", c.Corners.Select(p => new XElement("Corner", new XAttribute("x", p.X), new XAttribute("y", p.Y)))))))))));
+            return AddErrorCodeAfterDetail(new XElement("Inspection", new XAttribute("format", 2), new XElement("RequestId", r.RequestId.ToString("N")), Text("Serial", r.Serial), Text("Lot", r.Lot), new XElement("Timestamp", r.Timestamp.ToString("O", CultureInfo.InvariantCulture)), new XElement("RecipeId", r.RecipeId.ToString("N")), new XElement("RecipeVersion", r.RecipeVersion), Text("RecipeHash", r.RecipeHash), Text("Source", r.Source), Text("SourceHash", r.SourceHash), new XElement("Status", r.Status), new XElement("ElapsedMs", r.ElapsedMs), Text("Detail", r.Detail), r.Actor is null ? null : Text("Actor", r.Actor), Text("Machine", stored.Machine), Text("Camera", stored.Camera), Text("Algorithm", stored.Algorithm), r.TriggerId is Guid trigger ? new XElement("TriggerId", trigger.ToString("N")) : null, r.Frame is { } frame ? new XElement("Frame", new XAttribute("id", frame.FrameId.ToString("N")), new XAttribute("timestamp", frame.Timestamp.ToString("O", CultureInfo.InvariantCulture)), new XAttribute("pixelFormat", frame.PixelFormat), new XAttribute("width", frame.Width), new XAttribute("height", frame.Height), new XAttribute("stride", frame.Stride)) : null, stored.SourceFile is null ? null : new XElement("SourceFile", stored.SourceFile), stored.OverlayFile is null ? null : new XElement("OverlayFile", stored.OverlayFile), stored.OverlayHash is null ? null : new XElement("OverlayHash", stored.OverlayHash), r.OverlayToolId is Guid overlayTool ? new XElement("OverlayToolId", overlayTool.ToString("N")) : null, new XElement("Tools", r.Tools.Select(t => AddErrorCodeAfterDetail(new XElement("Tool", new XAttribute("id", t.ToolId.ToString("N")), Text("Name", t.Name), t.ToolVersion is null ? null : Text("ToolVersion", t.ToolVersion), new XElement("Status", t.Status), new XElement("ElapsedMs", t.ElapsedMs), Text("Detail", t.Detail), new XElement("Findings", t.Findings.Select(f => new XElement("Finding", new XAttribute("x", f.X), new XAttribute("y", f.Y), new XAttribute("width", f.Width), new XAttribute("height", f.Height), new XAttribute("area", f.Area)))), t.Measurements is null ? null : new XElement("Measurements", t.Measurements.Select(m => new XElement("Measurement", Text("Name", m.Name), new XElement("Value", m.Value), Text("Unit", m.Unit), m.Nominal.HasValue ? new XElement("Nominal", m.Nominal.Value) : null, m.LowerLimit.HasValue ? new XElement("LowerLimit", m.LowerLimit.Value) : null, m.UpperLimit.HasValue ? new XElement("UpperLimit", m.UpperLimit.Value) : null, m.Result.HasValue ? new XElement("Result", m.Result.Value) : null))), t.AiObjects is null ? null : new XElement("AiObjects", t.AiObjects.Select(o => new XElement("Object", new XAttribute("class", o.ClassIndex), Text("Label", o.Label), new XElement("Confidence", o.Confidence), new XElement("X", o.X), new XElement("Y", o.Y), new XElement("Width", o.Width), new XElement("Height", o.Height)))), t.Barcodes is null ? null : new XElement("Barcodes", t.Barcodes.Select(b => new XElement("Barcode", new XAttribute("kind", b.Kind), Text("Text", b.Text), new XElement("Points", b.Points.Select(p => new XElement("Point", new XAttribute("x", p.X), new XAttribute("y", p.Y))))))), t.Ocr is null ? null : new XElement("Ocr", Text("Text", t.Ocr.Text), new XElement("MeanConfidence", t.Ocr.MeanConfidence), new XElement("Words", t.Ocr.Words.Select(w => new XElement("Word", Text("Text", w.Text), new XElement("Confidence", w.Confidence), new XElement("Bounds", new XAttribute("x", w.Bounds.X), new XAttribute("y", w.Bounds.Y), new XAttribute("width", w.Bounds.Width), new XAttribute("height", w.Bounds.Height)))))), t.Codes is null ? null : new XElement("Codes", t.Codes.Select(c => new XElement("Code", c.Text is null ? null : Text("Text", c.Text), new XElement("Corners", c.Corners.Select(p => new XElement("Corner", new XAttribute("x", p.X), new XAttribute("y", p.Y)))))))), t.ErrorCode)))), r.ErrorCode);
         }
 
-        /// <summary>讀取檢測紀錄，保留缺少疊圖工具識別的既有資料相容性。</summary>
+        /// <summary>讀取檢測紀錄，接受舊資料缺少疊圖工具識別或 ErrorCode 節點。</summary>
         internal static Stored Decode(XElement root)
         {
             if(root.Name != "Inspection" || Attr(root, "format") != "2")
@@ -92,8 +92,21 @@ namespace VisionPro
                 throw new InvalidDataException("檢測 XML 格式無效。");
             }
             ToolResult[]     tools  = Required(root, "Tools").Elements("Tool").Select(t => new ToolResult(Guid.ParseExact(Attr(t, "id"), "N"), Get(t, "Name"), Status(Get(t, "Status")), XmlConvert.ToDouble(Get(t, "ElapsedMs")), Get(t, "Detail"), Required(t, "Findings").Elements("Finding").Select(f => new Finding(XmlConvert.ToInt32(Attr(f, "x")), XmlConvert.ToInt32(Attr(f, "y")), XmlConvert.ToInt32(Attr(f, "width")), XmlConvert.ToInt32(Attr(f, "height")), XmlConvert.ToInt32(Attr(f, "area")))).ToArray()) { ToolVersion = Optional(t, "ToolVersion"), Measurements = t.Element("Measurements")?.Elements("Measurement").Select(m => new ImageMeasurement(Get(m, "Name"), XmlConvert.ToDouble(Get(m, "Value")), Get(m, "Unit")) { Nominal = (double?)m.Element("Nominal"), LowerLimit = (double?)m.Element("LowerLimit"), UpperLimit = (double?)m.Element("UpperLimit"), Result = m.Element("Result") is { } result ? Status(result.Value) : null }).ToArray(), Barcodes = DecodeBarcodes(UniqueOptional(t, "Barcodes")), Ocr = DecodeOcr(UniqueOptional(t, "Ocr")), AiObjects = t.Element("AiObjects")?.Elements("Object").Select(o => new AiObjectObservation(XmlConvert.ToInt32(Attr(o, "class")), Get(o, "Label"), XmlConvert.ToDouble(Get(o, "Confidence")), XmlConvert.ToSingle(Get(o, "X")), XmlConvert.ToSingle(Get(o, "Y")), XmlConvert.ToSingle(Get(o, "Width")), XmlConvert.ToSingle(Get(o, "Height")))).ToArray(), Codes = t.Element("Codes")?.Elements("Code").Select(c => new CodeObservation(Optional(c, "Text"), Required(c, "Corners").Elements("Corner").Select(p => new CodeCorner(XmlConvert.ToSingle(Attr(p, "x")), XmlConvert.ToSingle(Attr(p, "y")))).ToArray())).ToArray() }).ToArray();
+            XElement[] toolElements = Required(root, "Tools").Elements("Tool").ToArray();
+
+            for(int i = 0; i < toolElements.Length; i++)
+            {
+                if(UniqueOptional(toolElements[i], "ErrorCode") is { } toolError)
+                {
+                    tools[i] = tools[i] with { ErrorCode = Value(toolError) };
+                }
+            }
             InspectionRecord record = new(Guid.ParseExact(Get(root, "RequestId"), "N"), Get(root, "Serial"), Get(root, "Lot"), DateTimeOffset.ParseExact(Get(root, "Timestamp"), "O", CultureInfo.InvariantCulture), Guid.ParseExact(Get(root, "RecipeId"), "N"), XmlConvert.ToInt32(Get(root, "RecipeVersion")), Get(root, "RecipeHash"), Get(root, "Source"), Get(root, "SourceHash"), Status(Get(root, "Status")), XmlConvert.ToDouble(Get(root, "ElapsedMs")), Get(root, "Detail"), tools) { Actor = Optional(root, "Actor"), CameraId = Get(root, "Camera"), TriggerId = Guid.ParseExact(Get(root, "TriggerId"), "N"), OverlayToolId = UniqueOptional(root, "OverlayToolId") is { } overlayTool ? Guid.ParseExact(overlayTool.Value, "N") : null };
 
+            if(UniqueOptional(root, "ErrorCode") is { } recordError)
+            {
+                record = record with { ErrorCode = Value(recordError) };
+            }
             if(root.Element("Frame") is { } frame)
             {
                 if(record.TriggerId is not Guid triggerId || string.IsNullOrWhiteSpace(record.CameraId) || !Enum.TryParse<FramePixelFormat>(Attr(frame, "pixelFormat"), false, out FramePixelFormat format) || !Enum.IsDefined(format) || format.ToString() != Attr(frame, "pixelFormat"))
@@ -106,9 +119,28 @@ namespace VisionPro
             return new Stored(record, Get(root, "Machine"), Get(root, "Camera"), Get(root, "Algorithm"), Optional(root, "SourceFile"), Optional(root, "OverlayFile"), Optional(root, "OverlayHash"));
         }
 
-        /// <summary>驗證工件與 Frame 關聯，並要求疊圖來源唯一對應已保存工具。</summary>
+        /// <summary>驗證錯誤代碼狀態、工件與 Frame 關聯及疊圖來源工具識別。</summary>
         internal static void ValidateFrame(InspectionRecord record)
         {
+            if(record.ErrorCode is { } recordCode && (!InspectionErrorCodes.IsDefined(recordCode) || !InspectionErrorCodes.MatchesStatus(recordCode, record.Status)))
+            {
+                throw new InvalidDataException("檢測紀錄 ErrorCode 無效或與狀態不符。");
+            }
+
+            foreach(ToolResult tool in record.Tools)
+            {
+                if(tool.ErrorCode is { } toolCode && (!InspectionErrorCodes.IsDefined(toolCode) || !InspectionErrorCodes.MatchesStatus(toolCode, tool.Status)))
+                {
+                    throw new InvalidDataException("工具 ErrorCode 無效或與狀態不符。");
+                }
+            }
+            string? firstToolError = record.Tools.FirstOrDefault(tool => tool.ErrorCode is not null)?.ErrorCode;
+
+            if(firstToolError is not null && record.ErrorCode != firstToolError)
+            {
+                throw new InvalidDataException("檢測紀錄 ErrorCode 必須與首個帶代碼工具一致。");
+            }
+
             if(record.RequestId == Guid.Empty || record.TriggerId is not Guid trigger || trigger == Guid.Empty || string.IsNullOrWhiteSpace(record.CameraId))
             {
                 throw new InvalidDataException("工件、觸發或影像來源識別不可為空。");
@@ -328,6 +360,16 @@ namespace VisionPro
 
         private static bool ValidConfidence(double value) => double.IsFinite(value) && value is >= 0 and <= 1;
 
+        /// <summary>在 Detail 後加入有值時才存在的 ErrorCode 節點。</summary>
+        private static XElement AddErrorCodeAfterDetail(XElement element, string? code)
+        {
+            if(code is not null)
+            {
+                (element.Element("Detail") ?? throw new InvalidDataException("檢測 XML 缺少 Detail。")).AddAfterSelf(Text("ErrorCode", code));
+            }
+            return element;
+        }
+
         // Excel 公式注入防護；所有欄位以 RFC 4180 規則引用。
         internal static string Csv(params string[] values) => string.Join(',', values.Select(value => Cell(value, true)));
 
@@ -344,10 +386,11 @@ namespace VisionPro
 
         private static string Number(double value) => value.ToString("R", CultureInfo.InvariantCulture);
 
+        /// <summary>將結果 XML 的工件欄位投影為含選擇性 ErrorCode 的正式 CSV 列。</summary>
         internal static string InspectionRow(Stored s, string relativeDirectory)
         {
             InspectionRecord r = s.Record;
-            return Csv(r.RequestId.ToString("N"), r.Timestamp.ToString("O", CultureInfo.InvariantCulture), r.Serial, r.Lot, s.Camera, r.Frame?.FrameId.ToString("N") ?? "", r.RequestId.ToString("N"), r.RecipeId.ToString("N"), r.RecipeVersion.ToString(CultureInfo.InvariantCulture), r.RecipeHash, r.Status.ToString(), Number(r.ElapsedMs), r.Tools.Sum(t => (long)t.Findings.Length).ToString(CultureInfo.InvariantCulture), "", s.SourceFile is null ? "" : relativeDirectory + "/" + s.SourceFile, r.Detail, r.Actor ?? "", s.Machine, s.Algorithm, r.Source, r.SourceHash, r.TriggerId?.ToString("N") ?? "", r.Frame?.Timestamp.ToString("O", CultureInfo.InvariantCulture) ?? "", r.Frame?.PixelFormat.ToString() ?? "", r.Frame?.Width.ToString(CultureInfo.InvariantCulture) ?? "", r.Frame?.Height.ToString(CultureInfo.InvariantCulture) ?? "", r.Frame?.Stride.ToString(CultureInfo.InvariantCulture) ?? "");
+            return Csv(r.RequestId.ToString("N"), r.Timestamp.ToString("O", CultureInfo.InvariantCulture), r.Serial, r.Lot, s.Camera, r.Frame?.FrameId.ToString("N") ?? "", r.RequestId.ToString("N"), r.RecipeId.ToString("N"), r.RecipeVersion.ToString(CultureInfo.InvariantCulture), r.RecipeHash, r.Status.ToString(), Number(r.ElapsedMs), r.Tools.Sum(t => (long)t.Findings.Length).ToString(CultureInfo.InvariantCulture), r.ErrorCode ?? "", s.SourceFile is null ? "" : relativeDirectory + "/" + s.SourceFile, r.Detail, r.Actor ?? "", s.Machine, s.Algorithm, r.Source, r.SourceHash, r.TriggerId?.ToString("N") ?? "", r.Frame?.Timestamp.ToString("O", CultureInfo.InvariantCulture) ?? "", r.Frame?.PixelFormat.ToString() ?? "", r.Frame?.Width.ToString(CultureInfo.InvariantCulture) ?? "", r.Frame?.Height.ToString(CultureInfo.InvariantCulture) ?? "", r.Frame?.Stride.ToString(CultureInfo.InvariantCulture) ?? "");
         }
 
         internal static IEnumerable<string> MeasurementRows(Stored s)

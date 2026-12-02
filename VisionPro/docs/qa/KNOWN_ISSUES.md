@@ -16,6 +16,8 @@
 | K12 | 正式簽發、公鑰與實際客戶 License.xml 交付程序未驗收 | PENDING：只由授權方安全簽發，私鑰不得封裝 |
 | K13 | 已實作 Recipe 校正綁定（`<Calibration id version/>`，發布與載入 fail-closed，金樣本與候選皆先去畸變）、校正公制尺度與夾具原點、TemplateLocation/Caliper 並陳 mm 與夾具座標；公制換算非有限值回 ERROR。公制合理邊界（尺度 1e-9–1e3 mm/px、標件長度與實測像素 ≤1e9、夾具原點 ≤1e6 px）為工程預設。已具備原生圓（放射取樣）與線（線帶取樣）次像素邊緣取樣及擬合原語（合成抗鋸齒影像誤差 <0.1 px、<0.001°，不等同實機精度），尚未整合為 Recipe 工具。每工具多 ROI 已實作（亮度/暗點/金樣本差異/影像品質/QR，AND 語意；Caliper 與模板定位不支援；ROI 僅矩形，尚無旋轉/多邊形 ROI、排除區域與 Undo/Redo）。已整合進階幾何量測、DAG、OCR、AI 與離線多相機群組；mm 僅為尺度換算，未經實機校正標準件驗證 | PENDING：其餘項目與邊界值確認；實機 BLOCKED |
 | K16 | 自我測試框架：任一檢查若在主執行緒建立 WinForms 控件，會安裝 WindowsFormsSynchronizationContext，使後續 await 續體永久等待（本輪 K13 測試曾令 Modbus 檢查卡死逾 15 分鐘） | 已緩解：每個 Check 重置 SynchronizationContext，並加入看門狗（20 分鐘＋5 ms×cycles 逾時即記 FAIL 並 exit 2）；自我測試不得在主執行緒建立 Form |
-| K17 | 啟動直接以 `user` 進入。新安裝的管理員密碼為空，任何能操作該機的人都可從主畫面切換為管理員。已設定的管理員密碼會在切換時驗證 | DEVELOPMENT 便利行為；商用／客戶部署前須由負責人確認是否還原為強制首次設定密碼（或首次登入強制改密），並同步調整 G6 定義 |
+| K17 | 啟動直接以 `user` 進入。新安裝的管理員密碼為空，任何能操作該機的人都可從主畫面切換為管理員。已設定的管理員密碼會在切換時驗證；切換的錯誤密碼與登入共用失敗計數與鎖定（5 次、5 分鐘） | DEVELOPMENT 便利行為；商用／客戶部署前須由負責人確認是否還原為強制首次設定密碼（或首次登入強制改密），並同步調整 G6 定義 |
+| K18 | `Config/Users.xml`（帳號、角色、密碼雜湊）位於安裝器授予 `users-modify` 的資料根，無專屬 DACL；原子寫入只保護交易一致性，不阻擋能寫入該目錄的本機 Windows 使用者直接改角色或雜湊後登入（稽核檔 `Users.audit.log` 有專屬 DACL，`Users.xml` 沒有）。以標準使用者實測 NOT_RUN | PENDING：產品決策——(a) 明定「能寫入資料根的本機使用者即受信任」並文件化；(b) `Users.xml` 僅管理員可寫、帳號管理需提升權限；(c) 安裝器建立專屬 OS 群組 |
+| K19 | 資料根路徑過長時，深層檔案（接近 MAX_PATH 260 字元）開啟失敗（Win32 error 3）：於隔離副本的深層 Temp 路徑執行 100 循環自我測試時 5 個稽核檔開啟失敗，改用較短報告路徑後通過。預設 `%ProgramData%\VisionPro` 不受影響 | PENDING：未啟用長路徑支援（資訊清單 longPathAware 與系統設定）；資料根應設於路徑長度充裕的位置 |
 
 非所有缺陷均已排除。未執行驗收不填 PASS；所有剩餘功能見 [需求矩陣](../development/REQUIREMENTS_MATRIX.md)。

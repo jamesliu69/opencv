@@ -204,14 +204,15 @@ namespace VisionPro
             Console.WriteLine("PASS Serial duplex stream: settings, true Runtime OK/NG, Trigger/ACK, replay/restart, lost reply, timeout, bounded frame, cancel");
         }
 
+        /// <summary>驗證 Serial 對話框固定控件及建立時不連線、不建立日誌的行為。</summary>
         internal static void RunUi(string parent)
         {
             string    root    = Path.Combine(parent, "serial-ui-" + Guid.NewGuid().ToString("N"));
             var       results = new ResultRepository(Path.Combine(root, "Results"));
             var       runtime = new Runtime(results);
-            using var dialog  = new SerialDialog(root, null, runtime, () => true);
+            using var dialog  = new SerialDialog(root, null, runtime, () => true, (_, _, _) => { });
             Require(dialog.Controls.Count > 0 && !Directory.Exists(Path.Combine(root, "Recovery")), "Serial 對話框建立時連線或建立日誌");
-            Reject(() => new SerialDialog(root, null, runtime, () => false), "未授權可開啟 Serial 設定");
+            Reject(() => new SerialDialog(root, null, runtime, () => false, (_, _, _) => { }), "未授權可開啟 Serial 設定");
             Console.WriteLine("PASS Serial fixed dialog construction; no physical COM connection");
         }
 

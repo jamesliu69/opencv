@@ -6,6 +6,7 @@ namespace VisionPro
 {
     internal static class RecipePackageVerification
     {
+        /// <summary>驗證自含 AI 配方套件的完整性、資源衝突及匯入重試。</summary>
         internal static void Run()
         {
             string root = Path.Combine(Path.GetTempPath(), "VisionPro-package-" + Guid.NewGuid().ToString("N"));
@@ -138,6 +139,7 @@ namespace VisionPro
                 Require(!draft.IsPublished && draft.Recipe.Id != recipe.Id && draft.Recipe.Tools[0].Id != tool.Id && draft.Recipe.Tools[0].Ai == tool.Ai && draft.GoldenSample!.SequenceEqual(golden) && targetModels.List().Count == 1 && targetModels.Load(modelId, 2) == m2 && targetRecipes.ListPublished().Count == 0, "Self-contained recipe/model roundtrip failed.");
                 var duplicate = importer.ImportDraft(packagePath, "Importer", _ => true);
                 Require(duplicate.Recipe.Id != draft.Recipe.Id && targetModels.List().Count == 1, "Same model snapshot not reused.");
+                VerifyInterruptedMultiResourceImport(root, fixture, settings, license, rights);
 
                 // Explicit publication uses the ordinary recipe gate; actual inference works on the target only.
                 var       targetPublished = targetRecipes.Publish(draft.Recipe, draft.GoldenSample);
@@ -153,6 +155,43 @@ namespace VisionPro
             {
                 Directory.Delete(root, recursive: true);
             }
+        }
+
+        /// <summary>以第一個資源已提交的中斷狀態驗證取消不發布配方，且相同資源可冪等重試。</summary>
+        private static void VerifyInterruptedMultiResourceImport(string root, string modelPath, AiModelSettings settings, string license, string rights)
+        {
+            string sourceRoot = Path.Combine(root, "multi-resource-source");
+            string targetRoot = Path.Combine(root, "multi-resource-target");
+            var sourceModels = new AiModelRepository(Path.Combine(sourceRoot, "AI"));
+            var sourceRecipes = new RecipeRepository(Path.Combine(sourceRoot, "Recipes"), sourceModels);
+            Guid firstId = Guid.ParseExact("00000000000000000000000000000001", "N");
+            Guid secondId = Guid.ParseExact("00000000000000000000000000000002", "N");
+            AiModelVersion firstModel = sourceModels.Import(firstId, "first", "QA", license, modelPath, settings);
+            AiModelVersion secondModel = sourceModels.Import(secondId, "second", "QA", license, modelPath, settings);
+            InspectionTool firstTool = new(Guid.NewGuid(), "first", ToolKind.AiClassification, true, null, 10, 1, 0, -1, -1, AlignmentMode.Fixed, Morphology.None, 3) { Ai = new AiInspectionLimits(firstModel.Id, firstModel.Version, firstModel.ManifestSha256, 1, .9) };
+            InspectionTool secondTool = new(Guid.NewGuid(), "second", ToolKind.AiClassification, true, null, 10, 1, 0, -1, -1, AlignmentMode.Fixed, Morphology.None, 3) { Ai = new AiInspectionLimits(secondModel.Id, secondModel.Version, secondModel.ManifestSha256, 1, .9) };
+            Recipe recipe = new(Guid.NewGuid(), 1, "two resources", "MR", [firstTool, secondTool]);
+            PublishedRecipe published = sourceRecipes.Publish(recipe, null);
+            var exporter = new RecipePackage(sourceRecipes, sourceModels);
+            string packagePath = Path.Combine(root, "multi-resource.vrecipe");
+            exporter.ExportPublished(published.Recipe.Id, published.Recipe.Version, packagePath, "QA", _ => rights);
+
+            var targetModels = new AiModelRepository(Path.Combine(targetRoot, "AI"));
+            var targetRecipes = new RecipeRepository(Path.Combine(targetRoot, "Recipes"), targetModels);
+            var importer = new RecipePackage(targetRecipes, targetModels);
+            string secondDirectory = Path.Combine(targetRoot, "AI", secondId.ToString("N"));
+            Directory.CreateDirectory(secondDirectory);
+            string secondLockPath = Path.Combine(secondDirectory, ".publish.lock");
+
+            using(FileStream lease = new(secondLockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            {
+                Reject(() => importer.ImportDraft(packagePath, "QA", _ => true));
+                Require(targetModels.List().Count == 1 && targetModels.Load(firstModel.Id, firstModel.Version) == firstModel && targetRecipes.ListDrafts().Count == 0 && targetRecipes.ListPublished().Count == 0, "Failure after the first resource commit created or published a recipe.");
+            }
+
+            PublishedRecipe draft = importer.ImportDraft(packagePath, "Importer", _ => true);
+            Require(!draft.IsPublished && targetModels.List().Count == 2 && targetModels.Load(firstModel.Id, firstModel.Version) == firstModel && targetRecipes.ListDrafts().Count == 1 && targetRecipes.ListPublished().Count == 0, "Retry failed to reuse the identical committed resource or created a published recipe.");
+            Require(targetRecipes.Publish(draft.Recipe, draft.GoldenSample).IsPublished, "Retried multi-resource draft could not be published.");
         }
 
         // Only call with an independently rights-verified source, e.g. the official

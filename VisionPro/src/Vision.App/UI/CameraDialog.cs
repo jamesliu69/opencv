@@ -1,19 +1,26 @@
 namespace VisionPro
 {
+    /// <summary>設定離線或 Windows 相機來源，並受目前使用者授權限制。</summary>
     internal sealed partial class CameraDialog : Form
     {
+        /// <summary>為相機設定操作寫入呼叫端指定的稽核紀錄。</summary>
+        private readonly Action<string, string, string>? _audit;
         private readonly Func<bool>               _authorized;
         private readonly bool                     _loading;
         private readonly CameraSettingsStore      _store;
+        /// <summary>記錄視窗是否正在關閉、已允許關閉或已撤銷操作授權。</summary>
         private          bool                     _closing, _closeAllowed, _revoked;
         private          CameraDevice?            _device;
+        /// <summary>目前相機作業的取消權杖來源。</summary>
         private          CancellationTokenSource? _operation;
         private          Task?                    _work;
 
-        internal CameraDialog(string dataRoot, Func<bool> authorized)
+        /// <summary>建立相機設定對話框並綁定設定存放區、授權及稽核回呼。</summary>
+        internal CameraDialog(string dataRoot, Func<bool> authorized, Action<string, string, string>? audit = null)
         {
             _store      = new CameraSettingsStore(dataRoot);
             _authorized = authorized ?? throw new ArgumentNullException(nameof(authorized));
+            _audit      = audit;
             InitializeComponent();
             DialogSizing.FitToWorkingArea(this);
             _loading = true;
@@ -174,12 +181,41 @@ namespace VisionPro
             SetStatus($"找到 {found.Length} 個 Windows 影像裝置。");
         }
 
+        /// <summary>稽核相機設定請求並保存經驗證的 XML 設定。</summary>
         private async Task SaveAsync(CancellationToken token)
         {
             var settings = ReadSettings();
             RequireAuthorization();
-            await Task.Run(() => _store.Save(settings), token);
+            const string action = "Camera.Settings";
+            RecordAudit(action, settings.CameraId, "requested");
+
+            try
+            {
+                await Task.Run(() => _store.Save(settings), token);
+            }
+            catch(Exception error) when(error is not OutOfMemoryException)
+            {
+                RecordAudit(action, settings.CameraId, "error");
+                throw;
+            }
+            RecordAudit(action, settings.CameraId, "success");
             SetStatus("相機 XML 設定已儲存。");
+        }
+
+        /// <summary>寫入相機設定稽核；失敗時記錄 Alarm 並停止目前操作。</summary>
+        private void RecordAudit(string action, string target, string outcome)
+        {
+            try
+            {
+                (_audit ?? throw new InvalidOperationException("未設定相機設定稽核回呼。"))(action, target, outcome);
+            }
+            catch(Exception error) when(error is not OutOfMemoryException)
+            {
+                _revoked = true;
+                _operation?.Cancel();
+                AppLog.For("Alarm", "Camera", "AUDIT_FAULT").Error(error, "相機設定操作稽核失敗");
+                throw new InvalidOperationException("安全稽核寫入失敗，已停止操作。", error);
+            }
         }
 
         private async Task ConnectAsync(CancellationToken token)
@@ -320,6 +356,7 @@ namespace VisionPro
 
         private void SetStatus(string message) => _status.Text = message;
 
+        /// <summary>依授權、作業狀態、來源模式及稽核回呼更新相機控制項。</summary>
         private void UpdateControls()
         {
             bool allowed                            = !_closing && !_revoked && _operation is null;
@@ -329,7 +366,8 @@ namespace VisionPro
             _mode.Enabled       = _cameraId.Enabled = _timeout.Enabled = idle;
             _choose.Enabled     = idle && !hardware;
             _discover.Enabled   = _devices.Enabled = idle && hardware;
-            _save.Enabled       = _connect.Enabled = idle && _source.TextLength > 0;
+            _save.Enabled       = idle && _audit is not null && _source.TextLength > 0;
+            _connect.Enabled    = idle && _source.TextLength > 0;
             _disconnect.Enabled = allowed && _device is not null;
             _capture.Enabled    = _live.Enabled = connected;
             _stop.Enabled       = !_closing && _operation is not null;

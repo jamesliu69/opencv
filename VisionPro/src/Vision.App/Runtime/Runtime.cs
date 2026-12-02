@@ -194,6 +194,7 @@ namespace VisionPro
             Guid?            overlayToolId    = null;
             Recipe?          executionRecipe  = null;
             InspectionStatus status           = InspectionStatus.NOT_INSPECTED;
+            string?          outerFailureCode = null;
             bool             transferred      = false;
             bool             faulted          = false;
 
@@ -212,6 +213,7 @@ namespace VisionPro
                 try
                 {
                     CheckBoundary();
+                    outerFailureCode = InspectionErrorCodes.RecipeError;
                     RecipeRepository.VerifySnapshot(snapshot, persist);
 
                     // 複製並再次驗證快照，隔離呼叫端的可變陣列。
@@ -225,15 +227,18 @@ namespace VisionPro
                     executionRecipe = copy.Recipe;
 
                     // 容量不足時不取像、不執行工具，由下方統一轉為 ERROR 紀錄，絕不回報 OK。
+                    outerFailureCode = InspectionErrorCodes.InternalError;
                     long? freeBefore  = _freeBytes();
                     int   levelBefore = CapacityLevel(freeBefore);
                     ReportStorageLevel(levelBefore, freeBefore, requestId);
 
                     if(levelBefore == 2)
                     {
+                        outerFailureCode = InspectionErrorCodes.DiskSpace;
                         throw new IOException("磁碟空間不足（剩餘 " + MiB(freeBefore) + "，下限 " + (StorageCriticalBytes / BytesPerMiB).ToString("F0", CultureInfo.InvariantCulture) + " MiB），未執行檢測。");
                     }
 
+                    outerFailureCode = InspectionErrorCodes.RecipeError;
                     if(imageSource is HistoryReplayImageSource replay)
                     {
                         if(AcquisitionRules.HistoryBlockReason(copy.Recipe.Acquisition, replay.OriginalCameraId, replay.OriginalFrame) is { } reason)
@@ -245,6 +250,7 @@ namespace VisionPro
                     {
                         AcquisitionRules.CheckCamera(copy.Recipe.Acquisition, cameraId);
                     }
+                    outerFailureCode = InspectionErrorCodes.AcquisitionError;
                     using var frame = await imageSource.AcquireAsync(request, deadline.Token).ConfigureAwait(false);
 
                     if(frame.Metadata.RequestId != requestId || frame.Metadata.TriggerId != request.TriggerId || frame.Metadata.CameraId != cameraId || frame.Metadata.FrameId == Guid.Empty || frame.Metadata.Timestamp == default(DateTimeOffset))
@@ -269,6 +275,7 @@ namespace VisionPro
                     sourceHash    = frame.SourceHash;
                     log           = log.ForContext("FrameId", frameMetadata.FrameId);
                     AcquisitionRules.CheckFrame(copy.Recipe.Acquisition, frameMetadata);
+                    outerFailureCode = InspectionErrorCodes.RecipeError;
                     CheckBoundary();
                     DateTimeOffset      preparationTime      = DateTimeOffset.UtcNow;
                     CalibrationVersion? effectiveCalibration = copy.Calibration ?? copy.Recipe.Calibration;
@@ -303,11 +310,13 @@ namespace VisionPro
                     }
                     else
                     {
+                        outerFailureCode = InspectionErrorCodes.RecipeError;
                         using InspectionImagePipeline pipeline      = new(candidate, reference);
                         bool                          processed     = false;
                         Point?                        fixtureOffset = null;
                         bool                          judged        = false;
                         status = InspectionStatus.OK;
+                        outerFailureCode = InspectionErrorCodes.InternalError;
 
                         foreach(InspectionTool tool in copy.Recipe.Tools)
                         {
@@ -364,7 +373,8 @@ namespace VisionPro
                                 }
                                 CheckBoundary();
                                 InspectionStatus stepStatus = native.StatusOverride ?? (native.Passed ? InspectionStatus.OK : InspectionStatus.NG);
-                                tools.Add(new ToolResult(tool.Id, tool.Name, stepStatus, stepTimer.Elapsed.TotalMilliseconds, native.Note, native.Findings) { Measurements = native.Measurements, Codes = native.Codes, ToolVersion = ToolExecutor.Version(tool), AiObjects = native.AiObjects, Barcodes = native.Barcodes, Ocr = native.Ocr });
+                                string? toolErrorCode = stepStatus == InspectionStatus.ERROR ? native.ErrorCode ?? InspectionErrorCodes.ToolError : native.ErrorCode;
+                                tools.Add(new ToolResult(tool.Id, tool.Name, stepStatus, stepTimer.Elapsed.TotalMilliseconds, native.Note, native.Findings) { ErrorCode = toolErrorCode, Measurements = native.Measurements, Codes = native.Codes, ToolVersion = ToolExecutor.Version(tool), AiObjects = native.AiObjects, Barcodes = native.Barcodes, Ocr = native.Ocr });
                                 log.Information("工具 {Tool} 判定 {Status}，耗時 {ElapsedMs:F3} ms，缺陷 {Count}", tool.Name, stepStatus, stepTimer.Elapsed.TotalMilliseconds, native.Findings.Length);
 
                                 // 顯示第一個失敗工具；無失敗時顯示最後一個成功工具。
@@ -402,8 +412,11 @@ namespace VisionPro
                             }
                             catch(Exception error) when(error is not OutOfMemoryException)
                             {
-                                InspectionStatus failure = error is TimeoutException ? InspectionStatus.TIMEOUT : error is OperationCanceledException ? InspectionStatus.NOT_INSPECTED : InspectionStatus.ERROR;
-                                tools.Add(new ToolResult(tool.Id, tool.Name, failure, stepTimer.Elapsed.TotalMilliseconds, error.Message, []));
+                                bool timedOut = error is TimeoutException || error is OperationCanceledException && !token.IsCancellationRequested && (deadline.IsCancellationRequested || timer.Elapsed >= timeout);
+                                bool callerCancelled = error is OperationCanceledException && token.IsCancellationRequested;
+                                InspectionStatus failure = timedOut ? InspectionStatus.TIMEOUT : callerCancelled ? InspectionStatus.NOT_INSPECTED : InspectionStatus.ERROR;
+                                string errorCode = timedOut ? InspectionErrorCodes.Timeout : callerCancelled ? InspectionErrorCodes.Cancelled : InspectionErrorCodes.ToolError;
+                                tools.Add(new ToolResult(tool.Id, tool.Name, failure, stepTimer.Elapsed.TotalMilliseconds, error.Message, []) { ErrorCode = errorCode });
                                 throw;
                             }
                             finally
@@ -411,6 +424,7 @@ namespace VisionPro
                                 native?.Overlay?.Dispose();
                             }
                         }
+                        outerFailureCode = InspectionErrorCodes.InternalError;
                         CheckBoundary();
 
                         if(!judged && status == InspectionStatus.OK)
@@ -426,6 +440,7 @@ namespace VisionPro
                         displayPlane = PlanarImagePlane.Raw;
                         overlayName  = "取像原圖";
                     }
+                    outerFailureCode = InspectionErrorCodes.InternalError;
                     detail = status == InspectionStatus.OK ? "所有啟用工具均符合允收規則。" : status == InspectionStatus.NOT_INSPECTED ? "只執行影像前處理；未進行工件判定。" : "未通過：" + string.Join("、", tools.Where(t => t.Status is InspectionStatus.NG or InspectionStatus.ERROR).Select(t => t.Name));
 
                     if(overlay is not null)
@@ -451,7 +466,10 @@ namespace VisionPro
                         source     = cancelled.SourcePath;
                         sourceHash = cancelled.SourceHash;
                     }
-                    status = error is TimeoutException || (error is OperationCanceledException && !token.IsCancellationRequested && (deadline.IsCancellationRequested || timer.Elapsed >= timeout)) ? InspectionStatus.TIMEOUT : error is OperationCanceledException ? InspectionStatus.NOT_INSPECTED : InspectionStatus.ERROR;
+                    bool timedOut = error is TimeoutException || error is OperationCanceledException && !token.IsCancellationRequested && (deadline.IsCancellationRequested || timer.Elapsed >= timeout);
+                    bool callerCancelled = error is OperationCanceledException && token.IsCancellationRequested;
+                    status = timedOut ? InspectionStatus.TIMEOUT : callerCancelled ? InspectionStatus.NOT_INSPECTED : InspectionStatus.ERROR;
+                    outerFailureCode = timedOut ? InspectionErrorCodes.Timeout : callerCancelled ? InspectionErrorCodes.Cancelled : outerFailureCode ?? InspectionErrorCodes.InternalError;
                     detail = error.Message;
                     log.Warning(error, "檢測未完成：{Status}", status);
                     overlay?.Dispose();
@@ -462,17 +480,43 @@ namespace VisionPro
                 }
 
                 // 判定完成後再讀一次：執行期間若已低於不足門檻，OK 不得回報為正常成功；NG 非成功判定，維持原狀。
-                long? freeAfter  = _freeBytes();
-                int   levelAfter = CapacityLevel(freeAfter);
-                ReportStorageLevel(levelAfter, freeAfter, requestId);
+                long? freeAfter = null;
+                int   levelAfter;
+
+                try
+                {
+                    freeAfter  = _freeBytes();
+                    levelAfter = CapacityLevel(freeAfter);
+                    ReportStorageLevel(levelAfter, freeAfter, requestId);
+                }
+                catch(Exception error) when(error is not OutOfMemoryException)
+                {
+                    outerFailureCode ??= InspectionErrorCodes.InternalError;
+
+                    if(status == InspectionStatus.OK)
+                    {
+                        status = InspectionStatus.ERROR;
+                        detail = error.Message;
+                        overlay?.Dispose();
+                        overlay      = null;
+                        overlayBytes = null;
+                        displayImage?.Dispose();
+                        displayImage = null;
+                    }
+                    levelAfter = 0;
+                    log.Warning(error, "檢測後容量讀取失敗");
+                }
 
                 if(status == InspectionStatus.OK && levelAfter == 2)
                 {
                     status = InspectionStatus.ERROR;
                     detail = "磁碟空間不足（剩餘 " + MiB(freeAfter) + "，下限 " + (StorageCriticalBytes / BytesPerMiB).ToString("F0", CultureInfo.InvariantCulture) + " MiB），不採計 OK 判定。";
+                    outerFailureCode = InspectionErrorCodes.DiskSpace;
                     overlay?.Dispose();
                     overlay      = null;
                     overlayBytes = null;
+                    displayImage?.Dispose();
+                    displayImage = null;
                 }
 
                 if(executionRecipe is not null)
@@ -488,7 +532,13 @@ namespace VisionPro
                         tools = executionRecipe.Tools.Select(t => byId[t.Id]).ToList();
                     }
                 }
-                InspectionRecord record = new(requestId, serial, lot, timestamp, snapshot.Recipe.Id, snapshot.Recipe.Version, snapshot.Hash, source, sourceHash, status, timer.Elapsed.TotalMilliseconds, detail, tools.ToArray()) { Actor = actor, CameraId = cameraId, TriggerId = request.TriggerId, Frame = frameMetadata, OverlayToolId = overlay is null ? null : overlayToolId };
+                string? recordErrorCode = tools.FirstOrDefault(tool => tool.ErrorCode is not null)?.ErrorCode;
+
+                if(recordErrorCode is null && (status is InspectionStatus.ERROR or InspectionStatus.TIMEOUT || status == InspectionStatus.NOT_INSPECTED && outerFailureCode == InspectionErrorCodes.Cancelled))
+                {
+                    recordErrorCode = outerFailureCode ?? InspectionErrorCodes.InternalError;
+                }
+                InspectionRecord record = new(requestId, serial, lot, timestamp, snapshot.Recipe.Id, snapshot.Recipe.Version, snapshot.Hash, source, sourceHash, status, timer.Elapsed.TotalMilliseconds, detail, tools.ToArray()) { Actor = actor, CameraId = cameraId, TriggerId = request.TriggerId, Frame = frameMetadata, OverlayToolId = overlay is null ? null : overlayToolId, ErrorCode = recordErrorCode };
 
                 if(persist)
                 {

@@ -60,6 +60,10 @@ namespace VisionPro
 
         private bool                        _inputSeen;
         private CancellationTokenSource?    _job;
+        /// <summary>目前登入工作階段所管理長作業的取消來源；切換或失效時會替換並取消。</summary>
+        private CancellationTokenSource     _sessionOperations = new();
+        /// <summary>避免表單重複釋放時再次取消已釋放的工作階段權杖來源。</summary>
+        private bool                        _sessionOperationsDisposed;
         private long                        _lastAutoBackupCheck;
         private StorageCapacityLevel?       _lastCapacityLevel;
         private long                        _lastCpuTimestamp;
@@ -744,6 +748,7 @@ namespace VisionPro
             _productionImage.FitImage();
         });
 
+        /// <summary>開啟具目前配方及權限檢查的 Serial 設定與連線對話框。</summary>
         private void _serialPortButton_Click(object? sender, EventArgs e) => Safe(() =>
         {
             Require(SecurityPermission.EditRecipes);
@@ -761,7 +766,7 @@ namespace VisionPro
 
             try
             {
-                using SerialDialog dialog = new(_dataRoot, recipe, _runtime, () => ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.EditRecipes) && _license.Allows(LicenseFeature.Inspect) && _license.Allows(LicenseFeature.Communication) && _security.IsAuthorized(session, SecurityPermission.EditRecipes) && _security.IsAuthorized(session, SecurityPermission.Inspect));
+                using SerialDialog dialog = new(_dataRoot, recipe, _runtime, () => ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.EditRecipes) && _license.Allows(LicenseFeature.Inspect) && _license.Allows(LicenseFeature.Communication) && _security.IsAuthorized(session, SecurityPermission.EditRecipes) && _security.IsAuthorized(session, SecurityPermission.Inspect), (action, target, outcome) => _security.Audit(session, action, target, outcome));
                 dialog.ShowDialog(this);
             }
             finally
@@ -1501,7 +1506,7 @@ namespace VisionPro
             _security.Audit(_session, action, target, outcome);
         }
 
-        /// <summary>更新授權與登入狀態，管理員工作階段失效時切回內建 user。</summary>
+        /// <summary>更新授權與登入狀態；管理員工作階段失效時取消其長作業並切回內建 user。</summary>
         private void CheckSession()
         {
             bool touch = _inputSeen;
@@ -1517,6 +1522,7 @@ namespace VisionPro
 
             if(_session is not null && !_security.IsAuthorized(_session, SecurityPermission.View, touch))
             {
+                CancelSessionOperations();
                 _session = null;
                 _job?.Cancel();
                 ClearLockedData();
@@ -1533,6 +1539,14 @@ namespace VisionPro
                 RefreshHistory();
                 SetFooter("登入已失效，已切回 user。");
             }
+        }
+
+        /// <summary>取消舊工作階段的長作業並建立供新工作階段使用的取消來源；舊來源仍可能被執行中的作業持有，因此只取消不立即釋放。</summary>
+        private void CancelSessionOperations()
+        {
+            CancellationTokenSource previous = _sessionOperations;
+            _sessionOperations = new CancellationTokenSource();
+            previous.Cancel();
         }
 
         /// <summary>清除身分失效時的配方、檢測畫布及歷史查詢內容。</summary>
@@ -1579,7 +1593,7 @@ namespace VisionPro
             UpdateBusy();
         }
 
-        /// <summary>切換 user 與管理員身分；已設定的管理員密碼須通過驗證才更新目前身分。</summary>
+        /// <summary>切換 user 與管理員身分；驗證成功後取消舊工作階段長作業並更新目前身分。</summary>
         private void ChangeSession()
         {
             if(_job is not null)
@@ -1599,6 +1613,7 @@ namespace VisionPro
                 return;
             }
             AuthSession? previous = _session;
+            CancelSessionOperations();
             _session = next;
 
             try
@@ -2222,6 +2237,7 @@ namespace VisionPro
             UpdateToolHistoryButtons();
         }
 
+        /// <summary>開啟具目前配方編輯權限的相機設定對話框並傳入稽核回呼。</summary>
         private void _cameraButton_Click(object? sender, EventArgs e) => Safe(() =>
         {
             Require(SecurityPermission.EditRecipes);
@@ -2232,7 +2248,7 @@ namespace VisionPro
                 throw new InvalidOperationException("請先停止檢測。");
             }
             AuthSession        session = _session!;
-            using CameraDialog dialog  = new(_dataRoot, () => ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.Camera) && _license.Allows(LicenseFeature.EditRecipes) && _security.IsAuthorized(session, SecurityPermission.EditRecipes));
+            using CameraDialog dialog  = new(_dataRoot, () => ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.Camera) && _license.Allows(LicenseFeature.EditRecipes) && _security.IsAuthorized(session, SecurityPermission.EditRecipes), (action, target, outcome) => _security.Audit(session, action, target, outcome));
             dialog.ShowDialog(EngineeringDialogOwner);
         });
 
@@ -2263,6 +2279,7 @@ namespace VisionPro
             SetFooter("已設定配方取像規格／人工光源；發布後才會套用至量產。");
         });
 
+        /// <summary>開啟目前工程工作階段的 AI 模型管理並綁定稽核及取消權杖。</summary>
         private void _aiModelsButton_Click(object? sender, EventArgs e) => Safe(() =>
         {
             Require(SecurityPermission.EditRecipes);
@@ -2272,7 +2289,7 @@ namespace VisionPro
                 throw new InvalidOperationException("請先停止檢測。");
             }
             AuthSession         session = _session!;
-            using AiModelDialog dialog  = new(_dataRoot, session.Username, () => ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.EditRecipes) && _security.IsAuthorized(session, SecurityPermission.EditRecipes));
+            using AiModelDialog dialog  = new(_dataRoot, session.Username, () => ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.EditRecipes) && _security.IsAuthorized(session, SecurityPermission.EditRecipes), audit: (action, target, outcome) => _security.Audit(session, action, target, outcome), sessionToken: _sessionOperations.Token);
             dialog.ShowDialog(EngineeringDialogOwner);
         });
 
@@ -3712,11 +3729,17 @@ namespace VisionPro
             base.OnFormClosed(e);
         }
 
-        /// <summary>釋放不在工作台控制項樹內的工程視窗及其影像控制項。</summary>
+        /// <summary>取消目前工作階段長作業，並釋放不在控制項樹內的工程視窗。</summary>
         protected override void Dispose(bool disposing)
         {
             if(disposing)
             {
+                if(!_sessionOperationsDisposed)
+                {
+                    _sessionOperations.Cancel();
+                    _sessionOperations.Dispose();
+                    _sessionOperationsDisposed = true;
+                }
                 _engineeringDialog?.Dispose();
             }
             base.Dispose(disposing);

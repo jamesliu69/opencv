@@ -35,6 +35,8 @@ VisionPro/
 
 影像檔及疊圖視本次結果實際存在而保存。RecordId 與 RequestId 在當前結果格式以同一唯一識別關聯。日分區使用 UTC；查詢/UI 日期可按本機時區解讀。ABI2 Record.xml 保存 CameraId、TriggerId、可選 Frame（FrameId、RequestId 關聯、時間、像素格式、尺寸、stride）；FrameId 寫入 CSV。Mono8/Mono16/Bgr24/Bgr48 是實際 native 解碼格式（alpha 移除後），不是實體相機 metadata。無有效 frame 時不偽造。
 
+**錯誤碼**：`Record.xml` 的紀錄與每個工具在 `Detail` 之後可帶選擇性 `<ErrorCode>`，只在有值時寫入；舊紀錄（無此元素）照常載入，重新輸出的 XML 與 CSV 位元組不變。代碼為封閉集：`TIMEOUT`（超過時限，狀態 TIMEOUT）、`CANCELLED`（呼叫端取消，狀態 NOT_INSPECTED）、`TOOL_ERROR`（工具步驟擲回例外或回報失敗）、`ACQUISITION_ERROR`（取像失敗）、`RECIPE_ERROR`（任何工具執行前的配方／校正／前處理／流程準備失效）、`DISK_SPACE`（判定後因空間不足降級）、`INTERNAL_ERROR`（其餘未預期例外）；後五者的狀態為 ERROR。紀錄的代碼等於第一個帶代碼工具的代碼；正常 OK、NG 與未執行的 NOT_INSPECTED 不帶代碼。`Inspection.csv` 的 `ErrorCode` 欄輸出此值（無值為空），載入時驗證代碼屬封閉集且與狀態相符。持久化失敗會使 Runtime 進入 Faulted 並拒絕新工件，不產生帶代碼的紀錄。
+
 **Recipe**：RecipeXml XML envelope 含配方 payload、工具參數、可選 Base64 GoldenSample、SHA-256；以 `recipe-schema.xsd` 驗證結構。保存草稿使用暫存、Flush、替換並留 .bak；發布單調版本、不可覆寫，匯出 .vrecipe 為 XML，匯入建立新 Recipe/Tool GUID。舊 JSON 格式不作正式相容路徑。
 
 工具內多步前處理、自動 ROI 或候選面積上限以配方 XML v3 保存，包含每步運算、參數、順序及基準圖是否同步處理。v1 單 ROI 與 v2 多 ROI 配方可沿原格式讀寫。

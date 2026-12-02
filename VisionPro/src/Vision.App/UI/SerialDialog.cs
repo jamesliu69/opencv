@@ -3,8 +3,11 @@ using System.IO.Ports;
 
 namespace VisionPro
 {
+    /// <summary>管理 Serial 離線影像檢測設定與明確確認後的實體連線。</summary>
     internal sealed partial class SerialDialog : Form
     {
+        /// <summary>為 Serial 設定及連線操作寫入呼叫端指定的稽核紀錄。</summary>
+        private readonly Action<string, string, string> _audit;
         private readonly Func<bool>               _authorized;
         private readonly string                   _dataRoot;
         private readonly Runtime                  _runtime;
@@ -12,15 +15,20 @@ namespace VisionPro
         private readonly SerialSettingsStore      _store;
         private          SerialInspectionAdapter? _adapter;
         private          bool                     _closing;
+        /// <summary>稽核寫入失敗後阻止後續 Serial 操作。</summary>
+        private          bool                     _auditFaulted;
+        /// <summary>目前實體 Serial 檢測工作階段的停止權杖。</summary>
         private          CancellationTokenSource? _stop;
 
-        internal SerialDialog(string dataRoot, PublishedRecipe? selectedRecipe, Runtime runtime, Func<bool> authorized)
+        /// <summary>建立 Serial 對話框並綁定設定、已發布配方、Runtime、授權及稽核回呼。</summary>
+        internal SerialDialog(string dataRoot, PublishedRecipe? selectedRecipe, Runtime runtime, Func<bool> authorized, Action<string, string, string> audit)
         {
             _dataRoot       = SerialPaths.LocalPath(dataRoot);
             _store          = new SerialSettingsStore(_dataRoot);
             _selectedRecipe = selectedRecipe;
             _runtime        = runtime    ?? throw new ArgumentNullException(nameof(runtime));
             _authorized     = authorized ?? throw new ArgumentNullException(nameof(authorized));
+            _audit          = audit      ?? throw new ArgumentNullException(nameof(audit));
 
             if(!_authorized())
             {
@@ -78,11 +86,12 @@ namespace VisionPro
             UpdateControls();
         }
 
+        /// <summary>確認目前操作者仍有權操作 Serial，且本視窗尚未因稽核故障停用。</summary>
         private bool CheckAuthorization()
         {
             try
             {
-                return _authorized();
+                return !_auditFaulted && _authorized();
             }
             catch(Exception ex) when(ex is not OutOfMemoryException)
             {
@@ -133,6 +142,7 @@ namespace VisionPro
             }
         }
 
+        /// <summary>稽核後保存已驗證的 Serial XML 設定，且不開啟實體串口。</summary>
         private void SaveSettings()
         {
             try
@@ -143,7 +153,20 @@ namespace VisionPro
                 {
                     throw new InvalidOperationException("先停止 Serial。");
                 }
-                _store.Save(ReadSettings());
+                SerialSettings settings = ReadSettings();
+                const string action = "Serial.Settings";
+                RecordAudit(action, settings.PortName, "requested");
+
+                try
+                {
+                    _store.Save(settings);
+                }
+                catch(Exception error) when(error is not OutOfMemoryException)
+                {
+                    RecordAudit(action, settings.PortName, "error");
+                    throw;
+                }
+                RecordAudit(action, settings.PortName, "success");
                 _status.Text = "Serial XML 設定已保存；未開啟任何串口。";
             }
             catch(Exception ex) when(ex is not OutOfMemoryException)
@@ -152,12 +175,17 @@ namespace VisionPro
             }
         }
 
+        /// <summary>稽核並執行使用者確認的實體 Serial 檢測連線。</summary>
         private async Task StartAsync()
         {
             if(_stop is not null)
             {
                 return;
             }
+
+            bool          auditRequested = false;
+            string?       auditTarget    = null;
+            const string  auditAction    = "Serial.Connect";
 
             try
             {
@@ -185,15 +213,31 @@ namespace VisionPro
                     return;
                 }
                 RequireAuthorization();
+                auditTarget = settings.PortName;
+                RecordAudit(auditAction, auditTarget, "requested");
+                auditRequested = true;
                 _adapter = new SerialInspectionAdapter(_dataRoot, settings, _selectedRecipe, _runtime);
                 using var stop = new CancellationTokenSource();
                 _stop = stop;
                 UpdateControls();
                 await _adapter.RunPortAsync(CheckAuthorization, stop.Token);
+                RecordAudit(auditAction, auditTarget, "success");
                 _status.Text = "Serial session 已停止；未確認結果保留在日誌。";
             }
             catch(Exception ex) when(ex is not OutOfMemoryException)
             {
+                if(auditRequested)
+                {
+                    try
+                    {
+                        RecordAudit(auditAction, auditTarget!, "error");
+                    }
+                    catch(Exception auditError) when(auditError is not OutOfMemoryException)
+                    {
+                        _status.Text = "Serial 稽核失敗：" + auditError.Message;
+                        return;
+                    }
+                }
                 _status.Text = "Serial 停止：" + ex.Message;
             }
             finally
@@ -206,6 +250,22 @@ namespace VisionPro
                 {
                     Close();
                 }
+            }
+        }
+
+        /// <summary>寫入 Serial 操作稽核；失敗時記錄 Alarm 並停止目前工作階段。</summary>
+        private void RecordAudit(string action, string target, string outcome)
+        {
+            try
+            {
+                _audit(action, target, outcome);
+            }
+            catch(Exception error) when(error is not OutOfMemoryException)
+            {
+                _auditFaulted = true;
+                _stop?.Cancel();
+                AppLog.For("Alarm", "Serial", "AUDIT_FAULT").Error(error, "Serial 操作稽核失敗");
+                throw new InvalidOperationException("安全稽核寫入失敗，已停止操作。", error);
             }
         }
 

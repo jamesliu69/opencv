@@ -221,7 +221,27 @@ namespace VisionPro
                     {
                         display = NativePixelAccess.Retain(stepImage ?? pipeline.Candidate);
                     }
-                    var result              = new NodeOutput { Result = new ToolResult(tool.Id, tool.Name, native.StatusOverride ?? (native.Passed ? InspectionStatus.OK : InspectionStatus.NG), watch.Elapsed.TotalMilliseconds, native.Note, native.Findings) { Measurements = native.Measurements, Codes = native.Codes, AiObjects = native.AiObjects, Barcodes = native.Barcodes, Ocr = native.Ocr, ToolVersion = ToolExecutor.Version(tool) }, Failure = native.StatusOverride == InspectionStatus.ERROR ? new InvalidDataException(native.Note) : null, Stage = stage, Reference = stageReference, Fixture = native.FixtureOffset, Overlay = native.Overlay, Display = display, Processed = processed };
+                    InspectionStatus resultStatus = native.StatusOverride ?? (native.Passed ? InspectionStatus.OK : InspectionStatus.NG);
+                    var result = new NodeOutput
+                    {
+                        Result = new ToolResult(tool.Id, tool.Name, resultStatus, watch.Elapsed.TotalMilliseconds, native.Note, native.Findings)
+                        {
+                            ErrorCode = resultStatus == InspectionStatus.ERROR ? native.ErrorCode ?? InspectionErrorCodes.ToolError : null,
+                            Measurements = native.Measurements,
+                            Codes = native.Codes,
+                            AiObjects = native.AiObjects,
+                            Barcodes = native.Barcodes,
+                            Ocr = native.Ocr,
+                            ToolVersion = ToolExecutor.Version(tool),
+                        },
+                        Failure = resultStatus == InspectionStatus.ERROR ? new InvalidDataException(native.Note) : null,
+                        Stage = stage,
+                        Reference = stageReference,
+                        Fixture = native.FixtureOffset,
+                        Overlay = native.Overlay,
+                        Display = display,
+                        Processed = processed,
+                    };
                     stage  = stageReference = display = null;
                     native = native with { Overlay = null };
                     return result;
@@ -239,7 +259,11 @@ namespace VisionPro
                             error = boundary;
                         }
                     }
-                    return new NodeOutput { Result = new ToolResult(tool.Id, tool.Name, error is TimeoutException ? InspectionStatus.TIMEOUT : error is OperationCanceledException ? InspectionStatus.NOT_INSPECTED : InspectionStatus.ERROR, watch.Elapsed.TotalMilliseconds, error.Message, []), Failure = error };
+                    bool timedOut = error is TimeoutException;
+                    bool canceled = error is OperationCanceledException && deadlineToken.IsCancellationRequested;
+                    InspectionStatus failureStatus = timedOut ? InspectionStatus.TIMEOUT : canceled ? InspectionStatus.NOT_INSPECTED : InspectionStatus.ERROR;
+                    string errorCode = timedOut ? InspectionErrorCodes.Timeout : canceled ? InspectionErrorCodes.Cancelled : InspectionErrorCodes.ToolError;
+                    return new NodeOutput { Result = new ToolResult(tool.Id, tool.Name, failureStatus, watch.Elapsed.TotalMilliseconds, error.Message, []) { ErrorCode = errorCode }, Failure = error };
                 }
                 finally
                 {

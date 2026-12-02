@@ -54,7 +54,7 @@ namespace VisionPro
                 }
                 catch(InvalidDataException error)
                 {
-                    result = new NativeToolResult(false, error.Message, [], null) { StatusOverride = InspectionStatus.ERROR };
+                    result = new NativeToolResult(false, error.Message, [], null) { StatusOverride = InspectionStatus.ERROR, ErrorCode = InspectionErrorCodes.ToolError };
                 }
                 token.ThrowIfCancellationRequested();
                 return result with { Overlay = NativeInspector.Preview(preview) };
@@ -124,7 +124,7 @@ namespace VisionPro
                     }
                     catch(Exception error) when(error is not (OutOfMemoryException or OperationCanceledException or TimeoutException))
                     {
-                        results.Add(new NativeToolResult(false, error.Message, [], null) { StatusOverride = InspectionStatus.ERROR });
+                        results.Add(new NativeToolResult(false, error.Message, [], null) { StatusOverride = InspectionStatus.ERROR, ErrorCode = InspectionErrorCodes.ToolError });
                     }
                 }
                 ImageMeasurement[] measurements = results.SelectMany((result, index) => (result.Measurements ?? []).Select(measurement => measurement with { Name = $"{measurement.Name} [ROI {index + 1}]" })).ToArray();

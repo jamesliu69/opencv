@@ -46,7 +46,7 @@ namespace VisionPro
         public override string ToString() => $"{Name} / v{Version}";
     }
 
-    /// <summary>Each published version is an immutable directory containing its model and canonical manifest.</summary>
+    /// <summary>以不可變版本目錄保存模型位元組與標準化 manifest，並驗證其雜湊。</summary>
     internal sealed class AiModelRepository
     {
         internal const          int          MaxModelBytes    = 512  * 1024 * 1024;
@@ -77,12 +77,14 @@ namespace VisionPro
             return models.OrderBy(m => m.Name, StringComparer.CurrentCulture).ThenBy(m => m.Id).ThenByDescending(m => m.Version).ToArray();
         }
 
-        internal AiModelVersion Import(Guid id, string name, string actor, string license, string modelPath, AiModelSettings settings, CancellationToken token = default(CancellationToken))
+        /// <summary>驗證模型並寫入暫存目錄，提交版本目錄前檢查取消權杖及目前授權。</summary>
+        internal AiModelVersion Import(Guid id, string name, string actor, string license, string modelPath, AiModelSettings settings, CancellationToken token = default(CancellationToken), Func<bool>? authorized = null)
         {
             if(id == Guid.Empty)
             {
                 throw new ArgumentException("AI 模型識別碼不可為空。", nameof(id));
             }
+            RequireAuthorization(authorized);
             settings.Validate();
             byte[] bytes = ReadModel(modelPath);
             token.ThrowIfCancellationRequested();
@@ -117,6 +119,8 @@ namespace VisionPro
                 // Verify the staged files prior to the atomic same-volume directory rename.
                 _ = ReadSnapshot(stage, id, model.Version, out byte[] _);
                 token.ThrowIfCancellationRequested();
+                RequireAuthorization(authorized);
+                token.ThrowIfCancellationRequested();
                 Directory.Move(stage, destination);
             }
             finally
@@ -127,6 +131,15 @@ namespace VisionPro
                 }
             }
             return model;
+        }
+
+        /// <summary>呼叫端提供授權回呼時，權限失效便拒絕模型匯入或發布。</summary>
+        private static void RequireAuthorization(Func<bool>? authorized)
+        {
+            if(authorized is not null && !authorized())
+            {
+                throw new UnauthorizedAccessException("AI 模型操作權限已失效。");
+            }
         }
 
         internal AiModelVersion Load(Guid id, int version) => ReadSnapshot(VersionDirectory(id, version), id, version, out byte[] _);

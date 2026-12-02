@@ -179,27 +179,18 @@ namespace VisionPro.Security
             }
         }
 
-        /// <summary>驗證切換管理員時的密碼；未提供密碼時只探查空密碼是否可登入，不計為失敗。</summary>
+        /// <summary>依管理員帳號套用與一般登入相同的鎖定、失敗計數及成功重設；未提供密碼時只探查空密碼。</summary>
         internal AuthSession? SwitchToAdministrator(string? password = null)
         {
             lock(_gate)
             {
-                PruneSessions();
                 using var lease          = Acquire();
                 var       state          = Load();
+                PruneSessions(state);
                 var       administrators = state.Users.Values.Where(a => a.Enabled && a.Role == SecurityRole.Administrator);
                 var       account        = administrators.FirstOrDefault(a => a.Username.Equals("admin", StringComparison.OrdinalIgnoreCase)) ?? administrators.MinBy(a => a.Username, StringComparer.OrdinalIgnoreCase) ?? throw InvalidStore();
 
-                if(password is { Length: > 1024 } || !Verify(password ?? "", account.Salt, account.Hash))
-                {
-                    if(password is not null)
-                    {
-                        WriteAudit(state, account.Username, "login", account.Username, "denied");
-                        Save(state);
-                    }
-                    return null;
-                }
-                return CompleteLogin(state, account.Username, account.Role, account.Revision);
+                return Authenticate(state, account, account.Username, password ?? "", password is not null);
             }
         }
 
@@ -208,29 +199,39 @@ namespace VisionPro.Security
         {
             lock(_gate)
             {
-                PruneSessions();
                 using var lease   = Acquire();
                 var       state   = Load();
+                PruneSessions(state);
                 Account?  account = ValidUsername(username) && state.Initialized ? ReadAccount(state, username) : null;
-                long      now     = _clock.GetUtcNow().ToUnixTimeMilliseconds();
-                bool      valid   = password is { Length: <= 1024 } && Verify(password, account?.Salt ?? _dummySalt, account?.Hash ?? new byte[32]);
-                bool      locked  = account is not null             && account.LockedUntil > now;
+                return Authenticate(state, account, username, password, countFailure: true);
+            }
+        }
 
-                if(account is null || !account.Enabled || locked || !valid)
+        /// <summary>共用帳號密碼驗證、失敗鎖定、稽核與成功後重設計數的登入流程。</summary>
+        private AuthSession? Authenticate(State state, Account? account, string username, string password, bool countFailure)
+        {
+            long now    = _clock.GetUtcNow().ToUnixTimeMilliseconds();
+            bool valid  = password.Length <= 1024 && Verify(password, account?.Salt ?? _dummySalt, account?.Hash ?? new byte[32]);
+            bool locked = account is not null && account.LockedUntil > now;
+
+            if(account is null || !account.Enabled || locked || !valid)
+            {
+                if(countFailure && account is { Enabled: true } && !locked)
                 {
-                    if(account is { Enabled: true } && !locked)
-                    {
-                        int  failures = (account.LockedUntil == 0 ? account.Failures : 0) + 1;
-                        long until    = failures >= MaxFailures ? checked(now + (long)Lockout.TotalMilliseconds) : 0;
-                        state.Users[account.Username] = account with { Failures = failures, LockedUntil = until };
-                    }
+                    int  failures = (account.LockedUntil == 0 ? account.Failures : 0) + 1;
+                    long until    = failures >= MaxFailures ? checked(now + (long)Lockout.TotalMilliseconds) : 0;
+                    state.Users[account.Username] = account with { Failures = failures, LockedUntil = until };
+                }
+
+                if(countFailure)
+                {
                     WriteAudit(state, account?.Username ?? "<unknown>", "login", SafeTarget(username), "denied");
                     Save(state);
-                    return null;
                 }
-                state.Users[account.Username] = account with { Failures = 0, LockedUntil = 0 };
-                return CompleteLogin(state, account.Username, account.Role, account.Revision);
+                return null;
             }
+            state.Users[account.Username] = account with { Failures = 0, LockedUntil = 0 };
+            return CompleteLogin(state, account.Username, account.Role, account.Revision);
         }
 
         /// <summary>成功寫入登入稽核後，在目前存放區登記有效工作階段。</summary>
@@ -590,7 +591,7 @@ namespace VisionPro.Security
         /// <summary>確認工作階段、帳號版本及角色權限，並依操作更新具帳號版本的登入活動時間。</summary>
         private bool Authorized(State data, AuthSession? session, SecurityPermission permission, bool touch)
         {
-            PruneSessions();
+            PruneSessions(data);
 
             if(session is null || !_sessions.TryGetValue(session, out var state))
             {
@@ -619,12 +620,14 @@ namespace VisionPro.Security
             return allowed;
         }
 
-        /// <summary>移除閒置逾時的具名帳號工作階段，內建 user 持續可用。</summary>
-        private void PruneSessions()
+        /// <summary>稽核並移除閒置逾時的具名帳號工作階段，內建 user 持續可用。</summary>
+        private void PruneSessions(State state)
         {
             foreach(var pair in _sessions.ToArray())
                 if(pair.Value.Revision is not null && _clock.GetElapsedTime(pair.Value.LastActivity) >= _timeout)
                 {
+                    WriteAudit(state, pair.Key.Username, "logout", pair.Key.Username, "idle-timeout");
+                    Save(state);
                     _sessions.Remove(pair.Key);
                 }
         }

@@ -28,9 +28,15 @@ namespace VisionPro.Security
                 store.ResetPassword(defaultAdmin, "admin", "1234");
                 Check(store.SwitchToAdministrator() is null, "configured admin password requires input");
 
-                for(int i = 0; i < 6; i++)
+                for(int i = 0; i < 5; i++)
                     Check(store.SwitchToAdministrator("incorrect") is null, "wrong admin password rejected");
-                defaultAdmin = store.SwitchToAdministrator("1234") ?? throw new Exception("configured admin password accepted without lockout");
+                Check(store.SwitchToAdministrator("1234") is null, "locked admin rejects correct password");
+                Check(store.IsAuthorized(user, SecurityPermission.Inspect), "failed admin switch preserves operator session");
+                clock.Advance(TimeSpan.FromMinutes(5));
+                defaultAdmin = store.SwitchToAdministrator("1234") ?? throw new Exception("admin lockout expires");
+                for(int i = 0; i < 4; i++)
+                    Check(store.SwitchToAdministrator("incorrect") is null, "wrong admin password after successful reset rejected");
+                defaultAdmin = store.SwitchToAdministrator("1234") ?? throw new Exception("successful admin switch resets failure count");
                 store.ResetPassword(defaultAdmin, "admin", "");
                 defaultAdmin = store.SwitchToAdministrator() ?? throw new Exception("cleared admin password allows direct switch");
                 store.ResetPassword(defaultAdmin, "admin", password);
@@ -69,6 +75,7 @@ namespace VisionPro.Security
                 clock.Advance(TimeSpan.FromMinutes(5));
                 Check(!store.IsAuthorized(admin, SecurityPermission.View),  "idle timeout");
                 Check(store.IsAuthorized(user, SecurityPermission.Inspect), "built-in user does not expire on idle");
+                Check(AuditLog.ReadRecords(Path.Combine(root, "security.audit.log")).Any(e => e.Actor == "admin" && e.Action == "logout" && e.Target == "admin" && e.Outcome == "idle-timeout"), "idle timeout writes logout audit");
                 Check(reopened.Login("viewer", password) is not null,       "lockout expires");
                 admin = store.Login("admin", password)!;
                 var admin2 = reopened.Login("admin", password)!;

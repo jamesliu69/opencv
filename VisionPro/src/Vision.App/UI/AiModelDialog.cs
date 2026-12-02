@@ -2,32 +2,49 @@ using System.Globalization;
 
 namespace VisionPro
 {
+    /// <summary>管理不可變 AI 模型版本；只有提供稽核回呼時才允許匯入。</summary>
     internal sealed partial class AiModelDialog : Form
     {
+        /// <summary>記錄模型版本所屬的操作者名稱。</summary>
         private readonly string                   _actor;
+        /// <summary>為每個模型管理操作寫入呼叫端指定的稽核紀錄。</summary>
+        private readonly Action<string, string, string>? _audit;
         private readonly bool                     _allowRecipeBinding;
         private readonly Func<bool>               _authorized;
         private readonly AiTaskKind               _bindingTask;
         private readonly AiModelRepository        _repository;
+        /// <summary>主視窗所持工作階段的取消權杖；權限撤銷時中止目前 AI 長作業。</summary>
+        private readonly CancellationToken        _sessionToken;
+        /// <summary>稽核寫入失敗後禁止再執行本視窗的 AI 操作。</summary>
+        private          bool                     _auditFaulted;
         private          bool                     _closeRequested;
+        /// <summary>目前 AI 長作業的取消權杖來源。</summary>
         private          CancellationTokenSource? _operation;
         private          string?                  _path;
         private          AiModelShape?            _shape;
 
-        internal AiModelDialog(string dataRoot, string actor, Func<bool>? authorized = null, bool allowRecipeBinding = false, AiTaskKind? bindingTask = null)
+        /// <summary>建立 AI 模型對話框；僅提供稽核回呼時才允許匯入模型。</summary>
+        internal AiModelDialog(string dataRoot, string actor, Func<bool>? authorized = null, bool allowRecipeBinding = false, AiTaskKind? bindingTask = null, Action<string, string, string>? audit = null, CancellationToken sessionToken = default)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(actor);
+            _audit              = audit;
             _repository         = new AiModelRepository(Path.Combine(dataRoot, "AI"));
             _actor              = actor;
             _authorized         = authorized ?? (() => true);
             _allowRecipeBinding = allowRecipeBinding;
             _bindingTask        = bindingTask ?? AiTaskKind.Classification;
+            _sessionToken       = sessionToken;
             InitializeComponent();
             DialogSizing.FitToWorkingArea(this);
             _taskKind.Items.AddRange("分類 [1,C]", "物件偵測 [1,N,6] XYXY", "語意分割 [1,C,H,W]", "異常偵測 [1,1]");
             _taskKind.SelectedIndex = (int)_bindingTask;
             ConfigureOutputKinds();
             _apply.Visible = allowRecipeBinding;
+
+            if(_audit is null)
+            {
+                SetStatus("AI 模型匯入需由主畫面 AI 模型管理執行，以保留稽核紀錄。");
+            }
 
             _taskKind.SelectedIndexChanged += (_, _) =>
             {
@@ -123,8 +140,15 @@ namespace VisionPro
             });
         }
 
+        /// <summary>稽核模型匯入請求，並在原子發布前重新檢查工作階段授權。</summary>
         private async Task ImportAsync()
         {
+            if(_audit is null)
+            {
+                SetStatus("未設定 AI 模型稽核回呼，已拒絕匯入。", true);
+                return;
+            }
+
             if(_path is not { } path || _shape is not { } shape)
             {
                 return;
@@ -153,7 +177,20 @@ namespace VisionPro
 
             await RunAsync(async token =>
             {
-                var model = await Task.Run(() => _repository.Import(id, name, _actor, license, path, settings, token), token);
+                const string action = "AI.ModelImport";
+                RecordAudit(action, name, "requested");
+                AiModelVersion model;
+
+                try
+                {
+                    model = await Task.Run(() => _repository.Import(id, name, _actor, license, path, settings, token, () => !_sessionToken.IsCancellationRequested && !_auditFaulted && _authorized()), token);
+                }
+                catch(Exception error) when(error is not OutOfMemoryException)
+                {
+                    RecordAudit(action, name, "error");
+                    throw;
+                }
+                RecordAudit(action, name, "success");
                 FillVersions(await Task.Run(_repository.List), model);
                 SetStatus($"已發布 {model.Name} v{model.Version}；模型及設定 SHA-256 已鎖定。");
             });
@@ -446,19 +483,20 @@ namespace VisionPro
             UpdateControls();
         }
 
+        /// <summary>執行單一 AI 作業並連結主視窗工作階段的取消權杖。</summary>
         private async Task RunAsync(Func<CancellationToken, Task> action)
         {
             if(_operation is not null)
             {
                 return;
             }
-            using var operation = new CancellationTokenSource();
+            using var operation = _sessionToken.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(_sessionToken) : new CancellationTokenSource();
             _operation = operation;
             UpdateControls();
 
             try
             {
-                if(!_authorized())
+                if(_auditFaulted || !_authorized())
                 {
                     throw new UnauthorizedAccessException("AI 模型操作權限已失效。");
                 }
@@ -484,15 +522,32 @@ namespace VisionPro
             }
         }
 
+        /// <summary>記錄 AI 操作稽核；寫入失敗時以 Alarm 記錄並停用後續操作。</summary>
+        private void RecordAudit(string action, string target, string outcome)
+        {
+            try
+            {
+                (_audit ?? throw new InvalidOperationException("未設定 AI 模型稽核回呼。"))(action, target, outcome);
+            }
+            catch(Exception error) when(error is not OutOfMemoryException)
+            {
+                _auditFaulted = true;
+                _operation?.Cancel();
+                AppLog.For("Alarm", "AI", "AUDIT_FAULT").Error(error, "AI 模型操作稽核失敗");
+                throw new InvalidOperationException("安全稽核寫入失敗，已停止操作。", error);
+            }
+        }
+
         private void SetStatus(string message, bool error = false)
         {
             _status.Text      = message;
             _status.ForeColor = error ? Color.Firebrick : Color.DarkSlateGray;
         }
 
+        /// <summary>依目前作業、授權與稽核狀態更新 AI 模型操作按鈕。</summary>
         private void UpdateControls()
         {
-            bool idle                                    = _operation is null;
+            bool idle                                    = _operation is null && !_auditFaulted;
             _select.Enabled              = _name.Enabled = _license.Enabled = _scale.Enabled = _offset.Enabled = _labels.Enabled = _newVersion.Enabled = _versions.Enabled = idle;
             _taskKind.Enabled            = idle && !_allowRecipeBinding;
             _outputKind.Enabled          = idle && (AiTaskKind)_taskKind.SelectedIndex is AiTaskKind.Classification or AiTaskKind.SemanticSegmentation;
@@ -504,7 +559,7 @@ namespace VisionPro
             _anomalyMaximum.Enabled      = idle && CurrentVersion?.Settings.TaskKind == AiTaskKind.AnomalyDetection;
             _evaluate.Enabled            = idle && CurrentVersion is not null;
             _annotate.Enabled            = idle && CurrentVersion?.Settings.TaskKind is AiTaskKind.ObjectDetection or AiTaskKind.SemanticSegmentation;
-            _import.Enabled              = idle && _shape is not null;
+            _import.Enabled              = idle && _audit is not null && _shape is not null;
             _test.Enabled                = idle && CurrentVersion is not null;
             _apply.Enabled               = idle && _allowRecipeBinding && CurrentVersion?.Settings.TaskKind == _bindingTask;
             _stop.Enabled                = !idle;

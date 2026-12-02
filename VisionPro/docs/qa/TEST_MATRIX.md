@@ -26,6 +26,13 @@
 - **B2** = `dist/build-20261129-191254-438-539e043d/`（build.ps1 -Cycles 100：build.log、ctest.log/xml、verification.txt）
 - **K2** = `.build/evidence/benchmark-20261129-191330-438-74f1356a/`（benchmark.ps1 -Cycles 10000）
 
+2026-12-02 審查修復證據（HEAD `d2e39ceacf` 之後；唯讀審查找出的缺陷逐一修復並重跑）：
+
+- **T-S** = `.build/evidence/test-20261202-081705-221-93045c30/`（安全稽核與帳號鎖定修復後 test.ps1 -Cycles 100：test-report.txt，TOTAL 81/0；修復前的失敗證據 `.build/evidence/S/security-first-fail.txt` 78/2）
+- **U-S** = `.build/evidence/ui-20261202-081752-376-ce24973d/`（verify-ui.ps1：ui-report.txt 265 PASS、截圖 `ui-043ad6bc5593482b8a44c7c2c7c98d28`）
+- **T-SE** = `.build/evidence/test-20261202-082529-021-45a7e6f1/`（再加入紀錄 ErrorCode：test.ps1 -Cycles 100，TOTAL 82/0；修復前的失敗證據 `.build/evidence/E/error-code-first-fail.txt`）
+- **U-SE** = `.build/evidence/ui-20261202-082615-292-f88f3b9b/`（verify-ui.ps1：265 PASS、截圖 `ui-2450ea4b2bda4a4daf733b3f75aaef5e`）
+
 | 驗收項目 | 入口／證據 | 狀態 |
 |---|---|---|
 | ABI2 Release Solution、Native ABI/CTest、離線全套 | scripts/build.ps1、test.ps1、Verification.cs | **PASS**（B）：0 warning/0 error、CTest 3/3、TOTAL 29/0；續作 **PASS**（B2、T）：0 warning/0 error、CTest 3/3、TOTAL 37/0 |
@@ -40,6 +47,8 @@
 | 幾何量測原語（放射/線帶次像素邊緣取樣、圓/線擬合、離群值拒絕） | GeometryPrimitiveVerification、Native CTest | **PASS**（N、T）；合成抗鋸齒影像，不等同實機量測精度 |
 | 每工具多 ROI（AND 語意、schemaVersion 2 `<Regions>`、單一 ROI XML 位元組不變、全影像座標疊圖、ROI 操作列於 1366×768 不必捲動、切換為 Caliper／模板定位時詢問是否只保留選取 ROI） | MultiRoiVerification、verify-ui.ps1（ToolEditor 多 ROI 截圖） | **PASS**（A1、T2、U3）；Caliper 與模板定位不支援多 ROI（驗證拒絕） |
 | 自我測試看門狗與每檢查同步內容重置 | Verification.cs | 機制已加入（T 執行未觸發）；逾時 20 分鐘＋5 ms×cycles 即記 FAIL 並 exit 2 |
+| 管理員切換套用帳號鎖定、相機／Serial／AI 匯入稽核、撤權時取消 AI 匯入並於發布前重新驗證、閒置到期登出稽核 | SecurityVerification、AiVerification、SerialVerification | **PASS**（T-S、U-S）；`Users.xml` 專屬 DACL 與首次密碼政策屬產品決策（K17、K18） |
+| 正式紀錄 ErrorCode（封閉代碼集、舊 XML/CSV 位元組不變）、DAG 循環拒絕、配方套件部分匯入失敗後重試 | RecordErrorCodeVerification、FlowVerification、RecipePackageVerification | **PASS**（T-SE、U-SE） |
 | Modbus 本機 TCP 封包/序號/ACK/重啟、pause boundary | ModbusVerification、Verification | **PASS**（B、K）；實機 BLOCKED |
 | 原生工具、Recipe XML、Runtime、持久化及追溯、TCP journal | B、K verification.txt | **PASS**（ABI2）；含間歇失敗修正，見 BENCHMARK |
 | Storage 故障注入、CSV、ZIP 還原、品質、Log、安全、離線授權 | 同上；StorageVerification 等 | **PASS**（ABI2） |

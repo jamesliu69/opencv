@@ -2,7 +2,7 @@ using System.Text;
 
 namespace VisionPro
 {
-    /// <summary>Self-authored ONNX fixture; Flatten exposes exact input values as logits or probabilities.</summary>
+    /// <summary>驗證 ONNX 模型匯入、推論、版本完整性與發布前授權門控。</summary>
     internal static class AiVerification
     {
         internal static void Run()
@@ -18,6 +18,7 @@ namespace VisionPro
                 Require(shape == new AiModelShape("pixels", "scores", 2, 1, 1, 2), "ONNX metadata 不符。");
                 var  settings   = new AiModelSettings("pixels", "scores", 2, 1, 1, 1f / 255, 0, AiOutputKind.Logits, "dark\nlight");
                 var  repository = new AiModelRepository(Path.Combine(root, "AI"));
+                VerifyImportRevocation(root, file, settings);
                 Guid id         = Guid.NewGuid();
                 var  v1         = repository.Import(id, "fixture", "test", "Self-authored verification fixture",                file, settings);
                 var  v2         = repository.Import(id, "fixture", "test", "Self-authored verification fixture\r\nTest rights", file, settings with { OutputKind = AiOutputKind.Probabilities });
@@ -303,10 +304,10 @@ namespace VisionPro
             return Join(Number(1, 8), Text(2, "VisionPro tests"), Field(7, graph), Field(8, Number(2, 13)));
         }
 
-        // STA only, separate from the synchronous non-UI verification entry.
+        /// <summary>於獨立 STA UI 驗證固定控件、AI 任務綁定及輸出選項。</summary>
         internal static void VerifyUi(string root)
         {
-            using var dialog = new AiModelDialog(root, "QA", () => true, allowRecipeBinding: true, bindingTask: AiTaskKind.AnomalyDetection);
+            using var dialog = new AiModelDialog(root, "QA", () => true, allowRecipeBinding: true, bindingTask: AiTaskKind.AnomalyDetection, audit: (_, _, _) => { });
             dialog.CreateControl();
             dialog.PerformLayout();
             var task   = (ComboBox)dialog.Controls.Find("_taskKind",   true).Single();
@@ -316,6 +317,47 @@ namespace VisionPro
             using var bitmap = new Bitmap(dialog.Width, dialog.Height);
             dialog.DrawToBitmap(bitmap, dialog.ClientRectangle);
             Console.WriteLine("PASS AI anomaly model UI: fixed controls, task binding, scalar output");
+        }
+
+        /// <summary>驗證發布前撤權或取消會清除暫存，且相同模型目錄可重試匯入。</summary>
+        private static void VerifyImportRevocation(string root, string modelPath, AiModelSettings settings)
+        {
+            Guid                 id         = Guid.NewGuid();
+            AiModelRepository    repository = new(Path.Combine(root, "AI-import-cancellation"));
+            string               directory  = Path.Combine(root, "AI-import-cancellation", id.ToString("N"));
+            int                  checks     = 0;
+
+            try
+            {
+                _ = repository.Import(id, "revoked", "QA", "Self-authored fixture", modelPath, settings, CancellationToken.None, () => ++checks == 1);
+                throw new InvalidOperationException("撤權後的模型匯入不應提交。");
+            }
+            catch(UnauthorizedAccessException)
+            {
+            }
+            Require(checks == 2 && repository.List().Count == 0 && Directory.Exists(directory) && !Directory.EnumerateDirectories(directory).Any(path => Path.GetFileName(path).StartsWith(".pending-", StringComparison.Ordinal)), "撤權後模型已發布或暫存目錄未清除。");
+            AiModelVersion first = repository.Import(id, "fixture", "QA", "Self-authored fixture", modelPath, settings, CancellationToken.None, () => true);
+            using CancellationTokenSource cancellation = new();
+            checks = 0;
+
+            try
+            {
+                _ = repository.Import(id, "cancelled", "QA", "Self-authored fixture", modelPath, settings, cancellation.Token, () =>
+                {
+                    if(++checks == 2)
+                    {
+                        cancellation.Cancel();
+                    }
+                    return true;
+                });
+                throw new InvalidOperationException("提交前取消的模型匯入不應成功。");
+            }
+            catch(OperationCanceledException)
+            {
+            }
+            Require(checks == 2 && repository.List().SequenceEqual([first]) && !Directory.EnumerateDirectories(directory).Any(path => Path.GetFileName(path).StartsWith(".pending-", StringComparison.Ordinal)), "取消後模型版本或暫存目錄不符。");
+            AiModelVersion second = repository.Import(id, "fixture", "QA", "Self-authored fixture", modelPath, settings, CancellationToken.None, () => true);
+            Require(second.Version == 2 && repository.List().Count == 2, "清理後模型目錄無法再次匯入。");
         }
 
         // ONNX protobuf generated directly from public schema; no downloaded model/training data.

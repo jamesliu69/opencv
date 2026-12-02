@@ -37,6 +37,21 @@
 
 續作期間的失敗證據保留於 `.build/evidence/`（如 `integrate-K08-K07` 的稽核檔首次建立被拒、各 lane 的 `*-first-fail.txt`、K13 的 `self-test-metric-hang.txt`），不改標、不刪除。
 
+## 2026-12-02 審查修復（HEAD `d2e39ceacf` 之後）
+
+針對合併後程式樹（兩條開發線、約 7 萬行）進行三份唯讀審查：配方封裝／DAG／子流程（無阻擋）、安全／通訊／AI／相機、儲存保留／備份。發現與處置：
+
+- **已修復並驗證**：管理員切換未套用帳號鎖定（可無限嘗試密碼）→ 與登入共用失敗計數與鎖定；相機設定、Serial 設定／連線、AI 模型匯入無稽核 → 補 `requested`／`success`／`error`；session 失效時 AI 匯入不會取消、且只在 await 前檢查一次授權 → session 失效即取消管理員長作業，`AiModelRepository` 於發布前重新驗證授權；閒置到期靜默移除 → 寫 `logout`（`idle-timeout`）稽核；正式 `Inspection.csv` 的 `ErrorCode` 欄永遠空白 → `ToolResult`／`InspectionRecord` 加入封閉代碼集（見 [STORAGE_FORMAT](../architecture/STORAGE_FORMAT.md)），舊紀錄位元組不變；補 DAG 循環與套件部分匯入失敗後重試的回歸。
+- **儲存（審查結論需修正）**：`Results` 下 junction 可讓外部檔案進入歷史備份 ZIP；封存標記遺失時仍放行寫入；還原無解壓總量上限；破壞性操作缺 Application Log 摘要；保留套用未檢查目前日期。修復進行中，完成後補證據。
+- **產品決策（不自行改）**：`Users.xml` 無專屬 DACL（K18）；新安裝空密碼管理員（K17）。
+
+| 步驟 | 證據目錄 |
+| --- | --- |
+| 安全修復後：test.ps1 -Cycles 100 | `.build/evidence/test-20261202-081705-221-93045c30`（81/0；修復前 `.build/evidence/S/security-first-fail.txt` 78/2） |
+| 安全修復後：verify-ui.ps1 | `.build/evidence/ui-20261202-081752-376-ce24973d`（265 PASS、DPI=96） |
+| 再加入紀錄 ErrorCode：test.ps1 -Cycles 100 | `.build/evidence/test-20261202-082529-021-45a7e6f1`（82/0；修復前 `.build/evidence/E/error-code-first-fail.txt`） |
+| 再加入紀錄 ErrorCode：verify-ui.ps1 | `.build/evidence/ui-20261202-082615-292-f88f3b9b`（265 PASS、DPI=96） |
+
 ## 前一輪同版本證據（HEAD b48fa91e）
 
 HANDOFF 全序列已於同一工作樹執行完畢，全部 exit 0；詳 [BENCHMARK](../qa/BENCHMARK.md) 與 [TEST_MATRIX](../qa/TEST_MATRIX.md)。以下目錄位於前一個 checkout，本機不存在，保留為歷史記錄。
@@ -85,6 +100,6 @@ $zip = .\scripts\publish.ps1
 4. 實際 VS Designer 開啟每個 Form 並編輯/保存；多螢幕 DPI；螢幕閱讀器。
 5. 稽核檔權限：以標準使用者實測僅附加（需第二個 Windows 帳號）；ACL 還原失敗路徑需提升權限才能重現。
 6. 百萬筆於合併後主樹重跑（本輪僅於隔離副本執行一次，約 70 分鐘、約 16 GB）。
-7. 功能缺口（下一批）：每工具多 ROI 已完成（AND 語意；Caliper 與模板定位不支援，ROI 僅矩形）。接續順序：Geometry 工具整合（原生圓/線邊緣取樣與擬合原語已具備）→ 名義值/上下限/公差 → 非矩形 ROI/排除區域/Undo-Redo → 條件分支/平行/DAG、多相機。OCR 與一維條碼函式庫選型屬依賴與商業決策，需負責人授權。
+7. 功能缺口（下一批）：每工具多 ROI、幾何量測工具（LineFit／CircleFit／EllipseFit／RingMeasurement／EdgePairMeasurement）、量測名義值／上下限、DAG／子流程、條碼與 OCR 已於合併後實作（見需求矩陣）。仍待補的軟體缺口見 [REQUIREMENTS_MATRIX](REQUIREMENTS_MATRIX.md)：§13.2 進階輪廓輸出（可獨立編輯的輪廓階層、凸缺陷、多邊形近似、旋轉框）、§13.3 專用 fiducial 契約、§13.4 ROI 包含／排除的完整向量布林量測、§15 實例分割證據、§34 MainForm 規模與完整 code review。
 8. BLOCKED 需外部條件：實機相機/PLC/MES、Inno 商用授權、正式簽章與公鑰、客戶 License 流程、私有 Git 隔離、新手 10 分鐘驗收、客戶驗收。
-9. 待產品決策（目前為工程預設，程式內已註記）：整筆檢測紀錄清除須依正式授權與保護條件；原圖及 CSV 採無損封存，禁止直接裁切；百萬筆效能預算與每日索引（儲存 Layout 升級）；儲存容量門檻 5 GiB 預警／1 GiB 不足；公制尺度合理邊界（1e-9–1e3 mm/px）；稽核壓縮目前僅由管理員在維護視窗手動觸發。
+9. 待產品決策（目前為工程預設，程式內已註記）：整筆檢測紀錄清除須依正式授權與保護條件；原圖及 CSV 採無損封存，禁止直接裁切；百萬筆效能預算與每日索引（儲存 Layout 升級）；儲存容量門檻 5 GiB 預警／1 GiB 不足；公制尺度合理邊界（1e-9–1e3 mm/px）；稽核壓縮目前僅由管理員在維護視窗手動觸發；`Users.xml` 完整性（K18：能寫入資料根的本機 Windows 使用者可改帳號角色；選項為文件化為受信任、改為僅管理員可寫、或安裝器建立專屬 OS 群組）；新安裝是否強制首次設定管理員密碼（K17）。

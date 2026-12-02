@@ -222,10 +222,44 @@ namespace VisionPro
 
     internal sealed record Finding(int X, int Y, int Width, int Height, int Area);
 
+    /// <summary>定義正式檢測紀錄可使用的封閉錯誤代碼與狀態對應。</summary>
+    internal static class InspectionErrorCodes
+    {
+        /// <summary>表示檢測超過設定時限。</summary>
+        internal const string Timeout = "TIMEOUT";
+        /// <summary>表示呼叫端取消檢測。</summary>
+        internal const string Cancelled = "CANCELLED";
+        /// <summary>表示工具步驟擲回例外或回報失敗結果。</summary>
+        internal const string ToolError = "TOOL_ERROR";
+        /// <summary>表示影像來源或取像流程失敗。</summary>
+        internal const string AcquisitionError = "ACQUISITION_ERROR";
+        /// <summary>表示工具執行前的配方、校正或準備流程失敗。</summary>
+        internal const string RecipeError = "RECIPE_ERROR";
+        /// <summary>表示磁碟空間不足使檢測失敗或降級。</summary>
+        internal const string DiskSpace = "DISK_SPACE";
+        /// <summary>表示未能歸入其他分類的非預期例外。</summary>
+        internal const string InternalError = "INTERNAL_ERROR";
+
+        /// <summary>確認代碼屬於正式結果格式允許的固定集合。</summary>
+        internal static bool IsDefined(string code) => code is Timeout or Cancelled or ToolError or AcquisitionError or RecipeError or DiskSpace or InternalError;
+
+        /// <summary>確認錯誤代碼對應的檢測狀態符合結果格式定義。</summary>
+        internal static bool MatchesStatus(string code, InspectionStatus status) => code switch
+        {
+            Timeout   => status == InspectionStatus.TIMEOUT,
+            Cancelled => status == InspectionStatus.NOT_INSPECTED,
+            ToolError or AcquisitionError or RecipeError or DiskSpace or InternalError => status == InspectionStatus.ERROR,
+            _         => false,
+        };
+    }
+
+    /// <summary>保存原生工具執行結果及工具層錯誤分類。</summary>
     internal sealed record NativeToolResult(bool Passed, string Note, Finding[] Findings, Bitmap? Overlay)
     {
         /// <summary>多 ROI 任一區域執行失敗時覆寫工具狀態為 ERROR。</summary>
         public InspectionStatus?      StatusOverride { get; init; }
+        /// <summary>工具層將執行錯誤分類後提供的固定代碼；正常結果為 null。</summary>
+        public string?                ErrorCode      { get; init; }
         public ImageMeasurement[]?    Measurements   { get; init; }
         public CodeObservation[]?     Codes          { get; init; }
         public Point?                 FixtureOffset  { get; init; }
@@ -234,8 +268,12 @@ namespace VisionPro
         public OcrObservation?        Ocr            { get; init; }
     }
 
+    /// <summary>保存單一工具的判定、量測、診斷文字與選擇性錯誤代碼。</summary>
     internal sealed record ToolResult(Guid ToolId, string Name, InspectionStatus Status, double ElapsedMs, string Detail, Finding[] Findings)
     {
+        /// <summary>工具錯誤分類；正常判定及未執行工具為 null。</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string?                ErrorCode     { get; init; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public ImageMeasurement[]? Measurements { get; init; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -246,8 +284,12 @@ namespace VisionPro
         public OcrObservation?        Ocr         { get; init; }
     }
 
+    /// <summary>保存工件檢測判定、來源追溯資料、工具結果與選擇性錯誤代碼。</summary>
     internal sealed record InspectionRecord(Guid RequestId, string Serial, string Lot, DateTimeOffset Timestamp, Guid RecipeId, int RecipeVersion, string RecipeHash, string Source, string SourceHash, InspectionStatus Status, double ElapsedMs, string Detail, ToolResult[] Tools)
     {
+        /// <summary>首個帶代碼工具的錯誤代碼，或外層失敗分類；正常結果為 null。</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? ErrorCode { get; init; }
         /// <summary>識別實際保存疊圖的來源工具；舊紀錄缺值時由檢視端保留原有定位方式。</summary>
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public Guid? OverlayToolId { get; init; }

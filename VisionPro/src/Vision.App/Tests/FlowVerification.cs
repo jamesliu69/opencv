@@ -73,6 +73,11 @@ namespace VisionPro
             Reject(recipe with { FlowParallelism = 5 });
             Reject(recipe with { Tools = [bright, ok, ng, prep, raw with { Flow = Node([Guid.NewGuid()]) }] });
             Reject(recipe with { Tools = [bright, ok, ng, prep, raw with { Flow = null }] });
+            var cycleFirst  = Bright("循環 A", 150);
+            var cycleSecond = Bright("循環 B", 150);
+            Reject(new Recipe(Guid.NewGuid(), 1, "DAG 循環", "", [cycleFirst with { Flow = Node([cycleSecond.Id]) }, cycleSecond with { Flow = Node([cycleFirst.Id]) }]) { FlowParallelism = 2 });
+            var selfDependent = Bright("自我依賴", 150);
+            Reject(new Recipe(Guid.NewGuid(), 1, "DAG 自我依賴", "", [selfDependent with { Flow = Node([selfDependent.Id]) }]) { FlowParallelism = 1 });
 
             using(var canceled = new CancellationTokenSource())
             {
