@@ -19,5 +19,6 @@
 | K17 | 啟動直接以 `user` 進入。新安裝的管理員密碼為空，任何能操作該機的人都可從主畫面切換為管理員。已設定的管理員密碼會在切換時驗證；切換的錯誤密碼與登入共用失敗計數與鎖定（5 次、5 分鐘） | DEVELOPMENT 便利行為；商用／客戶部署前須由負責人確認是否還原為強制首次設定密碼（或首次登入強制改密），並同步調整 G6 定義 |
 | K18 | `Config/Users.xml`（帳號、角色、密碼雜湊）位於安裝器授予 `users-modify` 的資料根，無專屬 DACL；原子寫入只保護交易一致性，不阻擋能寫入該目錄的本機 Windows 使用者直接改角色或雜湊後登入（稽核檔 `Users.audit.log` 有專屬 DACL，`Users.xml` 沒有）。以標準使用者實測 NOT_RUN | PENDING：產品決策——(a) 明定「能寫入資料根的本機使用者即受信任」並文件化；(b) `Users.xml` 僅管理員可寫、帳號管理需提升權限；(c) 安裝器建立專屬 OS 群組 |
 | K19 | 資料根路徑過長時，深層檔案（接近 MAX_PATH 260 字元）開啟失敗（Win32 error 3）：於隔離副本的深層 Temp 路徑執行 100 循環自我測試時 5 個稽核檔開啟失敗，改用較短報告路徑後通過。預設 `%ProgramData%\VisionPro` 不受影響 | PENDING：未啟用長路徑支援（資訊清單 longPathAware 與系統設定）；資料根應設於路徑長度充裕的位置 |
+| K20 | 發行封裝體積：2026-12-02 的 self-contained payload 另含 `x86\` 目錄的 tesseract/leptonica（約 5.7 MB，x64 產品不需）、14 種語系的 WinForms 附屬資源組件（約 8.95 MB）、`onnxruntime.lib` 與 `packages.lock.json` 等非執行期檔案；Setup.exe 53.3 MB、ZIP 76.1 MB | PENDING：不影響功能；發行前決定是否以 csproj 設定排除 x86 原生檔與未使用語系資源，並從 payload 移除開發期檔案 |
 
 非所有缺陷均已排除。未執行驗收不填 PASS；所有剩餘功能見 [需求矩陣](../development/REQUIREMENTS_MATRIX.md)。

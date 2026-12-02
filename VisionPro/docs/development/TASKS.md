@@ -17,12 +17,12 @@ PASS 限特定版本及證據；PENDING＝原始碼或驗收待完成，NOT_RUN�
 | T09 | 品質統計/CSV、TXT Log 搜尋 | PASS（統計及報表 UI smoke）；本輪完成正式 SPC 規格 XML、主從式輸入 UI 與多檔原子提交；單邊規格不計算能力值、管制圖僅數據/CSV（無圖形化即時管制） |
 | T10 | ABI1 10k 初次 | FAIL（PASS22/FAIL1，保留原報告） |
 | T11 | ABI1 儲存修正版 10k | PASS（PASS24/FAIL0，10000 persisted、0 mismatch） |
-| T12 | ABI2 10k | PASS（HEAD b48fa91e）：framework-dependent `.build/evidence/benchmark-20261129-140652-671-a1dc3ddc`（29/0、10000 persisted、0 mismatch、448.9 s）；self-contained 發行包 `dist/publish-20261129-141609-101-4fc21909`（29/0、0 mismatch、374.3 s）。續作 framework-dependent `.build/evidence/benchmark-20261129-191330-438-74f1356a`（37/0、10000 persisted、0 mismatch、168.8 s、RSS 平穩）；續作後 publish 10k 未重跑 |
+| T12 | ABI2 10k | PASS（HEAD b48fa91e）：framework-dependent `.build/evidence/benchmark-20261129-140652-671-a1dc3ddc`（29/0、10000 persisted、0 mismatch、448.9 s）；self-contained 發行包 `dist/publish-20261129-141609-101-4fc21909`（29/0、0 mismatch、374.3 s）。續作 framework-dependent `.build/evidence/benchmark-20261129-191330-438-74f1356a`（37/0、10000 persisted、0 mismatch、168.8 s、RSS 平穩）；合併後（HEAD d1815640f0）self-contained 發行包 `dist/publish-20261202-085732-693-308b3e4e`（83/0、10000 persisted、0 mismatch、108.9 s） |
 | T13 | 8h/24h、百萬筆及 Windows 實際掉電重啟 | 百萬筆已量測（功能 PASS 18/0；count 735 s、query 771 s、export 790 s，無明文預算；`.build/evidence/scale-test-20261129-170419-219-6a94ca44`）；8h/24h 本輪依指示略過（NOT_RUN）；Windows 實際掉電重啟 NOT_RUN |
 | T14 | 真實相機/PLC/MES、標準件、客戶真值/MSA | BLOCKED |
 | T15 | 全資料根 ZIP 備份、新目錄還原、保留政策、自動備份 | PASS（離線）：全根 ZIP＋SHA-256 清單、驗證、新目錄還原、Log 與結果影像保留清理、每日自動備份排程（`.build/evidence/test-20261129-191039-793-c75ff8ed`）；整筆檢測紀錄到期刪除為待決產品決策；異機媒體/實機還原演練 NOT_RUN |
 | T16 | build/test/benchmark/soak/UI/publish/installer 腳本 | PASS（HEAD b48fa91e）：build/ui/benchmark/publish/installer 五腳本實際執行皆 exit 0 並產出同版本證據；soak 腳本僅 AST 檢查（NOT_RUN）。本輪：`scripts/build.ps1` 為新建（此前從未存在，舊文件引用不實）、新增 `scripts/scale-test.ps1`；test.ps1/verify-ui.ps1 本輪實際執行 PASS |
-| T17 | Inno Setup 開發安裝器 | PASS 編譯（首次完整產品 payload；`dist/installer/installer-development-20261129-142437-964-582385c8`；39.8 MB；NotSigned）；實際安裝/升級/卸載/乾淨 Windows NOT_RUN |
+| T17 | Inno Setup 開發安裝器 | PASS 編譯（首次完整產品 payload；`dist/installer/installer-development-20261129-142437-964-582385c8`；39.8 MB；NotSigned）；2026-12-02 合併後以 Inno Setup 7.1.0 重編 PASS（`dist/installer/installer-development-20261202-090149-772-d21987e9`；53.3 MB；須 `-IsccPath` 指定）；實際安裝/升級/卸載/乾淨 Windows NOT_RUN |
 | T18 | Inno 商用授權、正式簽章、SBOM/商標審查 | SBOM 產出 PASS（CycloneDX 1.5）；商用授權 BLOCKED（Non-commercial use only）；簽章/商標審查 PENDING |
 | T19 | 乾淨 Windows、24h、客戶操作及 Git 私有隔離 | NOT_RUN；ABI 2 工作已提交為本機 commit b48fa91e，私有隔離由主代理確認 |
 | T20 | 進階幾何、OCR、AI、硬體 Adapter | PENDING／實機 BLOCKED；本輪完成原生圓/線邊緣取樣與擬合原語（GeometryPrimitiveVerification PASS，尚未整合為 Recipe 工具）；每工具多 ROI 已完成（MultiRoiVerification PASS；`.build/evidence/integrate-A`，self-test 38/0）；Geometry 工具、OCR、AI、硬體 Adapter PENDING |

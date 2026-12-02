@@ -22,7 +22,7 @@
 
 ## 續作同版本證據（HEAD 71e5e15b6b 之後的本機 commit）
 
-同一工作樹依序實際執行，全部 exit 0；詳 [BENCHMARK](../qa/BENCHMARK.md) 與 [TEST_MATRIX](../qa/TEST_MATRIX.md)。自我測試 37 項；每工具多 ROI 與對話框放大上限加入後為 38 項（表內第二組 test/verify-ui）。publish/installer 於續作後未重跑。
+同一工作樹依序實際執行，全部 exit 0；詳 [BENCHMARK](../qa/BENCHMARK.md) 與 [TEST_MATRIX](../qa/TEST_MATRIX.md)。自我測試 37 項；每工具多 ROI 與對話框放大上限加入後為 38 項（表內第二組 test/verify-ui）。publish/installer 已於 2026-12-02 合併後重跑 PASS（見下方「2026-12-02 審查修復」節）。
 
 | 步驟 | 證據目錄 |
 |---|---|
@@ -33,7 +33,7 @@
 | scale-test.ps1 -Rows 1000000 | `.build/evidence/scale-test-20261129-170419-219-6a94ca44/scale-report.txt`（功能 18/0；隔離副本；無預算） |
 | 多 ROI 與對話框放大上限後：test.ps1 -Cycles 100 | `.build/evidence/test-20261129-205844-358-bb0352ec`（38/0；UI 追修後重跑） |
 | 多 ROI 與對話框放大上限後：verify-ui.ps1 | `.build/evidence/ui-20261129-205917-170-bcef8ac8`（218 PASS、DPI=96；UI 追修後重跑） |
-| publish.ps1、installer.ps1 | 續作後未重跑（NOT_RUN） |
+| publish.ps1、installer.ps1 | 2026-12-02 合併後重跑 PASS（`dist/publish-20261202-085732-693-308b3e4e`、`dist/installer/installer-development-20261202-090149-772-d21987e9`） |
 
 續作期間的失敗證據保留於 `.build/evidence/`（如 `integrate-K08-K07` 的稽核檔首次建立被拒、各 lane 的 `*-first-fail.txt`、K13 的 `self-test-metric-hang.txt`），不改標、不刪除。
 
@@ -97,7 +97,7 @@ $zip = .\scripts\publish.ps1
 ## 尚未執行（接手者優先序）
 
 1. 8h soak（`.\scripts\soak-test.ps1 -Seconds 28800`）— 2026-11-29 續作依指示略過；需隔離資料根、確認磁碟容量；通過後再 24h。
-2. publish 與 installer 於續作後重跑（`publish.ps1` 含 self-contained 10k 與 SBOM；`installer.ps1`）。
+2. 已於 2026-12-02 完成：合併後的 publish 與 installer 重跑 PASS（`dist/publish-20261202-085732-693-308b3e4e`：CTest 13/13、83/0、self-contained 10k 10000 persisted/0 mismatch/108.9 s、ZIP 76,050,313 bytes＋SHA-256、bom.json；`dist/installer/installer-development-20261202-090149-772-d21987e9`：Setup.exe 53.3 MB、未簽章、安裝/升級/卸載 NOT_RUN）。注意 `installer.ps1` 只自動尋找 `Inno Setup 6` 目錄，本機現為 Inno Setup 7.1.0（`%LOCALAPPDATA%\Programs\Inno Setup 7\ISCC.exe`），須以 `-IsccPath` 指定；編譯器仍標示 Non-commercial use only，商用發行 BLOCKED 不變。
 3. 實際安裝/升級/卸載於隔離 Windows（VM），確認 ProgramData 客戶資料不被覆寫。
 4. 實際 VS Designer 開啟每個 Form 並編輯/保存；多螢幕 DPI；螢幕閱讀器。
 5. 稽核檔權限：以標準使用者實測僅附加（需第二個 Windows 帳號）；ACL 還原失敗路徑需提升權限才能重現。

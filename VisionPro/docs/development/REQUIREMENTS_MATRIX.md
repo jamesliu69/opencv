@@ -33,7 +33,7 @@
 | 27 權限授權 | 本機帳號、角色、稽核/鎖定/逾時、P-256 離線授權及工具 | 私鑰安全、商用簽發、可信時間/撤銷、客戶正式授權未驗 |
 | 28 資源效能 | SafeHandle、dispose、cancel、背景/有界工作、CPU/RAM/磁碟、短循環報告 | 不宣稱獨立 native RSS 或所有 queue/buffer pool 已最佳化；實際節拍/長期資源需按客戶驗收 |
 | 29 測試 | Native CTest、Managed 真值與故障注入、UI smoke、歷史 ABI1/ABI2 10k | 版本相符證據見 TEST_MATRIX；真實 Designer、OS 重啟、百萬筆、獨立客戶樣本未驗 |
-| 30 工具 | 固定依賴、build/test/UI/benchmark/publish/installer scripts、歷史自含式包與 installer compile | 最新 payload 須重新建立及驗證；不要求反覆 10k；乾淨 OS 實際安裝未驗 |
+| 30 工具 | 固定依賴、build/test/UI/benchmark/publish/installer scripts、歷史自含式包與 installer compile | 最新 payload 已於 2026-12-02 合併後重新建立並驗證（publish 83/0、10k；installer 編譯 PASS，Inno Setup 7.1.0）；不要求反覆 10k；乾淨 OS 實際安裝未驗 |
 | 31 散布 | 依賴鎖定、授權文件/SBOM、DEVELOPMENT 標記 | Inno 商用授權、正式簽章、商標、全部第三方及模型權利 BLOCKED/PENDING |
 | 32 階段 | 離線端到端能力及進階模組已實作 | 不把任何含實機、標準件或正式發行條件的 Phase 宣稱完成 |
 | 33 續作 | 規格矩陣、TASKS/PROGRESS/HANDOFF、build/QA/操作文件、獨立證據 | 不在未隔離外層 repo 提交 |

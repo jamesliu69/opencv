@@ -67,7 +67,8 @@
 | UI smoke | `.\scripts\verify-ui.ps1` | `.build/evidence/ui-20261129-191724-721-e9babdf5/` | PASS 183 條、DPI=96、27 張截圖；11 個對話框於 1366×768 工作區完整顯示且截圖含控制項內容 |
 | 10k（framework-dependent） | `.\scripts\benchmark.ps1 -Cycles 10000` | `.build/evidence/benchmark-20261129-191330-438-74f1356a/` | PASS 37/0；10000 persisted、0 mismatch |
 | 百萬筆 Query/Count/Export | `.\scripts\scale-test.ps1 -Rows 1000000` | `.build/evidence/scale-test-20261129-170419-219-6a94ca44/scale-report.txt` | 功能 PASS 18/0；無效能預算；於隔離副本執行（見下） |
-| Publish / installer | `.\scripts\publish.ps1`、`.\scripts\installer.ps1` | — | 續作後未重跑（NOT_RUN） |
+| Publish（2026-12-02 合併後，HEAD d1815640f0） | `.\scripts\publish.ps1 -Cycles 10000` | `dist/publish-20261202-085732-693-308b3e4e/` | PASS 83/0；10000 persisted、0 mismatch；108.893 s、mean 10.877 ms、p95 11.958 ms、p99 13.172 ms、max 28.385 ms、CPU 158.703 s、peak RSS 328826880；CTest 13/13 |
+| Installer 編譯（2026-12-02 合併後，Inno Setup 7.1.0） | `.\scripts\installer.ps1 -PublishDirectory <publish>\VisionPro -IsccPath <ISCC.exe>` | `dist/installer/installer-development-20261202-090149-772-d21987e9/` | PASS 編譯；53.3 MB；NotSigned；編譯器標示 Non-commercial use only；安裝/升級/卸載 NOT_RUN |
 
 `.\scripts\build.ps1` 於本輪之前不存在（舊章節引用的 `build-20261129-140442-124-0a4d0484` 位於前一個 checkout，本機不存在），本輪依 `publish.ps1` 形式新建。`build-lock.json` 的 cmake/ninja pin 維持 Kitware 版 `4.3.1` 與 `1.13.0.git.kitware.jobserver-pipe-1`，其餘 pin 不變；`build-windows.ps1` 會自動把 `.build/tool-cache` 的釘選工具加入 PATH。
 

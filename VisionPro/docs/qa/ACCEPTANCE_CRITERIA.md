@@ -13,7 +13,7 @@
 | G7 品質 | 日良率及 NG Pareto 可追溯、數值真值與分組、Cp/Cpk/Pp/Ppk 明確限制、缺條件回傳理由 | **PASS（離線）**：SPC 規格 XML、主從式輸入 UI 與能力計算回歸 PASS；單邊規格不計算能力值；圖形化即時管制 PENDING |
 | G8 穩定 | ≥10000 離線循環、8h、正式發行前 ≥24h；零未處理例外、錯配、必要資料遺失；趨勢無無界成長，受控停止/復原 | **部分 PASS**：ABI2 10k × 2 輪（10000 persisted、0 mismatch、RSS 平穩）；續作 10k 再跑一輪（37/0、10000 persisted、0 mismatch、168.8 s、每 1000 筆 RSS 117.6–123.7 MB）；8h/24h NOT_RUN（續作依指示略過） |
 | G9 實機 | 真實相機、光學、PLC/MES；客戶獨立樣本；FAR/FRR、Precision/Recall、MSA/Gauge R&R、客戶精度及節拍門檻 | BLOCKED（設備、客戶資料、授權） |
-| G10 發行 | 乾淨 Windows、自含式依賴、安裝及移除、商標、SBOM/授權、簽章、備份維護、私有發行通道 | **部分 PASS**：self-contained ZIP + SBOM（CycloneDX 1.5）+ 完整產品 installer 編譯 PASS（unsigned）；乾淨 Windows 安裝 NOT_RUN；Inno 商用授權 BLOCKED |
+| G10 發行 | 乾淨 Windows、自含式依賴、安裝及移除、商標、SBOM/授權、簽章、備份維護、私有發行通道 | **部分 PASS**：self-contained ZIP + SBOM（CycloneDX 1.5）+ 完整產品 installer 編譯 PASS（unsigned）；合併後（HEAD d1815640f0）publish 與 installer 編譯重跑 PASS（P1/I1，Inno Setup 7.1.0）；乾淨 Windows 安裝 NOT_RUN；Inno 商用授權 BLOCKED |
 
 新增獨立 gate：真實新手 10 分鐘操作、實際 VS Designer、8h/24h（本輪依指示略過）均 NOT_RUN；百萬筆已量測（功能 PASS 18/0、無明文預算，詳 [BENCHMARK](BENCHMARK.md)）。棋盤校正與 Recipe 綁定已整合離線驗收，不能替代實際 MSA/精度。
 

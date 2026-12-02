@@ -14,6 +14,11 @@
 - **P** = `dist/publish-20261129-141609-101-4fc21909/`（publish.ps1：self-contained、verification.txt、bom.json、build-manifest.json、ZIP+.sha256）
 - **I** = `dist/installer/installer-development-20261129-142437-964-582385c8/`（installer.ps1：Setup.exe+.sha256、installer-build.log）
 
+2026-12-02 合併後發行證據（HEAD `d1815640f0`，同一工作樹）：
+
+- **P1** = `dist/publish-20261202-085732-693-308b3e4e/`（publish.ps1 -Cycles 10000：CTest 13/13、build 0 warning/0 error、self-contained、verification.txt、bom.json、build-manifest.json、ZIP+.sha256）
+- **I1** = `dist/installer/installer-development-20261202-090149-772-d21987e9/`（installer.ps1 以 Inno Setup 7.1.0 編譯：Setup.exe+.sha256、installer-build.log、installer-status.txt）
+
 2026-11-29 續作證據（`71e5e15b6b` 之後的本機變更；同一最終程式樹）：
 
 - **T** = `.build/evidence/test-20261129-191039-793-c75ff8ed/`（test.ps1 -Cycles 100：test-report.txt，TOTAL 37/0）
@@ -58,7 +63,7 @@
 | 初次 10k | final-10000-verification.txt | ABI1 FAIL（PASS22/FAIL1），保留 |
 | 修正後 10k | final-10000-retry-verification.txt | ABI1 PASS24/FAIL0；10000 persisted、0 mismatch |
 | ABI2 10k（framework-dependent） | scripts/benchmark.ps1 -Cycles 10000 | **PASS**（K）：29/0、10000 persisted、0 mismatch、448.9 s |
-| ABI2 10k（self-contained 發行包） | publish.ps1 內建 | **PASS**（P）：29/0、10000 persisted、0 mismatch、374.3 s |
+| ABI2 10k（self-contained 發行包） | publish.ps1 內建 | **PASS**（P）：29/0、10000 persisted、0 mismatch、374.3 s；合併後重跑 **PASS**（P1）：83/0、10000 persisted、0 mismatch、108.9 s |
 | 續作 10k（framework-dependent） | scripts/benchmark.ps1 -Cycles 10000 | **PASS**（K2）：37/0、10000 persisted、0 mismatch、168.8 s |
 | ABI2 UI smoke | verify-ui.ps1 | **PASS**（U）：23 條、DPI=96、1366×768/1920×1080、10 dialog |
 | 對話框納入 1366×768 工作區、截圖含控制項內容、放大上限＝所在螢幕工作區 | verify-ui.ps1（DialogSizing） | **PASS**（U2、U3）：11 個對話框、DPI=96；多螢幕 DPI/螢幕閱讀器 NOT_RUN |
@@ -70,8 +75,8 @@
 | 實際相機/PLC/MES/光學/標準件/客戶真值 | 實體設備及授權 | BLOCKED |
 | PowerShell AST、命令與 failure exit | PS5.1/PS7、非零退出 | PASS（腳本檢查）；HEAD b48fa91e 的 build/ui/benchmark/publish/installer 五腳本實際執行皆 exit 0；續作的 test.ps1/verify-ui.ps1 實際執行 PASS |
 | Inno Setup 6.7.1 隔離 fixture | ISCC compile、NotSigned | PASS（僅文字 fixture，非產品） |
-| 完整產品 installer 編譯（首次以真實 payload） | installer.ps1 | **PASS 編譯**（I）：39.8 MB、NotSigned；安裝/升級/卸載 NOT_RUN |
-| 開發版 self-contained ZIP/SHA/SBOM | publish.ps1 | **PASS**（P，HEAD b48fa91e）：304 檔案、CycloneDX 1.5、8 components；續作版本未重跑 publish |
+| 完整產品 installer 編譯（首次以真實 payload） | installer.ps1 | **PASS 編譯**（I）：39.8 MB、NotSigned；安裝/升級/卸載 NOT_RUN；合併後以 Inno Setup 7.1.0 重編 **PASS 編譯**（I1）：53.3 MB、NotSigned、編譯器標示 Non-commercial use only |
+| 開發版 self-contained ZIP/SHA/SBOM | publish.ps1 | **PASS**（P，HEAD b48fa91e）：304 檔案、CycloneDX 1.5、8 components；合併後重跑 **PASS**（P1）：76,050,313 bytes ZIP＋SHA-256、bom.json、CTest 13/13 |
 | 乾淨 Windows 安裝、啟動、升級、卸載、資料保留 | 隔離 OS | NOT_RUN |
 | 商用 Inno 授權及簽章 | 編譯器 Non-commercial use only | BLOCKED |
 

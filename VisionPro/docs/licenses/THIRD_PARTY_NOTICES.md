@@ -18,7 +18,7 @@
 | OPCFoundation.NetStandard.Opc.Ua.Server / Client | 2.0.2 | NuGet 內附 LICENSE.txt；核對實際 server/client 與傳遞套件條款，不視為 OPC UA 商業合規認證 |
 | Microsoft.Extensions.Hosting | 10.0.13 | 依 packages.lock.json 及實際 NuGet metadata 核對授權、傳遞套件 |
 | .NET Windows Desktop Runtime | 10.0.15（自含式） | .NET 發行物授權/ThirdPartyNotices，需依實際 bundle 核對 |
-| Inno Setup | 6.7.1（本機已裝） | 編譯器輸出 Non-commercial use only；商業使用授權 BLOCKED，僅隔離 fixture compile PASS |
+| Inno Setup | 6.7.1（2026-11-29 證據）；本機現為 7.1.0（2026-12-02 證據） | 編譯器輸出 Non-commercial use only；商業使用授權 BLOCKED；產品 installer 編譯 PASS（I、I1，未簽章） |
 | MSVC 靜態 CRT | toolset 14.52.37025 | Microsoft Visual Studio/VC runtime 散布條件與實際鏈結產物 |
 
 目前不使用 OpenCvSharp、Emgu CV、SQLite、ORM 或 DB runtime。OpenCV build list：core,imgproc,imgcodecs,objdetect,calib,video；禁用部分選配 codec/backend，仍需以實際 link map、DLL 與 SBOM 驗證。不可只因禁用設定就宣稱沒有第三方散布義務。
