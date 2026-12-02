@@ -11,6 +11,7 @@ namespace VisionPro
 {
     internal static class DataRootBackupVerification
     {
+        /// <summary>驗證完整資料根 ZIP、授權、解壓界線、原子還原與損壞拒絕。</summary>
         internal static void Run(string testRoot)
         {
             var    originalLogger = Log.Logger;
@@ -115,6 +116,12 @@ namespace VisionPro
             DataRootBackup.Inventory restore = DataRootBackup.Restore(archive, restored, () => true, () => true);
             Require(restore.Items.SequenceEqual(backup.Items)                && DataRootBackup.Preview(restored, () => true, () => true).Items.SequenceEqual(backup.Items), "還原內容不完整");
             Require(!File.Exists(Path.Combine(restored, "Application.lock")) && File.Exists(applicationLock),                                                               "還原包含 runtime lock 或修改來源鎖");
+            string tooLarge = Path.Combine(directory, "restore-too-large");
+            Reject(() => DataRootBackup.Restore(archive, tooLarge, () => true, () => true, maximumBytes: 1, freeBytes: _ => long.MaxValue), "完整資料根 ZIP 超過注入總量上限仍解壓");
+            Require(!Directory.Exists(tooLarge), "完整資料根總量上限拒絕後仍發布還原目錄");
+            string noSpace = Path.Combine(directory, "restore-no-space");
+            Reject(() => DataRootBackup.Restore(archive, noSpace, () => true, () => true, freeBytes: _ => 0), "完整資料根還原未檢查目的磁碟保留空間");
+            Require(!Directory.Exists(noSpace), "完整資料根磁碟空間不足仍發布還原目錄");
             Reject(() => DataRootBackup.Restore(archive, restored, () => true, () => true), "覆蓋既有目錄");
             VerifyJunctionIsolation(directory, root, archive);
             ResultRepository restoredResults = new(Path.Combine(restored, "Results"));

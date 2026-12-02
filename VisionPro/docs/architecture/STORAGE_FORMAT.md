@@ -55,11 +55,13 @@ RecordId,Timestamp,SerialNumber,LotNumber,CameraId,FrameId,RequestId,RecipeId,Re
 ```csv
 RecordId,ToolId,ToolName,ToolVersion,Measurement,Value,Unit,LowerLimit,UpperLimit,Result
 ```
-CSV 以 UTF-8、InvariantCulture 數值及 ISO 8601 時間、正確引號轉義；缺少明確規格不可假造上下限。Results/Layout.txt 識別 `VisionPro.Results/2`，Record.xml format=2。舊 layout 1 不相容且拒絕載入，不自動遷移或刪除；保留舊資料及獨立備份。檔案驗證可用 ResultRepository.CheckHealth；備份 ZIP 含 BackupManifest.xml 並重新 SHA-256 驗證；Restore 僅輸出獨立新目錄並檢查健康；History 已提供管理員入口，不直接覆蓋生產根，也不等於完整資料根還原；全資料根備份見下方「維護設定」與「全資料根 ZIP 備份清單」。
+CSV 以 UTF-8、InvariantCulture 數值及 ISO 8601 時間、正確引號轉義；缺少明確規格不可假造上下限。Results/Layout.txt 識別 `VisionPro.Results/2`，Record.xml format=2。舊 layout 1 不相容且拒絕載入，不自動遷移或刪除；保留舊資料及獨立備份。檔案驗證可用 ResultRepository.CheckHealth；Results 備份僅接受已知的 Results/2 版面，拒絕重新解析點（junction／符號連結）及未知項目，逐檔串流 SHA-256；備份 ZIP 含 BackupManifest.xml 並重新 SHA-256 驗證，備份與還原皆須管理員授權；Restore 僅輸出獨立新目錄（目的地及其現存祖先不得為重新解析點），先寫入暫存目錄並通過 CheckHealth 後才發布；Results 與完整資料根還原的解壓總量上限為 100 GiB，並須保留至少 1 GiB 可用空間，逐段驗證實際解壓長度與雜湊；History 已提供管理員入口，不直接覆蓋生產根，也不等於完整資料根還原；全資料根備份見下方「維護設定」與「全資料根 ZIP 備份清單」。
 
 ### 原圖／CSV 無損封存與歷史影像狀態
 
 每筆結果 Manifest 保留來源影像及疊圖原始 SHA-256。現行保留政策由 `Config/ArtifactRetention.xml` 保存；管理員確認預覽後使用無損 ZIP 封存，先驗證封存內容再處理重複實體副本，回讀仍驗證原始 SHA-256。不提供直接裁切或到期刪除歷史影像的入口。未確認 MES、受保護紀錄及已封存日期的禁止回填／整筆清除限制仍有效。
+
+封存日期以日目錄內的 `DaySeal.txt`（內容 `VisionPro.Results.DaySeal/1`）持久標記。標記存在但必要的 `Inspection.csv.retained.zip` 或 `Measurements.csv.retained.zip` 遺失、標記內容損壞，或無標記的舊封存日其日 CSV 與留存 ZIP 皆不完整時，該日一律視為不可寫入（拒絕新增、回填與整筆清除），健康檢查回報損毀。整筆清除以套用當下的 UTC 日期重新計算預覽，與管理員確認的預覽集合不一致即拒絕；逐筆寫入稽核，中斷時回報已提交數量並使舊預覽失效。Log 清理與封存套用後寫入 Application Log 摘要。儲存路徑任一元件含 `~` 時一律拒絕（保守的 8.3 短名防護；名稱本身含 `~` 的合法路徑也會被拒）。
 
 歷史 `pruned="true"` / `prunedAt` 僅表示既有 OK/NG 影像曾遭裁切；不得用來略過仍存在原圖的 hash 驗證。實際無原圖或封存才呈現 Pruned、回傳 null 並禁止重檢。未標記缺失、非法欄位或內容雜湊不符一律視為完整性錯誤；Record.xml、CSV 與原始雜湊不得改寫。
 

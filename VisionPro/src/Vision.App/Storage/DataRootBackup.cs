@@ -29,7 +29,7 @@ namespace VisionPro
         {
             Require(authorized, maintenanceReady, token);
             root    = Full(root);
-            archive = Path.GetFullPath(archive);
+            archive = StorageMaintenanceSettings.FullPathWithoutShortNames(archive);
 
             if(!string.Equals(Path.GetExtension(archive), ".zip", StringComparison.OrdinalIgnoreCase) || Inside(archive, root))
             {
@@ -126,7 +126,7 @@ namespace VisionPro
         internal static Inventory Inspect(string archive, Func<bool> authorized, CancellationToken token = default(CancellationToken))
         {
             Require(authorized, () => true, token);
-            archive = Path.GetFullPath(archive);
+            archive = StorageMaintenanceSettings.FullPathWithoutShortNames(archive);
             PlainChain(Path.GetDirectoryName(archive)!);
             Plain(archive, false);
             using ZipArchive zip       = ZipFile.OpenRead(archive);
@@ -135,10 +135,11 @@ namespace VisionPro
             return inventory;
         }
 
-        internal static Inventory Restore(string archive, string destination, Func<bool> authorized, Func<bool> maintenanceReady, CancellationToken token = default(CancellationToken))
+        /// <summary>授權後先預檢 ZIP 解壓總量與磁碟餘裕，再還原至全新資料根。</summary>
+        internal static Inventory Restore(string archive, string destination, Func<bool> authorized, Func<bool> maintenanceReady, CancellationToken token = default(CancellationToken), long maximumBytes = ZipRestoreLimits.DefaultMaximumBytes, Func<string, long?>? freeBytes = null)
         {
             Require(authorized, maintenanceReady, token);
-            archive     = Path.GetFullPath(archive);
+            archive     = StorageMaintenanceSettings.FullPathWithoutShortNames(archive);
             destination = Full(destination);
             RequireNew(destination);
             PlainChain(Path.GetDirectoryName(destination)!);
@@ -155,7 +156,7 @@ namespace VisionPro
 
                 using(ZipArchive zip = ZipFile.OpenRead(archive))
                 {
-                    inventory = ReadArchive(zip, stage, token);
+                    inventory = ReadArchive(zip, stage, token, maximumBytes, freeBytes);
                 }
                 ValidateData(stage, destination, inventory, token);
                 Require(authorized, maintenanceReady, token);
@@ -189,7 +190,8 @@ namespace VisionPro
             }
         }
 
-        private static string Full(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        /// <summary>解析完整資料根路徑，拒絕可能繞過界線比較的 8.3 短名元件。</summary>
+        private static string Full(string path) => Path.TrimEndingDirectorySeparator(StorageMaintenanceSettings.FullPathWithoutShortNames(path));
 
         private static bool Inside(string path, string root) => string.Equals(path, root, StringComparison.OrdinalIgnoreCase) || path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
@@ -318,7 +320,8 @@ namespace VisionPro
             }
         }
 
-        private static string CopyHash(Stream input, Stream? output, long length, CancellationToken token)
+        /// <summary>串流複製並雜湊，逐段限制清單宣告長度與解壓總量。</summary>
+        private static string CopyHash(Stream input, Stream? output, long length, CancellationToken token, ZipRestoreLimits.Counter? counter = null)
         {
             using IncrementalHash hash   = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             byte[]                buffer = new byte[128 * 1024];
@@ -333,6 +336,7 @@ namespace VisionPro
                 {
                     throw new InvalidDataException("檔案長度超出清單。");
                 }
+                counter?.Add(read, length, total);
                 hash.AppendData(buffer, 0, read);
                 output?.Write(buffer, 0, read);
             }
@@ -346,7 +350,8 @@ namespace VisionPro
 
         private static XElement Manifest(Inventory inventory) => new("DataRootBackup", new XAttribute("version", 1), new XAttribute("createdUtc", inventory.CreatedUtc.ToString("O", CultureInfo.InvariantCulture)), new XAttribute("sensitive", true), inventory.Items.Select(item => item.Directory ? new XElement("Directory", new XAttribute("path", item.Path)) : new XElement("File", new XAttribute("path", item.Path), new XAttribute("bytes", item.Bytes), new XAttribute("sha256", item.Sha256))));
 
-        private static Inventory ReadArchive(ZipArchive zip, string? stage, CancellationToken token)
+        /// <summary>讀取並驗證資料根 ZIP，還原時先預檢長度及磁碟餘裕再解壓。</summary>
+        private static Inventory ReadArchive(ZipArchive zip, string? stage, CancellationToken token, long? maximumBytes = null, Func<string, long?>? freeBytes = null)
         {
             Dictionary<string, ZipArchiveEntry> entries = new(StringComparer.OrdinalIgnoreCase);
 
@@ -362,6 +367,9 @@ namespace VisionPro
             {
                 throw new InvalidDataException("缺少完整資料根備份清單。");
             }
+            long? declaredTotal = maximumBytes is long limit
+                ? ZipRestoreLimits.Preflight(entries.Values.Select(entry => entry.Length).Append(manifest.Length), stage!, limit, freeBytes, checkSpace: true)
+                : null;
             XElement root;
 
             using(Stream stream = manifest.Open())
@@ -430,6 +438,12 @@ namespace VisionPro
                 }
             }
 
+            ZipRestoreLimits.Counter? budget = maximumBytes is long maximum
+                ? new ZipRestoreLimits.Counter(declaredTotal!.Value, maximum)
+                : null;
+
+            budget?.Add(checked((int)manifest.Length), manifest.Length, 0);
+
             foreach(Item item in items)
             {
                 token.ThrowIfCancellationRequested();
@@ -458,13 +472,14 @@ namespace VisionPro
                     PlainChain(Path.GetDirectoryName(path)!);
                     using FileStream output = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
 
-                    if(CopyHash(input, output, item.Bytes, token) != item.Sha256)
+                    if(CopyHash(input, output, item.Bytes, token, budget) != item.Sha256)
                     {
                         throw new InvalidDataException("備份 SHA-256 不符：" + item.Path);
                     }
                     output.Flush(true);
                 }
             }
+            budget?.RequireComplete();
             return inventory;
         }
 

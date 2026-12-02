@@ -42,7 +42,7 @@
 針對合併後程式樹（兩條開發線、約 7 萬行）進行三份唯讀審查：配方封裝／DAG／子流程（無阻擋）、安全／通訊／AI／相機、儲存保留／備份。發現與處置：
 
 - **已修復並驗證**：管理員切換未套用帳號鎖定（可無限嘗試密碼）→ 與登入共用失敗計數與鎖定；相機設定、Serial 設定／連線、AI 模型匯入無稽核 → 補 `requested`／`success`／`error`；session 失效時 AI 匯入不會取消、且只在 await 前檢查一次授權 → session 失效即取消管理員長作業，`AiModelRepository` 於發布前重新驗證授權；閒置到期靜默移除 → 寫 `logout`（`idle-timeout`）稽核；正式 `Inspection.csv` 的 `ErrorCode` 欄永遠空白 → `ToolResult`／`InspectionRecord` 加入封閉代碼集（見 [STORAGE_FORMAT](../architecture/STORAGE_FORMAT.md)），舊紀錄位元組不變；補 DAG 循環與套件部分匯入失敗後重試的回歸。
-- **儲存（審查結論需修正）**：`Results` 下 junction 可讓外部檔案進入歷史備份 ZIP；封存標記遺失時仍放行寫入；還原無解壓總量上限；破壞性操作缺 Application Log 摘要；保留套用未檢查目前日期。修復進行中，完成後補證據。
+- **已修復並驗證（儲存）**：`Results` 下 junction 可讓外部檔案進入歷史備份 ZIP → 備份逐層拒絕重新解析點，只接受已知 Results/2 版面；封存標記遺失時仍放行寫入 → 持久 `DaySeal.txt` 標記，標記或舊封存證據不一致即停止寫入；還原無解壓總量上限 → 解壓前長度加總、目的地可用空間與總量上限（100 GiB／保留 1 GiB）、逐段驗證；破壞性操作缺 Application Log 摘要 → 補摘要與整筆清除逐筆稽核（中斷回報已提交數量）；保留套用未檢查目前日期 → 以套用當下 UTC 重算，集合改變即拒絕；Results 備份／還原 API 補管理員授權回呼與目的地祖先檢查。格式與規則見 [STORAGE_FORMAT](../architecture/STORAGE_FORMAT.md)。
 - **產品決策（不自行改）**：`Users.xml` 無專屬 DACL（K18）；新安裝空密碼管理員（K17）。
 
 | 步驟 | 證據目錄 |
@@ -51,6 +51,8 @@
 | 安全修復後：verify-ui.ps1 | `.build/evidence/ui-20261202-081752-376-ce24973d`（265 PASS、DPI=96） |
 | 再加入紀錄 ErrorCode：test.ps1 -Cycles 100 | `.build/evidence/test-20261202-082529-021-45a7e6f1`（82/0；修復前 `.build/evidence/E/error-code-first-fail.txt`） |
 | 再加入紀錄 ErrorCode：verify-ui.ps1 | `.build/evidence/ui-20261202-082615-292-f88f3b9b`（265 PASS、DPI=96） |
+| 再加入儲存安全修復：test.ps1 -Cycles 100 | `.build/evidence/test-20261202-085255-949-e6e0b5dc`（83/0；修復前 `.build/evidence/D/test-first-fail-20261201T235927Z.txt` 80/1） |
+| 再加入儲存安全修復：verify-ui.ps1 | `.build/evidence/ui-20261202-085342-708-aca7ea31`（265 PASS、DPI=96） |
 
 ## 前一輪同版本證據（HEAD b48fa91e）
 

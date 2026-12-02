@@ -3630,25 +3630,34 @@ namespace VisionPro
             }
         }
 
+        /// <summary>以目前管理員工作階段授權建立獨立 Results ZIP 備份。</summary>
         private void BackupHistory()
         {
             Require(SecurityPermission.ManageUsers);
+            AuthSession session = _session!;
+            bool Authorized() => ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.UserManagement) && _security.IsAuthorized(session, SecurityPermission.ManageUsers);
             using SaveFileDialog dialog = new() { Filter = "檢測資料 ZIP 備份|*.zip", FileName = $"VisionPro-results-{DateTime.Now:yyyyMMdd-HHmmss}.zip", OverwritePrompt = false };
 
             if(dialog.ShowDialog(this) != DialogResult.OK)
             {
                 return;
             }
-            Require(SecurityPermission.ManageUsers);
+            if(!Authorized())
+            {
+                throw new UnauthorizedAccessException("檢測資料備份僅限管理員。");
+            }
             Audit("history-backup", "Results", "requested");
-            _results.Backup(dialog.FileName);
+            _results.Backup(dialog.FileName, Authorized);
             Audit("history-backup", "Results", "success");
             SetFooter("已完成檢測資料 ZIP 備份及完整性檢查。");
         }
 
+        /// <summary>驗證目前管理員工作階段並將 Results ZIP 還原至全新目錄。</summary>
         private async Task RestoreHistoryAsync()
         {
             Require(SecurityPermission.ManageUsers);
+            AuthSession session = _session!;
+            bool Authorized() => ReferenceEquals(_session, session) && _license.Allows(LicenseFeature.UserManagement) && _security.IsAuthorized(session, SecurityPermission.ManageUsers);
 
             if(_job is not null)
             {
@@ -3666,7 +3675,10 @@ namespace VisionPro
             {
                 return;
             }
-            Require(SecurityPermission.ManageUsers);
+            if(!Authorized())
+            {
+                throw new UnauthorizedAccessException("檢測資料還原僅限管理員。");
+            }
             string destination = Path.Combine(folder.SelectedPath, $"VisionPro-Restored-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
             string activeRoot  = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(_dataRoot, "Results")));
 
@@ -3680,7 +3692,7 @@ namespace VisionPro
             try
             {
                 SetFooter("正在驗證備份及還原至新目錄…");
-                await Task.Run(() => ResultRepository.Restore(archive.FileName, destination));
+                await Task.Run(() => ResultRepository.Restore(archive.FileName, destination, Authorized));
                 AppLog.For("Application", nameof(MainForm), "RESTORE_COMPLETE").Information("檢測資料還原完成：{Destination}", destination);
                 Audit("history-restore", Path.GetFileName(destination), "success");
                 SetFooter("已驗證並還原至：" + destination);

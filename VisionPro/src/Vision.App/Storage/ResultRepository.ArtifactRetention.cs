@@ -1,9 +1,154 @@
+using static VisionPro.AtomicFileMutation;
+
 namespace VisionPro
 {
     internal sealed partial class ResultRepository
     {
-        private static bool DayIsSealed(string day) => RetainedArtifact.HasArchive(Path.Combine(day, "Inspection.csv")) || RetainedArtifact.HasArchive(Path.Combine(day, "Measurements.csv"));
+        /// <summary>以獨立標記、每日 CSV ZIP 或舊版殘留證據判定日期是否已封存。</summary>
+        private static bool DayIsSealed(string day)
+        {
+            RequireExistingPlainChain(day);
 
+            if(!Directory.Exists(day))
+            {
+                return false;
+            }
+            string inspection   = Path.Combine(day, "Inspection.csv");
+            string measurements = Path.Combine(day, "Measurements.csv");
+            bool   marker         = ExistsPlainFile(Path.Combine(day, DaySealName));
+            bool   inspectionZip  = RetainedArtifact.HasArchive(inspection);
+            bool   measurementsZip = RetainedArtifact.HasArchive(measurements);
+
+            if(marker && (!inspectionZip || !measurementsZip))
+            {
+                throw new InvalidDataException("封存日標記存在，但必要的 Inspection.csv 或 Measurements.csv 留存 ZIP 遺失。");
+            }
+            if(marker && ReadText(Path.Combine(day, DaySealName)) != DaySealContent)
+            {
+                throw new InvalidDataException("封存日標記格式損壞。");
+            }
+
+            if(!marker && (!inspectionZip || !measurementsZip) && (!ExistsPlainFile(inspection) || !ExistsPlainFile(measurements)) && HasRetainedRecordArchive(day))
+            {
+                throw new InvalidDataException("舊版封存證據存在，但日 CSV 與其留存 ZIP 不完整。");
+            }
+            return marker || inspectionZip || measurementsZip;
+        }
+
+        /// <summary>檢查日目錄現存祖先，容許尚未建立的新 UTC 分區。</summary>
+        private static void RequireExistingPlainChain(string path)
+        {
+            Stack<string> chain = new();
+
+            for(DirectoryInfo? current = new(Path.GetFullPath(path)); current is not null; current = current.Parent)
+            {
+                chain.Push(current.FullName);
+            }
+
+            foreach(string entry in chain)
+            {
+                if(Directory.Exists(entry))
+                {
+                    RequirePlain(entry, true);
+                }
+                else if(File.Exists(entry))
+                {
+                    throw new InvalidDataException("UTC 日期分區祖先不是目錄：" + entry);
+                }
+            }
+        }
+
+        /// <summary>確認日分區中的每日 CSV 及封存標記為普通檔案。</summary>
+        private static bool ExistsPlainFile(string path)
+        {
+            try
+            {
+                RequirePlain(path, false);
+                return true;
+            }
+            catch(FileNotFoundException)
+            {
+                return false;
+            }
+            catch(DirectoryNotFoundException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>找出沒有日 CSV 封存 ZIP 卻仍保有逐筆留存 ZIP 的舊版封存證據。</summary>
+        private static bool HasRetainedRecordArchive(string day)
+        {
+            foreach(InspectionStatus status in Enum.GetValues<InspectionStatus>())
+            {
+                string statusDirectory = Path.Combine(day, status.ToString());
+
+                if(!Directory.Exists(statusDirectory))
+                {
+                    continue;
+                }
+                RequirePlainChain(statusDirectory);
+
+                foreach(string record in Directory.EnumerateDirectories(statusDirectory))
+                {
+                    RequirePlainChain(record);
+
+                    foreach(string entry in Directory.EnumerateFileSystemEntries(record))
+                    {
+                        FileAttributes attributes = File.GetAttributes(entry);
+
+                        if((attributes & (FileAttributes.ReparsePoint | FileAttributes.Device | FileAttributes.Directory)) != 0)
+                        {
+                            throw new InvalidDataException("逐筆封存證據含非普通檔案：" + entry);
+                        }
+
+                        if(Path.GetFileName(entry).EndsWith(RetainedArtifact.Suffix, StringComparison.Ordinal))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        /// <summary>以同目錄暫存、落盤及原子移動建立日期封存標記。</summary>
+        private static void EnsureDaySealMarker(string day)
+        {
+            RequirePlainChain(day);
+            string marker = Path.Combine(day, DaySealName);
+
+            if(ExistsPlainFile(marker))
+            {
+                if(ReadText(marker) != DaySealContent)
+                {
+                    throw new InvalidDataException("封存日標記格式損壞。");
+                }
+                return;
+            }
+
+            string temporary = marker + "." + Guid.NewGuid().ToString("N") + ".tmp";
+
+            try
+            {
+                WriteText(temporary, DaySealContent);
+
+                if(ReadText(temporary) != DaySealContent)
+                {
+                    throw new InvalidDataException("封存日標記回讀驗證失敗。");
+                }
+                RetryFileMutation(() => File.Move(temporary, marker, overwrite: false));
+            }
+            finally
+            {
+                if(File.Exists(temporary))
+                {
+                    RetryFileMutation(() => File.Delete(temporary));
+                }
+            }
+        }
+
+        /// <summary>拒絕寫入、回填或清除已封存或封存證據不完整的 UTC 日期。</summary>
         private static void RequireMutableDay(string day)
         {
             if(DayIsSealed(day))
@@ -22,6 +167,7 @@ namespace VisionPro
             }
         }
 
+        /// <summary>回傳指定結果的原圖與兩份逐筆 CSV 留存狀態。</summary>
         internal RecordArtifactStates? GetArtifactRetentionStates(Guid requestId)
         {
             lock(_gate)
@@ -53,6 +199,7 @@ namespace VisionPro
             return new RetentionPolicyStore(Path.Combine(store.DataRoot, "Config"));
         }
 
+        /// <summary>在鎖定結果與 MES 保護狀態後建立逐檔封存預覽。</summary>
         internal ArtifactRetentionPreview PreviewArtifacts(ArtifactRetentionPolicyStore store, Func<bool> authorized, Func<bool> maintenanceReady, CancellationToken token = default(CancellationToken))
         {
             LogRetentionPolicyStore.Require(authorized, maintenanceReady);
@@ -155,6 +302,7 @@ namespace VisionPro
             return new ArtifactRetentionPreview(_root, policy, whole, now, items.OrderBy(i => i.RelativePath, StringComparer.Ordinal).ToArray());
         }
 
+        /// <summary>重驗封存預覽、先持久化每日封存標記，再逐檔完成無損封存。</summary>
         internal ArtifactRetentionReport ApplyArtifacts(ArtifactRetentionPolicyStore store, ArtifactRetentionPreview preview, Func<bool> authorized, Func<bool> maintenanceReady, bool confirmed, Action<string, string, string> audit)
         {
             ArgumentNullException.ThrowIfNull(preview);
@@ -168,6 +316,8 @@ namespace VisionPro
             RetentionPolicyStore wholeStore = WholeRetentionStore(store);
             List<string>         archived   = new();
             string?              failure    = null;
+            long                 archivedBytes = 0;
+            int                  skipped = 0;
 
             try
             {
@@ -200,6 +350,18 @@ namespace VisionPro
                             throw new InvalidOperationException("封存清單、檔案或 MES 保護狀態已變更，請重新預覽。");
                         }
                         audit("ArtifactRetention", $"Count={current.EligibleCount};UTC={current.AsOf:O}", "Confirmed");
+                        skipped = current.Items.Count(i => !i.Eligible);
+
+                        foreach(IGrouping<string, ArtifactRetentionItem> group in current.Items.Where(i => i.RequestId is null && (Path.GetFileName(i.RelativePath) is "Inspection.csv" or "Measurements.csv")).GroupBy(i => Path.GetDirectoryName(i.RelativePath)!.Replace('\\', '/'), StringComparer.Ordinal))
+                        {
+                            ArtifactRetentionItem[] daily = group.ToArray();
+
+                            if(daily.Length == 2 && daily.All(i => i.Eligible || i.Snapshot?.State is RetainedArtifact.State.Retained or RetainedArtifact.State.RetainedWithHotCopy))
+                            {
+                                string day = Path.Combine(_root, Path.Combine(group.Key.Split('/')));
+                                EnsureDaySealMarker(day);
+                            }
+                        }
 
                         // Process record fragments first, daily CSVs last. This never mutates XML,
                         // record manifest, RequestId index or authoritative MES outbox.
@@ -212,6 +374,7 @@ namespace VisionPro
                             audit("ArtifactRetentionFile", target, "Requested");
                             RetainedArtifact.Archive(path, RecoveryRoot, expected, Require, () => audit("ArtifactRetentionFile", target, "ArchiveVerified"), bytes => Capacity.RequireAvailable(bytes));
                             archived.Add(item.RelativePath);
+                            archivedBytes = checked(archivedBytes + expected.Bytes);
                             audit("ArtifactRetentionFile", target, "Retained");
                         }
                         VerifyCommitted();
@@ -230,6 +393,14 @@ namespace VisionPro
             catch(Exception ex) when(ex is not OutOfMemoryException)
             {
                 failure = (failure is null ? "" : failure + "；") + "正式稽核回報失敗：" + ex.Message;
+            }
+            try
+            {
+                AppLog.For("Application", "ArtifactRetention", "RETENTION_SUMMARY").Information("結果工件封存摘要：封存 {Count} 檔、{Bytes} bytes、略過 {Skipped} 檔、失敗 {Failures} 次", archived.Count, archivedBytes, skipped, failure is null ? 0 : 1);
+            }
+            catch(Exception)
+            {
+                // 診斷 Log 失敗不得覆蓋已完成或部分完成的封存報告。
             }
             return new ArtifactRetentionReport(archived.AsReadOnly(), failure);
         }

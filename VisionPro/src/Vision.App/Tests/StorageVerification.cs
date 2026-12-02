@@ -28,6 +28,7 @@ namespace VisionPro
             throw new InvalidOperationException(message);
         }
 
+        /// <summary>驗證正式結果交易、重建、CSV 投影、保留、備份與損壞拒絕。</summary>
         internal static void Run(string testRoot)
         {
             string root       = Path.Combine(testRoot, "storage-verification-" + Guid.NewGuid().ToString("N"));
@@ -119,14 +120,14 @@ namespace VisionPro
             reopened.CheckHealth();
             Require(reopened.Count(new ResultRepository.Filter()).Total == 15, "多執行緒寫入發生遺失或重複");
             string backup = root + "-backup.zip";
-            reopened.Backup(backup);
+            reopened.Backup(backup, () => true);
             string destination = root + "-restored";
-            ResultRepository.Restore(backup, destination);
+            ResultRepository.Restore(backup, destination, () => true);
             ResultRepository copy = new(destination);
             copy.CheckHealth();
             Require(copy.Count(new ResultRepository.Filter()).Total == 15 && copy.ReadSource(first.RequestId)!.SequenceEqual(raw) && copy.Query(new ResultRepository.Filter(RequestId: first.RequestId)).Single().Frame == first.Frame && copy.ReadOverlay(first.RequestId)!.SequenceEqual(raw), "ZIP 還原遺失資料");
-            Reject(() => reopened.Backup(backup),                       "備份不應覆寫既有檔案");
-            Reject(() => ResultRepository.Restore(backup, destination), "還原不應覆寫既有資料目錄");
+            Reject(() => reopened.Backup(backup, () => true),                       "備份不應覆寫既有檔案");
+            Reject(() => ResultRepository.Restore(backup, destination, () => true), "還原不應覆寫既有資料目錄");
             string damagedImage = Path.Combine(firstDirectory, "Source.png");
             File.AppendAllText(damagedImage, "tampered");
             Reject(() => reopened.ReadSource(first.RequestId), "影像 SHA-256 損壞未偵測");
@@ -163,8 +164,8 @@ namespace VisionPro
             RetentionPolicy                   policy  = new(7, 5);
             ResultRepository.RetentionPreview preview = repository.PreviewRetention(policy, today);
             Require(preview.OkRecords == 1 && preview.NgRecords == 1 && preview.ProtectedCount == 3 && repository.Count(new ResultRepository.Filter()).Total == 5, "預覽改變資料或清除範圍不符");
-            Reject(() => repository.ApplyRetention(preview, () => false, true),  "未授權清除成功");
-            Reject(() => repository.ApplyRetention(preview, () => true,  false), "未確認清除成功");
+             Reject(() => repository.ApplyRetention(preview, () => false, true, (_, _, _) => { }, today),  "未授權清除成功");
+             Reject(() => repository.ApplyRetention(preview, () => true, false, (_, _, _) => { }, today), "未確認清除成功");
             ResultRepository.RetentionPreview guarded = repository.PreviewRetention(new RetentionPolicy(7, 5, [old.RequestId]), today);
             Require(guarded.OkRecords == 0 && guarded.NgRecords == 1 && guarded.Items.Single(x => x.RequestId == old.RequestId).Reason.Contains("指定保護"), "指定保護仍可清除");
             string lockedFile = Path.Combine(retentionRoot, preview.Items.Single(x => x.RequestId == old.RequestId).RelativePath, "Source.png");
@@ -174,9 +175,9 @@ namespace VisionPro
                 using FileStream                  hold   = new(lockedFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                 ResultRepository.RetentionPreview locked = repository.PreviewRetention(policy, today);
                 Require(locked.OkRecords == 0 && locked.NgRecords == 0 && locked.Items.Any(x => x.Reason.Contains("鎖定")), "正在使用的資料仍可清除");
-                Reject(() => repository.ApplyRetention(preview, () => true, true), "預覽後資料鎖定仍可清除");
+                 Reject(() => repository.ApplyRetention(preview, () => true, true, (_, _, _) => { }, today), "預覽後資料鎖定仍可清除");
             }
-            ResultRepository.PurgeReport report = repository.ApplyRetention(preview, () => true, true);
+            ResultRepository.PurgeReport report = repository.ApplyRetention(preview, () => true, true, (_, _, _) => { }, today);
             Require(report.OkRecords == 1 && report.NgRecords == 1 && report.Bytes > 0, "清除報告計數或位元組不正確");
             repository.CheckHealth();
             Require(repository.Count(new ResultRepository.Filter()).Total                         == 3 && repository.Count(new ResultRepository.Filter(Status: InspectionStatus.OK)).Total              == 2 && repository.Count(new ResultRepository.Filter(Status: InspectionStatus.NG)).Total == 1, "保留政策清除範圍不正確");
@@ -184,10 +185,10 @@ namespace VisionPro
             string oldDay = Path.Combine(retentionRoot, today.AddDays(-10).UtcDateTime.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture));
             Require(!Directory.EnumerateDirectories(Path.Combine(oldDay, "OK")).Any() && !Directory.EnumerateDirectories(Path.Combine(oldDay, "NG")).Any(), "清除後日狀態目錄結構不正確");
             Reject(() => repository.Insert(old, raw, null),                    "清除後 RequestId 可重複提交");
-            Reject(() => repository.ApplyRetention(preview, () => true, true), "過期預覽可重複清除");
+             Reject(() => repository.ApplyRetention(preview, () => true, true, (_, _, _) => { }, today), "過期預覽可重複清除");
 
             // 永久保留：0 天不清除任何資料。
-            Require(repository.ApplyRetention(repository.PreviewRetention(new RetentionPolicy(0, 0), today), () => true, true) is { OkRecords: 0, NgRecords: 0 }, "永久保留仍清除資料");
+             Require(repository.ApplyRetention(repository.PreviewRetention(new RetentionPolicy(0, 0), today), () => true, true, (_, _, _) => { }, today) is { OkRecords: 0, NgRecords: 0 }, "永久保留仍清除資料");
             Require(repository.Count(new ResultRepository.Filter()).Total == 3,                                                                                   "永久保留改變資料");
 
             // 中斷復原：模擬逐筆原子搬移已提交，永久 tombstone 尚未建立。
@@ -203,9 +204,9 @@ namespace VisionPro
 
             // 清除後備份/還原仍然有效。
             string backup = retentionRoot + "-backup.zip";
-            reopened.Backup(backup);
+            reopened.Backup(backup, () => true);
             string destination = retentionRoot + "-restored";
-            ResultRepository.Restore(backup, destination);
+            ResultRepository.Restore(backup, destination, () => true);
             ResultRepository copy = new(destination);
             copy.CheckHealth();
             Require(copy.Count(new ResultRepository.Filter()).Total == 2, "清除後備份還原資料不一致");
@@ -262,7 +263,7 @@ namespace VisionPro
             {
                 ResultRepository.RetentionPreview withLink = guardedRepo.PreviewRetention(guardedPolicy, today);
                 Require(withLink.Items.Any(x => x.RelativePath == "2019" && !x.Eligible && x.Reason.Contains("不安全")), "未識別重新解析點");
-                guardedRepo.ApplyRetention(withLink, () => true, true);
+                 guardedRepo.ApplyRetention(withLink, () => true, true, (_, _, _) => { }, today);
                 Require(File.ReadAllText(sentinel) == "must survive" && Directory.Exists(junction), "清除追蹤 junction 或刪除外部資料");
             }
             finally
@@ -278,7 +279,7 @@ namespace VisionPro
             RetentionPolicy saved = new(30, 365, [todayOk.RequestId]);
             store.Save(saved);
             Require(new RetentionPolicyStore(retentionRoot + "-config").Load() == saved, "政策存取往返失敗");
-            Reject(() => store.ApplyConfirmed(reopened, reopened.PreviewRetention(policy, today), () => true, true), "舊政策預覽可執行清除");
+             Reject(() => store.ApplyConfirmed(reopened, reopened.PreviewRetention(policy, today), () => true, true, (_, _, _) => { }, today), "舊政策預覽可執行清除");
             store.Save(new RetentionPolicy(0, 0), saved);
             Require(File.Exists(retentionRoot + "-config\\Retention.xml.bak"), "保留政策缺少原版本備份");
             Reject(() => store.Save(policy, saved),      "過期政策設定覆蓋新設定");

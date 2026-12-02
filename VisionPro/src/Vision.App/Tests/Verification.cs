@@ -422,6 +422,7 @@ namespace VisionPro
             Check("影像及 CSV 保留、封存完整性、雙份復原及備份還原",                  () => ArtifactRetentionVerification.Run(root));
             Check("TXT Log 時間、關鍵字、多行例外與有界搜尋",                    () => LogQueryVerification.Run(root));
             Check("分類 Log 保留政策、預覽、稽核及安全清理",                      () => LogRetentionVerification.Run(root));
+            Check("Results ZIP 拒絕指向資料根外部的 junction",                    () => StorageSafetyVerification.Run(root));
 
             Check("檔案完整統計、篩選 CSV 與一致性備份", () =>
             {
@@ -439,15 +440,15 @@ namespace VisionPro
                 string exported = File.ReadAllText(csv);
                 Require(exported.Contains("Q-NG", StringComparison.Ordinal) && !exported.Contains("Q-OK", StringComparison.Ordinal) && exported.Contains("DN", StringComparison.Ordinal), "CSV 篩選或量測欄位錯誤");
                 string backup = Path.Combine(root, "backup.zip");
-                results.Backup(backup);
+                results.Backup(backup, () => true);
                 string restoredPath = Path.Combine(root, "restored-results");
-                ResultRepository.Restore(backup, restoredPath);
+                ResultRepository.Restore(backup, restoredPath, () => true);
                 ResultRepository restored = new(restoredPath);
                 restored.CheckHealth();
                 Require(restored.Count(new ResultRepository.Filter()).Total == results.Count(new ResultRepository.Filter()).Total, "備份紀錄數不一致");
                 InspectionRecord record = results.Query(filter).Single();
                 Require(restored.ReadSource(record.RequestId)!.SequenceEqual(results.ReadSource(record.RequestId)!) && restored.ReadOverlay(record.RequestId)!.SequenceEqual(results.ReadOverlay(record.RequestId)!), "備份未保存原始影像與疊圖");
-                ExpectFailure(() => results.Backup(backup), "備份覆寫已存在檔案");
+                ExpectFailure(() => results.Backup(backup, () => true), "備份覆寫已存在檔案");
             });
             Check("真實本機 TCP、XML 去重/ACK/逾時及重啟",           () => CommunicationVerification.RunAsync(root).GetAwaiter().GetResult());
             Check("TCP 串接原生 Runtime、實際 OK/NG、相同請求不重複檢測", () => VerifyNativeLoopbackAsync(root, runtime, results, published!, okPath, ngPath).GetAwaiter().GetResult());

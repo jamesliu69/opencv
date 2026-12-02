@@ -238,6 +238,7 @@ namespace VisionPro
             }
         }
 
+        /// <summary>執行已確認預覽並顯示逐筆清除中斷時的已提交計數。</summary>
         private async void PurgeClicked(object? sender, EventArgs e)
         {
             if(!Allowed() || _busy || !_valid || _preview is not { } preview || Draft() != _saved || preview.OkRecords + preview.NgRecords == 0)
@@ -262,21 +263,27 @@ namespace VisionPro
 
             try
             {
-                string target = $"OK={preview.OkRecords};NG={preview.NgRecords};UTC={preview.AsOf:O}";
-                _audit?.Invoke("RetentionPurge", target, "Confirmed");
-                var report = await Task.Run(() => _store.ApplyConfirmed(_repository, preview, Allowed, confirmed: true));
+                var report = await Task.Run(() => _store.ApplyConfirmed(_repository, preview, Allowed, confirmed: true, _audit ?? throw new InvalidOperationException("整筆清除必須啟用正式稽核。")));
                 _preview       = null;
                 _grid.RowCount = 0;
-                _summary.Text  = $"已清除 OK {report.OkRecords:N0}、NG {report.NgRecords:N0} 筆；請重新預覽剩餘資料。";
-                _audit?.Invoke("RetentionPurge", target, "Success");
+                _summary.Text  = report.Failure is null
+                    ? $"已清除 OK {report.OkRecords:N0}、NG {report.NgRecords:N0} 筆；請重新預覽剩餘資料。"
+                    : $"清除已中止；已提交 OK {report.OkRecords:N0}、NG {report.NgRecords:N0} 筆，{report.Bytes:N0} bytes。請先檢查儲存健康狀態並重新預覽。";
+
+                if(report.Failure is not null)
+                {
+                    ShowError(report.Failure);
+                }
             }
             catch(Exception ex) when(ex is not OutOfMemoryException)
             {
+                _preview       = null;
+                _grid.RowCount = 0;
                 _summary.Text = "清除未完整完成；可能已有部分紀錄提交，請先檢查儲存健康狀態並重新預覽。";
 
                 try
                 {
-                    _audit?.Invoke("RetentionPurge", "confirmed-preview", "Failed: " + ex.Message);
+                    _audit?.Invoke("RetentionPurge", $"RequestedOK={preview.OkRecords};RequestedNG={preview.NgRecords};DeletedOK=0;DeletedNG=0;Bytes=0;UTC={preview.AsOf:O}", "Failed before purge: " + ex.Message);
                 }
                 catch(Exception auditError) when(auditError is not OutOfMemoryException)
                 {

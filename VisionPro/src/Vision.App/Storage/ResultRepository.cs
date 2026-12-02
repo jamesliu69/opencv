@@ -12,6 +12,10 @@ namespace VisionPro
     internal sealed partial class ResultRepository
     {
         private const    string                           Layout          = "VisionPro.Results/2";
+        /// <summary>封存 UTC 日期分區時建立的持久標記檔名。</summary>
+        private const    string                           DaySealName     = "DaySeal.txt";
+        /// <summary>用以辨識本程式日封存標記版本的固定 UTF-8 內容。</summary>
+        private const    string                           DaySealContent  = "VisionPro.Results.DaySeal/1\n";
         private const    string                           PurgedPrefix    = "Purged-";
         private const    string                           TombstonePrefix = "PURGED/1\n";
         private readonly Func<StorageMaintenanceSettings> _capacitySettings;
@@ -233,6 +237,7 @@ namespace VisionPro
                 }
         }
 
+        /// <summary>將單筆 CSV 投影附加至尚未封存的 UTC 日分區。</summary>
         private static void AppendCsv(string day, string recordDirectory)
         {
             Append(Path.Combine(day, "Inspection.csv"),   ResultFileCodec.InspectionHeader,  Path.Combine(recordDirectory, "Inspection.csv"));
@@ -820,6 +825,7 @@ namespace VisionPro
 
         private static bool RetentionProblem(Exception error) => error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or FormatException or XmlException or InvalidOperationException or SecurityException;
 
+        /// <summary>在結果鎖定範圍內驗證日期封存、檔案完整性及 MES 保護後建立候選清單。</summary>
         private RetentionPreview PreviewRetentionLocked(RetentionPolicy policy, DateTimeOffset utcNow, CancellationToken token, MesAdapter.RetentionProtection? mes, bool forArchive = false)
         {
             RequirePlainChain(_root);
@@ -890,6 +896,7 @@ namespace VisionPro
                     foreach(string day in Children(month, 2, 1, DateTime.DaysInMonth(int.Parse(Path.GetFileName(year), CultureInfo.InvariantCulture), int.Parse(Path.GetFileName(month), CultureInfo.InvariantCulture))))
                     {
                         token.ThrowIfCancellationRequested();
+                        _ = DayIsSealed(day);
                         int          start    = items.Count;
                         bool         blocked  = false;
                         List<string> verified = new();
@@ -898,7 +905,7 @@ namespace VisionPro
                         {
                             string name = Path.GetFileName(entry);
 
-                            if(name is "Inspection.csv" or "Measurements.csv" or "Inspection.csv.retained.zip" or "Measurements.csv.retained.zip")
+                            if(name is DaySealName or "Inspection.csv" or "Measurements.csv" or "Inspection.csv.retained.zip" or "Measurements.csv.retained.zip")
                             {
                                 try
                                 {
@@ -1035,11 +1042,12 @@ namespace VisionPro
             }
         }
 
-        /// <summary>只執行確認過的精確預覽；已開始的清除以原子搬移及永久 tombstone 復原。</summary>
-        internal PurgeReport ApplyRetention(RetentionPreview preview, Func<bool> authorized, bool confirmed)
+        /// <summary>以目前 UTC 重新核對預覽並逐筆稽核已提交的整筆結果清除。</summary>
+        internal PurgeReport ApplyRetention(RetentionPreview preview, Func<bool> authorized, bool confirmed, Action<string, string, string> audit, DateTimeOffset? applyAsOf = null)
         {
             ArgumentNullException.ThrowIfNull(preview);
             ArgumentNullException.ThrowIfNull(authorized);
+            ArgumentNullException.ThrowIfNull(audit);
 
             if(!confirmed || !authorized())
             {
@@ -1058,50 +1066,80 @@ namespace VisionPro
             {
                 using(AcquireLock())
                 {
-                    RetentionPreview current = PreviewRetentionLocked(preview.Policy, preview.AsOf, default(CancellationToken), mes);
+                    DateTimeOffset now = applyAsOf ?? DateTimeOffset.UtcNow;
+
+                    if(now.UtcDateTime.Date != preview.AsOf.UtcDateTime.Date)
+                    {
+                        throw new InvalidOperationException("目前 UTC 日期已變更，請重新預覽及確認。");
+                    }
+                    RetentionPreview current = PreviewRetentionLocked(preview.Policy, now, default(CancellationToken), mes);
 
                     if(!preview.Items.SequenceEqual(current.Items))
                     {
                         throw new InvalidOperationException("資料或保護狀態已改變，請重新預覽及確認。");
                     }
                     long ok = 0, ng = 0, bytes = 0;
+                    string? failure = null;
 
-                    foreach(RetentionItem item in current.Items.Where(x => x.Eligible))
+                    try
                     {
-                        if(!authorized())
-                        {
-                            throw new UnauthorizedAccessException("清除權限已失效；未開始的紀錄保留。");
-                        }
-                        Guid   id     = item.RequestId!.Value;
-                        string source = ResolveRecord(item.RelativePath, id);
-                        RequireMutableDay(Path.GetDirectoryName(Path.GetDirectoryName(source)!)!);
-                        string holding = Path.Combine(RecoveryRoot, PurgedPrefix + id.ToString("N"));
+                        audit("RetentionPurge", $"OK={current.OkRecords};NG={current.NgRecords};UTC={current.AsOf:O}", "Confirmed");
 
-                        foreach(string file in FlatFiles(source))
+                        foreach(RetentionItem item in current.Items.Where(x => x.Eligible))
                         {
-                            EnsureNotInUse(file);
-                        }
-                        RequirePlainChain(RecoveryRoot);
+                            if(!authorized())
+                            {
+                                throw new UnauthorizedAccessException("清除權限已失效；未開始的紀錄保留。");
+                            }
+                            Guid   id     = item.RequestId!.Value;
+                            string source = ResolveRecord(item.RelativePath, id);
+                            RequireMutableDay(Path.GetDirectoryName(Path.GetDirectoryName(source)!)!);
+                            string holding = Path.Combine(RecoveryRoot, PurgedPrefix + id.ToString("N"));
 
-                        if(ResultFileCodec.HashFile(Path.Combine(source, "Manifest.xml")) != item.ManifestHash)
-                        {
-                            throw new InvalidDataException("清除前紀錄已變更。");
-                        }
-                        _ = LoadCommitted(source, verifyAll: true);
-                        MoveDirectoryAtomic(source, holding);
-                        CompletePurge(holding);
+                            foreach(string file in FlatFiles(source))
+                            {
+                                EnsureNotInUse(file);
+                            }
+                            RequirePlainChain(RecoveryRoot);
 
-                        if(item.Status == InspectionStatus.OK)
-                        {
-                            ok++;
+                            if(ResultFileCodec.HashFile(Path.Combine(source, "Manifest.xml")) != item.ManifestHash)
+                            {
+                                throw new InvalidDataException("清除前紀錄已變更。");
+                            }
+                            _ = LoadCommitted(source, verifyAll: true);
+                            string target = $"{item.RelativePath};RequestId={id:N};Bytes={item.Bytes};ManifestSHA256={item.ManifestHash}";
+                            audit("RetentionPurgeRecord", target, "Requested");
+                            MoveDirectoryAtomic(source, holding);
+                            CompletePurge(holding);
+
+                            if(item.Status == InspectionStatus.OK)
+                            {
+                                ok++;
+                            }
+                            else
+                            {
+                                ng++;
+                            }
+                            bytes = checked(bytes + item.Bytes);
+                            audit("RetentionPurgeRecord", target, "Deleted");
                         }
-                        else
-                        {
-                            ng++;
-                        }
-                        bytes += item.Bytes;
                     }
-                    return new PurgeReport(ok, ng, bytes);
+                    catch(Exception ex) when(ex is not OutOfMemoryException)
+                    {
+                        failure = $"{ex.GetType().Name}: {ex.Message}";
+                    }
+
+                    string summary = $"OK={ok};NG={ng};Bytes={bytes};UTC={current.AsOf:O}";
+
+                    try
+                    {
+                        audit("RetentionPurge", summary, failure is null ? "Success" : "Failed: " + failure);
+                    }
+                    catch(Exception ex) when(ex is not OutOfMemoryException)
+                    {
+                        failure = (failure is null ? "" : failure + "；") + "正式稽核回報失敗：" + ex.Message;
+                    }
+                    return new PurgeReport(ok, ng, bytes, failure);
                 }
             }
         }
@@ -1234,6 +1272,7 @@ namespace VisionPro
 
             foreach(string day in Days(new Filter()))
             {
+                _ = DayIsSealed(day);
                 Dictionary<string, Dictionary<string, int>> expected = new(StringComparer.Ordinal) { ["Inspection.csv"] = new Dictionary<string, int>(StringComparer.Ordinal), ["Measurements.csv"] = new Dictionary<string, int>(StringComparer.Ordinal) };
 
                 foreach(string path in RecordDirectories(day))
@@ -1369,9 +1408,17 @@ namespace VisionPro
             }
         }
 
-        internal void Backup(string destinationPath)
+        /// <summary>核對管理員授權與 Results 版面後建立不可覆寫的完整 ZIP 備份。</summary>
+        internal void Backup(string destinationPath, Func<bool> authorized)
         {
-            string destination = Path.GetFullPath(destinationPath);
+            ArgumentNullException.ThrowIfNull(authorized);
+
+            if(!authorized())
+            {
+                throw new UnauthorizedAccessException("檢測資料備份僅限管理員。");
+            }
+            string destination = StorageMaintenanceSettings.FullPathWithoutShortNames(destinationPath);
+            _ = StorageMaintenanceSettings.FullPathWithoutShortNames(_root);
 
             if(!string.Equals(Path.GetExtension(destination), ".zip", StringComparison.OrdinalIgnoreCase) || File.Exists(destination))
             {
@@ -1385,28 +1432,39 @@ namespace VisionPro
 
             lock(_gate)
             {
+                using IDisposable rootPin = LogRetentionFiles.PinDirectory(_root);
                 using(AcquireLock())
                 {
+                    ResultArchive.ValidateSourceTree(_root);
                     RequireLayout();
                     RecoverPending();
                     VerifyCommitted();
-                    ResultArchive.Create(_root, destination);
+                    ResultArchive.Create(_root, destination, authorized);
                 }
             }
         }
 
-        internal static void Restore(string archivePath, string destinationDirectory)
+        /// <summary>經管理員授權後將 Results ZIP 還原至通過祖先檢查的新目錄。</summary>
+        internal static void Restore(string archivePath, string destinationDirectory, Func<bool> authorized, long maximumBytes = ZipRestoreLimits.DefaultMaximumBytes, Func<string, long?>? freeBytes = null)
         {
-            string destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destinationDirectory));
+            ArgumentNullException.ThrowIfNull(authorized);
+
+            if(!authorized())
+            {
+                throw new UnauthorizedAccessException("檢測資料還原僅限管理員。");
+            }
+            string archive      = StorageMaintenanceSettings.FullPathWithoutShortNames(archivePath);
+            string destination = Path.TrimEndingDirectorySeparator(StorageMaintenanceSettings.FullPathWithoutShortNames(destinationDirectory));
 
             if(Directory.Exists(destination) || File.Exists(destination))
             {
                 throw new IOException("還原目的地必須為尚不存在的目錄。");
             }
-            ResultArchive.Restore(Path.GetFullPath(archivePath), destination);
+            ResultArchive.Restore(archive, destination, authorized, maximumBytes, freeBytes);
         }
 
-        private static bool IsWithin(string path, string parent) => path.StartsWith(Path.TrimEndingDirectorySeparator(parent) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        /// <summary>以完整路徑分隔符判定目標是否等於或位於指定根目錄內。</summary>
+        private static bool IsWithin(string path, string parent) => string.Equals(Path.TrimEndingDirectorySeparator(path), Path.TrimEndingDirectorySeparator(parent), StringComparison.OrdinalIgnoreCase) || path.StartsWith(Path.TrimEndingDirectorySeparator(parent) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
         internal sealed record Filter(DateTimeOffset? FromInclusive = null, DateTimeOffset? ToExclusive = null, Guid? RecipeId = null, int? RecipeVersion = null, string? Serial = null, string? Lot = null, InspectionStatus? Status = null, Guid? RequestId = null, string? CameraId = null);
 
@@ -1416,7 +1474,8 @@ namespace VisionPro
             internal double? Yield { get => OK + NG == 0 ? null : (double)OK / (OK + NG); }
         }
 
-        internal sealed record PurgeReport(long OkRecords, long NgRecords, long Bytes);
+        /// <summary>記錄整筆清除已完成數量、位元組及可能的中斷原因。</summary>
+        internal sealed record PurgeReport(long OkRecords, long NgRecords, long Bytes, string? Failure = null);
 
         internal sealed record RetentionItem(string RelativePath, Guid? RequestId, DateTimeOffset? Timestamp, InspectionStatus? Status, string Serial, string Lot, long Bytes, bool Eligible, string Reason, string ManifestHash);
 

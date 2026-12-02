@@ -16,6 +16,7 @@ namespace VisionPro
 
         internal static int RunRetention() => Task.Run(RunRetentionAsync).GetAwaiter().GetResult();
 
+        /// <summary>驗證 MES 啟用區間、ACK 及未入列保護與整筆清除的交互限制。</summary>
         private static async Task<int> RunRetentionAsync()
         {
             string root = Path.Combine(Path.GetTempPath(), "VisionPro-MES-Retention-" + Guid.NewGuid().ToString("N"));
@@ -55,7 +56,7 @@ namespace VisionPro
                 var stale       = repository.PreviewRetention(policy, asOf, token);
                 Check(stale.Items.Single(i => i.RequestId == gap.RequestId).Reason.Contains("尚未入列") && stale.Items.Single(i => i.RequestId == pending.RequestId).Reason.Contains("ACK") && stale.Items.Single(i => i.RequestId == ack.RequestId).Eligible && stale.Items.Single(i => i.RequestId == afterOptOut.RequestId).Eligible, "closed activation gap and pending protected; exact ACK and opt-out eligible");
                 Check(production.Recover(token) == 1,                                                                                                                                                                                                                                                                                "retention did not remove commit/enqueue gap");
-                Throws<InvalidOperationException>(() => store.ApplyConfirmed(repository, stale, () => true, true));
+                Throws<InvalidOperationException>(() => store.ApplyConfirmed(repository, stale, () => true, true, (_, _, _) => { }, asOf));
 
                 // Model a durable outbox larger than the UI page cap without doing
                 // 1000 image commits. These are valid synthetic pending envelopes.
@@ -106,20 +107,20 @@ namespace VisionPro
                 byte[] originalAck   = File.ReadAllBytes(ackPath);
                 File.WriteAllBytes(ackPath, MesXml.Encode(wrongEnvelope));
                 Check(!repository.PreviewRetention(policy, asOf, token).Items.Single(i => i.RequestId == ack.RequestId).Eligible, "wrong payload ACK protected");
-                Throws<InvalidOperationException>(() => repository.ApplyRetention(preview, () => true, true));
+                Throws<InvalidOperationException>(() => repository.ApplyRetention(preview, () => true, true, (_, _, _) => { }, asOf));
                 File.WriteAllBytes(ackPath, originalAck);
                 string corrupt = Path.Combine(outbox, Guid.NewGuid().ToString("N") + ".xml");
                 File.WriteAllText(corrupt, "<broken/>");
                 Throws<InvalidDataException>(() => repository.PreviewRetention(policy, asOf, token));
-                Throws<InvalidDataException>(() => repository.ApplyRetention(preview, () => true, true));
+                Throws<InvalidDataException>(() => repository.ApplyRetention(preview, () => true, true, (_, _, _) => { }, asOf));
                 File.Delete(corrupt);
 
                 // A queued result outside activation may become protected after a
                 // preview. Applying that preview must fail before any purge.
                 adapter.EnqueueCommitted(outside.RequestId, settings, token);
-                Throws<InvalidOperationException>(() => repository.ApplyRetention(preview, () => true, true));
+                Throws<InvalidOperationException>(() => repository.ApplyRetention(preview, () => true, true, (_, _, _) => { }, asOf));
                 var safe   = repository.PreviewRetention(policy, asOf, token);
-                var report = store.ApplyConfirmed(repository, safe, () => true, true);
+                var report = store.ApplyConfirmed(repository, safe, () => true, true, (_, _, _) => { }, asOf);
                 Check(report.OkRecords == 2                    && report.NgRecords == 0 && repository.Query(new ResultRepository.Filter(RequestId: ack.RequestId)).Count == 0 && repository.Query(new ResultRepository.Filter(RequestId: afterOptOut.RequestId)).Count == 0 && new[] { outside, manual, pending, gap, beyond }.All(r => repository.Query(new ResultRepository.Filter(RequestId: r.RequestId)).Count == 1), "only exact ACK or non-opted-in records purged");
                 Check(adapter.Get(ack.RequestId)!.Acknowledged && adapter.Get(gap.RequestId) is { Acknowledged: false },                                                                                                                                                                                                                                                                                                   "outbox evidence survives purge");
 

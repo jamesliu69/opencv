@@ -120,8 +120,11 @@ namespace VisionPro
             }
         }
 
-        internal ResultRepository.PurgeReport ApplyConfirmed(ResultRepository repository, ResultRepository.RetentionPreview preview, Func<bool> authorized, bool confirmed)
+        /// <summary>確認政策版本後以授權、正式稽核及目前 UTC 執行結果清除。</summary>
+        internal ResultRepository.PurgeReport ApplyConfirmed(ResultRepository repository, ResultRepository.RetentionPreview preview, Func<bool> authorized, bool confirmed, Action<string, string, string> audit, DateTimeOffset? applyAsOf = null)
         {
+            ArgumentNullException.ThrowIfNull(audit);
+
             if(!confirmed || !authorized())
             {
                 throw new UnauthorizedAccessException("清除需授權及明確確認。");
@@ -135,7 +138,7 @@ namespace VisionPro
 
             // ResultRepository acquires MES production lease before Storage.lock;
             // policy lock is outermost and is never acquired by MES admission.
-            return repository.ApplyRetention(preview, authorized, confirmed);
+            return repository.ApplyRetention(preview, authorized, confirmed, audit, applyAsOf);
         }
 
         internal FileStream Acquire()

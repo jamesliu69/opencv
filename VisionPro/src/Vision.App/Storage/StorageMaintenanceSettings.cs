@@ -10,6 +10,7 @@ namespace VisionPro
         internal const int  MaxMiB   = 1024  * 1024;
         internal const int  MaxHours = 8760;
 
+        /// <summary>驗證儲存容量與自動備份參數，並保存不含 8.3 短名元件的完整目的地。</summary>
         internal StorageMaintenanceSettings(int warningMiB, int minimumMiB, bool autoBackupEnabled, string destinationDirectory, int intervalHours, int retryMinutes)
         {
             if(minimumMiB is < 64 or > MaxMiB || warningMiB < minimumMiB || warningMiB > MaxMiB)
@@ -26,6 +27,10 @@ namespace VisionPro
             {
                 throw new ArgumentException("備份目的地必須是完整路徑。");
             }
+            if(destinationDirectory.Length != 0)
+            {
+                destinationDirectory = FullPathWithoutShortNames(destinationDirectory);
+            }
 
             if(autoBackupEnabled && string.IsNullOrWhiteSpace(destinationDirectory))
             {
@@ -34,7 +39,7 @@ namespace VisionPro
             WarningMiB           = warningMiB;
             MinimumMiB           = minimumMiB;
             AutoBackupEnabled    = autoBackupEnabled;
-            DestinationDirectory = destinationDirectory.Length == 0 ? "" : Path.TrimEndingDirectorySeparator(Path.GetFullPath(destinationDirectory));
+            DestinationDirectory = destinationDirectory.Length == 0 ? "" : Path.TrimEndingDirectorySeparator(destinationDirectory);
             IntervalHours        = intervalHours;
             RetryMinutes         = retryMinutes;
         }
@@ -48,6 +53,19 @@ namespace VisionPro
         internal int    IntervalHours        { get; }
         internal int    RetryMinutes         { get; }
         internal string Fingerprint          { get => ResultFileCodec.Hash(RecipeXml.Serialize(ToXml())); }
+
+        /// <summary>解析完整路徑並拒絕含波浪號的 8.3 短檔名元件。</summary>
+        internal static string FullPathWithoutShortNames(string path)
+        {
+            string full = Path.GetFullPath(path);
+
+            // ponytail: 拒絕任何含 "~" 的元件以保守阻擋 8.3 別名，代價是也可能拒絕合法名稱；放寬時應改用 handle-based canonical path 比對。
+            if(full.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries).Any(part => part.Contains('~')))
+            {
+                throw new ArgumentException("此儲存設定不接受含波浪號的短檔名路徑元件。", nameof(path));
+            }
+            return full;
+        }
 
         internal XElement ToXml() => new("StorageMaintenance", new XAttribute("version", 1), new XElement("WarningMiB", WarningMiB), new XElement("MinimumMiB", MinimumMiB), new XElement("AutoBackupEnabled", AutoBackupEnabled), new XElement("DestinationDirectory", DestinationDirectory), new XElement("IntervalHours", IntervalHours), new XElement("RetryMinutes", RetryMinutes));
     }
@@ -103,7 +121,8 @@ namespace VisionPro
     {
         private readonly object _gate = new();
 
-        internal StorageMaintenanceStore(string dataRoot) => DataRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataRoot));
+        /// <summary>將資料根解析為不含 8.3 短名元件的完整路徑。</summary>
+        internal StorageMaintenanceStore(string dataRoot) => DataRoot = Path.TrimEndingDirectorySeparator(StorageMaintenanceSettings.FullPathWithoutShortNames(dataRoot));
 
         internal string DataRoot     { get; }
         private  string Config       { get => Path.Combine(DataRoot, "Config"); }

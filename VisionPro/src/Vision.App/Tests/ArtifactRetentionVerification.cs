@@ -28,6 +28,7 @@ namespace VisionPro
             throw new InvalidOperationException(message);
         }
 
+        /// <summary>驗證工件封存、持久日標記、中斷復原、稽核及資料根備份還原。</summary>
         internal static void Run(string testRoot)
         {
             string fixture = Path.Combine(testRoot, "artifact-retention-" + Guid.NewGuid().ToString("N"));
@@ -107,13 +108,15 @@ namespace VisionPro
 
             var interrupted = repository.ApplyArtifacts(store, preview, Authorized, () => ready, true, (action, target, outcome) =>
             {
-                if(action == "ArtifactRetentionFile" && outcome == "ArchiveVerified")
+                string relative = target.Split(';')[0];
+
+                if(action == "ArtifactRetentionFile" && outcome == "ArchiveVerified" && relative.Count(c => c == '/') == 3 && relative.EndsWith("/Measurements.csv", StringComparison.Ordinal))
                 {
-                    throw new IOException("fixture interrupted after archive publication");
+                    throw new IOException("fixture interrupted after both daily CSV archives were published");
                 }
                 Audit(action, target, outcome);
             });
-            Require(!interrupted.Completed && interrupted.Archived.Count == 0, "中斷錯誤未停止");
+            Require(!interrupted.Completed && interrupted.Archived.Count == expected.Count - 1, "日 CSV ZIP 已發布時的封存中斷未留下可驗證的逐檔結果");
             var duplicates = expected.Keys.Select(p => Path.Combine(resultRoot, Path.Combine(p.Split('/')))).Where(p => File.Exists(p) && File.Exists(RetainedArtifact.ArchivePath(p))).ToArray();
             Require(duplicates.Length == 1, "中斷後原檔未保留或未留下已驗證 ZIP");
             var duplicate = RetainedArtifact.Inspect(duplicates[0]);
@@ -126,8 +129,9 @@ namespace VisionPro
             Require(!Directory.Exists(evidence) && Directory.EnumerateDirectories(Path.Combine(resultRoot, "_recovery"), "ArtifactEvidence-*").Any(p => File.Exists(Path.Combine(p, "Artifact.zip"))) && File.Exists(duplicates[0]), "復原遺失暫存證據或自動清理熱檔");
             preview = reopened.PreviewArtifacts(store, Authorized, () => ready);
             Require(preview.Items.Any(i => i.Snapshot?.State == RetainedArtifact.State.RetainedWithHotCopy && i.Eligible), "復原後雙份狀態不可確認");
+            int remaining = preview.EligibleCount;
             var report = reopened.ApplyArtifacts(store, preview, Authorized, () => ready, true, Audit);
-            Require(report.Completed && report.Archived.Count == expected.Count, "封存失敗：" + report.Failure);
+            Require(report.Completed && report.Archived.Count == remaining, "封存失敗：" + report.Failure);
 
             foreach(var pair in expected)
             {

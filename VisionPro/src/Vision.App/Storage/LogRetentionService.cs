@@ -8,6 +8,7 @@ namespace VisionPro
         private readonly LogRetentionPolicyStore _store;
         private          int                     _applying;
 
+        /// <summary>依指定政策建立 Log 保留服務並選用本機時鐘。</summary>
         internal LogRetentionService(LogRetentionPolicyStore store, TimeProvider? clock = null)
         {
             _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -123,10 +124,7 @@ namespace VisionPro
             return new PreviewResult(_store.DataRoot, policy, today, items.AsReadOnly());
         }
 
-        /// <summary>
-        ///     Host owns the exclusive maintenance boundary across the entire operation.
-        ///     Audit callback must synchronously commit authoritative XML audit, not write diagnostic AppLog.
-        /// </summary>
+        /// <summary>在維護邊界重新驗證預覽、逐檔稽核並清理過期 Log。</summary>
         internal Report ApplyConfirmed(PreviewResult preview, Func<bool> authorized, Func<bool> maintenanceReady, bool confirmed, Action<string, string, string> audit, Func<IDisposable> suspendLogging)
         {
             ArgumentNullException.ThrowIfNull(preview);
@@ -145,6 +143,8 @@ namespace VisionPro
             }
             List<string> deleted = new();
             string?      failure = null;
+            long         deletedBytes = 0;
+            int          skipped = preview.Items.Count(i => !i.Eligible);
 
             try
             {
@@ -166,49 +166,49 @@ namespace VisionPro
                     throw new InvalidOperationException("待清理清單或檔案身分已變更，請重新預覽。");
                 }
 
-                if(candidates.Length == 0)
+                if(candidates.Length != 0)
                 {
-                    return new Report(deleted.AsReadOnly(), null);
-                }
-                audit("LogRetentionPurge", $"Count={candidates.Length};LocalDate={preview.LocalToday:yyyy-MM-dd}", "Confirmed");
-                LogRetentionPolicyStore.Require(authorized, maintenanceReady);
+                    audit("LogRetentionPurge", $"Count={candidates.Length};LocalDate={preview.LocalToday:yyyy-MM-dd}", "Confirmed");
+                    LogRetentionPolicyStore.Require(authorized, maintenanceReady);
 
-                using(suspendLogging())
-                {
-                    foreach(Item item in candidates)
+                    using(suspendLogging())
                     {
-                        LogRetentionPolicyStore.Require(authorized, maintenanceReady);
+                        foreach(Item item in candidates)
+                        {
+                            LogRetentionPolicyStore.Require(authorized, maintenanceReady);
+                            AppLog.RequireBackupHealthy();
+
+                            if(Today != preview.LocalToday || _store.Load() != preview.Policy)
+                            {
+                                throw new InvalidOperationException("日期或政策已變更，停止清理。");
+                            }
+                            string                             dir  = Path.Combine(_store.DataRoot, "Logs", item.Category);
+                            using IDisposable                  pin  = LogRetentionFiles.PinDirectory(dir);
+                            using LogRetentionFiles.LockedFile file = new(Path.Combine(dir, item.Name));
+
+                            if(file.Identity != item.Identity || ParseName(item.Category, item.Name) != item.Day)
+                            {
+                                throw new InvalidOperationException("檔案身分已變更，停止清理：" + item.RelativePath);
+                            }
+
+                            // Persist exact intended deletion before committing it. The authoritative
+                            // audit is Config/Users.xml, outside the only deletion roots Logs/<category>.
+                            string target = $"{item.RelativePath};SHA256={file.Identity.Sha256};Bytes={file.Identity.Bytes}";
+                            audit("LogRetentionFile", target, "Requested");
+                            LogRetentionPolicyStore.Require(authorized, maintenanceReady);
+                            AppLog.RequireBackupHealthy();
+
+                            if(Today != preview.LocalToday)
+                            {
+                                throw new InvalidOperationException("日期已變更，停止清理。");
+                            }
+                            file.DeleteConfirmed();
+                            deleted.Add(item.RelativePath);
+                            deletedBytes = checked(deletedBytes + item.Identity!.Bytes);
+                            audit("LogRetentionFile", target, "Success");
+                        }
                         AppLog.RequireBackupHealthy();
-
-                        if(Today != preview.LocalToday || _store.Load() != preview.Policy)
-                        {
-                            throw new InvalidOperationException("日期或政策已變更，停止清理。");
-                        }
-                        string                             dir  = Path.Combine(_store.DataRoot, "Logs", item.Category);
-                        using IDisposable                  pin  = LogRetentionFiles.PinDirectory(dir);
-                        using LogRetentionFiles.LockedFile file = new(Path.Combine(dir, item.Name));
-
-                        if(file.Identity != item.Identity || ParseName(item.Category, item.Name) != item.Day)
-                        {
-                            throw new InvalidOperationException("檔案身分已變更，停止清理：" + item.RelativePath);
-                        }
-
-                        // Persist exact intended deletion before committing it. The authoritative
-                        // audit is Config/Users.xml, outside the only deletion roots Logs/<category>.
-                        string target = $"{item.RelativePath};SHA256={file.Identity.Sha256};Bytes={file.Identity.Bytes}";
-                        audit("LogRetentionFile", target, "Requested");
-                        LogRetentionPolicyStore.Require(authorized, maintenanceReady);
-                        AppLog.RequireBackupHealthy();
-
-                        if(Today != preview.LocalToday)
-                        {
-                            throw new InvalidOperationException("日期已變更，停止清理。");
-                        }
-                        file.DeleteConfirmed();
-                        deleted.Add(item.RelativePath);
-                        audit("LogRetentionFile", target, "Success");
                     }
-                    AppLog.RequireBackupHealthy();
                 }
             }
             catch(Exception ex) when(ex is not OutOfMemoryException)
@@ -241,6 +241,14 @@ namespace VisionPro
                 {
                     failure = "清理已提交，完成稽核失敗：" + ex.Message;
                 }
+            }
+            try
+            {
+                AppLog.For("Application", "LogRetentionService", "RETENTION_SUMMARY").Information("Log 清理摘要：刪除 {Deleted} 檔、{Bytes} bytes、略過 {Skipped} 檔、失敗 {Failures} 次", deleted.Count, deletedBytes, skipped, failure is null ? 0 : 1);
+            }
+            catch(Exception)
+            {
+                // 診斷 Log 失敗不得覆蓋已完成或部分完成的清理報告。
             }
             return new Report(deleted.AsReadOnly(), failure);
         }
